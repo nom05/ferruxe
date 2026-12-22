@@ -282,3 +282,43 @@
   inglés.
 - **Licencia MIT**, elegida por el usuario. Se publicará en GitHub, no en
   crates.io.
+
+## Fase 5: idiomas
+
+- **Un error del sistema sin mensaje propio** se enseña como llega, en el idioma
+  que lo dé el sistema.
+- **La papelera, los trabajos y `:undolist`** guardan datos, no frases: si cambias
+  de idioma con el programa abierto, sus títulos cambian también. Los avisos ya
+  mostrados (`:messages`) se quedan como salieron.
+- **Preguntas:** van en una línea si caben. Si no, se acorta el nombre del fichero
+  y nunca lo que advierte.
+- **El `config.toml` que escribe el importador** lleva los comentarios en el idioma
+  de quien lo ejecuta.
+
+## Fase 5: agujero cerrado en las macros
+
+La prueba aleatoria, repetida cientos de veces, encontró que `$SHELL $x-c %c`
+ejecutaba el nombre del fichero si `$x` estaba vacía. Venía de la fase 3. Lo que
+desaparece al expandirse podía esconder una opción o un programa. Ahora:
+
+- **Opciones y programas se juzgan sin sus expansiones:** `${x}-c` es `-c` y
+  `${x}ssh` es `ssh`. También cuentan las macros vacías, como `%F` o `%c:e`.
+- **Tras el nombre de un shell o un intérprete, una variable o un `$( )` sin
+  comillas** se tratan como si fueran `-c`. `sh $x %c` se rechaza; `sh "$x" %c`, no.
+- **Un programa que sale de un `$( )` sin comillas** no admite macros. Con
+  comillas, sí: `"$(command -v cat)" %f`.
+- **`{a,b}`** no se admite junto a macros: el shell lo convierte en varias palabras.
+- **`\%c`** es lo mismo que `%c`. Antes la barra rompía las comillas de ferruxe.
+- **`%a` se sustituye antes de analizar** la orden, así que también se vigila.
+
+## Fase 5: manual, README y licencias
+
+- **Los ficheros del manual se llaman igual en los dos idiomas**, en inglés, para
+  poder compararlos.
+- **Las capturas del README** las dibuja el propio programa en SVG, sin iconos,
+  porque GitHub no tiene la fuente:
+  `cargo test --test screens -- --ignored`.
+- **Licencias:** todas las dependencias son compatibles con MIT. `nucleo-matcher`
+  es MPL-2.0: basta con no cambiar sus ficheros o publicar los cambios. Si algún
+  día se reparten binarios, habrá que adjuntar los avisos de las dependencias y de
+  las sintaxis de `two-face`; instalando desde el código no hace falta.

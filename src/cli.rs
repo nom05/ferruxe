@@ -1,20 +1,7 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-pub const HELP: &str = "\
-Uso: ferruxe [opciones] [directorio] [directorio2]
-
-Sin directorios recupera la sesión anterior.
-
-  --config <fichero>       usar este config.toml
-  --cwd-file <fichero>     escribir al salir el directorio final
-  --choose-file <fichero>  escribir ahí el fichero que se abra, y salir
-  -h, --help               esta ayuda
-  -V, --version            la versión
-
-ferruxe import-vifmrc [ruta] [--write]
-  Traduce un vifmrc. Sin --write solo muestra el resultado y el informe.
-";
+use crate::i18n::Text;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
@@ -40,7 +27,7 @@ pub enum Invocation {
     Version,
 }
 
-pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, String> {
+pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Text> {
     let mut options = Options::default();
     let mut args = args.into_iter();
     let mut only_dirs = false;
@@ -70,22 +57,22 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Str
             "--config" => &mut options.config,
             "--cwd-file" => &mut options.cwd_file,
             "--choose-file" => &mut options.choose_file,
-            _ => return Err(format!("opción desconocida: {text}")),
+            _ => return Err(Text::new("cli-unknown").with("text", text.as_str())),
         };
         let value = match inline {
             Some(value) => OsString::from(value),
             None => args
                 .next()
-                .ok_or_else(|| format!("{name} necesita un fichero"))?,
+                .ok_or_else(|| Text::new("cli-needs-file").with("name", name))?,
         };
         *slot = Some(PathBuf::from(value));
     }
     if options.dirs.first().is_some_and(|d| d == "import-vifmrc") {
         if options.dirs.len() > 2 {
-            return Err("import-vifmrc admite una sola ruta".into());
+            return Err("cli-import-one".into());
         }
         if options.cwd_file.is_some() || options.choose_file.is_some() {
-            return Err("import-vifmrc solo admite --config y --write".into());
+            return Err("cli-import-options".into());
         }
         return Ok(Invocation::Import(Import {
             source: options.dirs.get(1).map(PathBuf::from),
@@ -94,10 +81,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Str
         }));
     }
     if write {
-        return Err("--write es de import-vifmrc".into());
+        return Err("cli-write".into());
     }
     if options.dirs.len() > 2 {
-        return Err("como mucho dos directorios".into());
+        return Err("cli-two-dirs".into());
     }
     Ok(Invocation::Run(options))
 }
@@ -122,7 +109,7 @@ pub fn absolute(path: &Path, cwd: &Path) -> PathBuf {
 mod tests {
     use super::*;
 
-    fn run(args: &[&str]) -> Result<Invocation, String> {
+    fn run(args: &[&str]) -> Result<Invocation, Text> {
         parse(args.iter().map(OsString::from))
     }
 

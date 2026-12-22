@@ -36,13 +36,14 @@ impl SortKey {
         Self::ALL.into_iter().find(|k| k.id() == id)
     }
 
+    /// The message with its name.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Name => "nombre",
-            Self::NameIgnoreCase => "nombre (Aa)",
-            Self::Extension => "extensión",
-            Self::Size => "tamaño",
-            Self::Modified => "fecha",
+            Self::Name => "sort-name",
+            Self::NameIgnoreCase => "sort-iname",
+            Self::Extension => "sort-ext",
+            Self::Size => "sort-size",
+            Self::Modified => "sort-mtime",
         }
     }
 }

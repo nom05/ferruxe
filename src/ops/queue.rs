@@ -10,6 +10,7 @@ use super::engine::{Engine, Item, Mode, Report, Request};
 use super::meta::Stat;
 use super::sys::Sys;
 use super::trash::Trash;
+use crate::i18n::Text;
 
 const TICK: Duration = Duration::from_millis(100);
 /// What ends before this never shows up in the panel.
@@ -39,14 +40,14 @@ impl JobState {
 #[derive(Debug, Clone, PartialEq)]
 pub struct JobView {
     pub id: u64,
-    pub title: String,
+    pub title: Text,
     pub state: JobState,
     pub progress: Progress,
     /// Bytes per second.
     pub speed: u64,
     pub left: Option<Duration>,
     pub conflicts: Vec<Conflict>,
-    pub errors: Vec<(PathBuf, String)>,
+    pub errors: Vec<(PathBuf, Text)>,
     pub failed: u64,
 }
 
@@ -62,19 +63,19 @@ pub enum Event {
     /// if it is not.
     Synced {
         path: PathBuf,
-        error: Option<String>,
+        error: Option<Text>,
     },
 }
 
 enum Order {
     Submit {
         id: u64,
-        title: String,
+        title: Text,
         request: Request,
     },
     Planned(u64, Plan),
     Finished(u64, Box<Report>),
-    Synced(u64, Result<(), String>),
+    Synced(u64, Result<(), Text>),
     TogglePause(u64),
     Cancel(u64),
     /// Up or down in the queue.
@@ -97,12 +98,12 @@ struct Plan {
 
 struct Job {
     id: u64,
-    title: String,
+    title: Text,
     request: Request,
     control: Arc<Control>,
     plan: Option<Plan>,
     state: JobState,
-    errors: Vec<(PathBuf, String)>,
+    errors: Vec<(PathBuf, Text)>,
     failed: u64,
     since: Instant,
     over: Option<Instant>,
@@ -142,7 +143,7 @@ impl Queue {
         let _ = self.orders.send(order);
     }
 
-    pub fn submit(&self, id: u64, title: String, request: Request) {
+    pub fn submit(&self, id: u64, title: Text, request: Request) {
         self.send(Order::Submit { id, title, request });
     }
 
@@ -404,7 +405,7 @@ impl Manager {
             self.spawn(move || {
                 let run = AssertUnwindSafe(|| engine.run(&request, &control));
                 let report = catch_unwind(run).unwrap_or_else(|_| Report {
-                    errors: vec![(PathBuf::new(), "error interno".into())],
+                    errors: vec![(PathBuf::new(), "error-internal".into())],
                     failed: 1,
                     ..Report::default()
                 });

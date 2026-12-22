@@ -1,6 +1,7 @@
 use super::action::{Action, CharCommand, Command, Motion, Operator, Target};
 use super::key::{Key, KeyCode, keys_to_string};
 use super::keymap::{BindingKind, Keymap};
+use crate::i18n::Text;
 
 /// Counts stop growing here; no list is this long.
 const MAX_COUNT: usize = 999_999_999;
@@ -152,20 +153,20 @@ impl Parser {
         }
     }
 
-    pub fn continuations(&self) -> Vec<(String, String)> {
+    pub fn continuations(&self) -> Vec<(String, Text)> {
         let mut out = Vec::new();
         match self.awaiting {
             Some(Awaiting::Register) => {
-                out.push(("a-z".into(), "elegir el registro".into()));
-                out.push(("A-Z".into(), "añadir al registro".into()));
+                out.push(("a-z".into(), "hint-register".into()));
+                out.push(("A-Z".into(), "hint-register-add".into()));
                 return out;
             }
             Some(Awaiting::Char(c)) => {
                 let what = match c {
                     CharCommand::FindForward | CharCommand::FindBackward => {
-                        ("…", "primer carácter del nombre")
+                        ("…", "hint-first-char")
                     }
-                    CharCommand::SetMark | CharCommand::GoToMark => ("a-zA-Z", "marca"),
+                    CharCommand::SetMark | CharCommand::GoToMark => ("a-zA-Z", "hint-mark"),
                 };
                 out.push((what.0.into(), what.1.into()));
                 return out;
@@ -453,9 +454,9 @@ fn operator_motion(command: Command) -> Option<Command> {
 
 fn operator_lines(operator: Operator) -> &'static str {
     match operator {
-        Operator::Delete => "cortar n ficheros",
-        Operator::Yank => "copiar n ficheros",
-        Operator::DeleteForever => "borrar n ficheros para siempre",
+        Operator::Delete => "hint-cut-n",
+        Operator::Yank => "hint-copy-n",
+        Operator::DeleteForever => "hint-delete-n",
     }
 }
 
@@ -622,8 +623,8 @@ mod tests {
         let mut parser = Parser::new(normal, Keymap::factory_visual());
         run(&mut parser, "g");
         let hints = parser.continuations();
-        assert!(hints.contains(&("g".into(), "principio o posición n".into())));
-        assert!(hints.contains(&("x".into(), "5j".into())));
+        assert!(hints.contains(&("g".into(), "key-first-n".into())));
+        assert!(hints.contains(&("x".into(), Text::raw("5j"))));
         run(&mut parser, "<esc>y");
         let hints = parser.continuations();
         for key in ["y", "f", "d", "j", "gg", "'"] {

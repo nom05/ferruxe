@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::meta::Stat;
+use crate::i18n::Text;
 
 type Pair = (PathBuf, PathBuf);
 
@@ -32,25 +33,25 @@ fn same_but_case(from: &Path, to: &Path, stat: &Stat) -> bool {
 
 /// Says what forbids the whole, before anything is touched. The pairs that
 /// need to step aside are returned.
-pub(super) fn check(pairs: &[Pair]) -> Result<HashSet<PathBuf>, (PathBuf, String)> {
+pub(super) fn check(pairs: &[Pair]) -> Result<HashSet<PathBuf>, (PathBuf, Text)> {
     let sources: HashSet<&PathBuf> = pairs.iter().map(|(from, _)| from).collect();
     let mut targets = HashSet::new();
     let mut seen = HashSet::new();
     let mut apart = HashSet::new();
     for (from, to) in pairs {
-        let fail = |path: &Path, why: &str| Err((path.to_path_buf(), why.to_string()));
+        let fail = |path: &Path, why: &'static str| Err((path.to_path_buf(), Text::new(why)));
         if !seen.insert(from) {
-            return fail(from, "está dos veces en la lista");
+            return fail(from, "ops-listed-twice");
         }
         if !targets.insert(to) {
-            return fail(to, "es el destino de dos ficheros");
+            return fail(to, "ops-same-target");
         }
         let Ok(stat) = Stat::of(from) else {
-            return fail(from, "no existe");
+            return fail(from, "error-not-found");
         };
         if Stat::of(to).is_ok() && !sources.contains(to) {
             if !same_but_case(from, to, &stat) {
-                return fail(to, "ya existe");
+                return fail(to, "error-exists");
             }
             apart.insert(from.clone());
         }

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ferruxe::i18n::Lang;
 use ferruxe::ops::{Control, Engine, Item, Mode, Request, Sys, Trash};
 use rustix::io::Errno;
 
@@ -83,11 +84,12 @@ fn main() {
         threads,
     };
     let report = engine.run(&Request::Transfer(items), &Control::default());
+    let words = Lang::Es.catalog();
     for (path, error) in &report.errors {
-        eprintln!("{}: {error}", path.display());
+        eprintln!("{}: {}", path.display(), words.text(error));
     }
     for warning in &report.warnings {
-        eprintln!("aviso: {warning}");
+        eprintln!("aviso: {}", words.text(warning));
     }
     println!("{} hechos, {} fallos", report.done, report.failed);
     std::process::exit(i32::from(report.failed > 0));

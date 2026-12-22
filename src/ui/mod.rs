@@ -21,6 +21,7 @@ use ratatui::widgets::{Block, BorderType, Widget};
 use crate::config::Icons;
 use crate::core::{Mode, Severity, State, layout};
 use crate::fs::Entry;
+use crate::i18n::Text;
 use crate::text;
 pub use palette::{Depth, Palette};
 
@@ -37,6 +38,14 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
+    fn words(&self, text: &Text) -> String {
+        self.state.catalog().text(text)
+    }
+
+    fn get(&self, id: &'static str) -> String {
+        self.state.catalog().get(id)
+    }
+
     fn time(&self, mtime: (i64, u32)) -> String {
         Timestamp::new(mtime.0, mtime.1 as i32)
             .ok()
@@ -92,11 +101,10 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     let layout = state.layout();
     let fits = state.size.0 <= area.width && state.size.1 <= area.height;
     if layout.too_small || !fits {
-        let text = format!(
-            "Terminal pequeña: hacen falta {}×{}",
-            layout::MIN_WIDTH,
-            layout::MIN_HEIGHT
-        );
+        let text = Text::new("too-small")
+            .with("width", usize::from(layout::MIN_WIDTH))
+            .with("height", usize::from(layout::MIN_HEIGHT));
+        let text = cx.words(&text);
         let text = text::truncate_end(&text, usize::from(area.width));
         if area.height > 0 {
             buffer.set_string(area.x, area.y, &text, Style::new());
@@ -149,7 +157,7 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
             cursor,
         } => {
             let name = text::display_name(path.file_name().unwrap_or_default());
-            let labels: Vec<String> = choices.iter().map(lines::program).collect();
+            let labels: Vec<String> = choices.iter().map(|c| lines::program(c, cx)).collect();
             lines::list(buffer, area, &name, &labels, *cursor, cx);
         }
         Mode::Confirm(question) => jobs::question(buffer, area, question, cx),
@@ -190,11 +198,10 @@ fn tab_bar(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let state = cx.state;
     let mut right = String::new();
     if let Some(info) = &state.pane().info {
-        right = format!(
-            "{} · {} libres ",
-            text::sanitize(&info.kind),
-            decimal_size(info.free)
-        );
+        let free = Text::new("free-space")
+            .with("kind", info.kind.as_str())
+            .with("size", decimal_size(info.free));
+        right = format!("{} ", cx.words(&free));
     }
     let labels: Vec<String> = (0..state.tabs.len())
         .map(|i| {
@@ -264,27 +271,32 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let pane = state.pane();
     buffer.set_style(area, cx.palette.bar());
     let (mode, color) = match &state.mode {
-        Mode::Normal => ("NORMAL", theme.mode_normal),
-        Mode::Visual => ("VISUAL", theme.mode_visual),
-        Mode::Filter { .. } => ("FILTRO", theme.mode_search),
-        Mode::Menu(_) | Mode::List { .. } | Mode::Programs { .. } => ("MENÚ", theme.mode_search),
-        Mode::Command(_) => ("ORDEN", theme.mode_search),
-        Mode::Find(_) => ("BUSCAR", theme.mode_search),
-        Mode::Rename(_) | Mode::MakeDir { .. } => ("INSERCIÓN", theme.mode_search),
-        Mode::Confirm(_) | Mode::Conflict { .. } => ("PREGUNTA", theme.pending),
-        Mode::Jobs { .. } | Mode::Errors { .. } => ("OPERACIONES", theme.pending),
-        Mode::Comparing { .. } => ("COMPARANDO", theme.mode_search),
+        Mode::Normal => ("mode-normal", theme.mode_normal),
+        Mode::Visual => ("mode-visual", theme.mode_visual),
+        Mode::Filter { .. } => ("mode-filter", theme.mode_search),
+        Mode::Menu(_) | Mode::List { .. } | Mode::Programs { .. } => {
+            ("mode-menu", theme.mode_search)
+        }
+        Mode::Command(_) => ("mode-command", theme.mode_search),
+        Mode::Find(_) => ("mode-find", theme.mode_search),
+        Mode::Rename(_) | Mode::MakeDir { .. } => ("mode-insert", theme.mode_search),
+        Mode::Confirm(_) | Mode::Conflict { .. } => ("mode-question", theme.pending),
+        Mode::Jobs { .. } | Mode::Errors { .. } => ("mode-jobs", theme.pending),
+        Mode::Comparing { .. } => ("mode-comparing", theme.mode_search),
     };
 
     let mut right = String::new();
     if pane.is_navigating() {
-        right.push_str("cargando…  ");
+        right.push_str(&cx.get("loading"));
+        right.push_str("  ");
     }
     if let Some((a, b)) = pane.selection() {
-        right.push_str(&format!("{} seleccionados  ", b - a + 1));
+        let selected = Text::new("selected").with("n", b - a + 1);
+        right.push_str(&format!("{}  ", cx.words(&selected)));
     }
     if !pane.marked.is_empty() {
-        right.push_str(&format!("{} marcados  ", pane.marked.len()));
+        let marked = Text::new("marked").with("n", pane.marked.len());
+        right.push_str(&format!("{}  ", cx.words(&marked)));
     }
     if !pane.filter.is_empty() {
         let filter = text::sanitize(pane.filter.text());
@@ -295,11 +307,11 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
     right.push_str(&format!(
         "{position}/{}  {} {arrow} ",
         pane.len(),
-        pane.sort.key.label()
+        cx.get(pane.sort.key.label())
     ));
 
     let width = usize::from(area.width);
-    let badge = format!(" {mode} ");
+    let badge = format!(" {} ", cx.get(mode));
     buffer.set_string(area.x, area.y, &badge, cx.palette.badge(color));
     let start = text::width(&badge) + 1;
     let right = text::truncate_end(&right, width.saturating_sub(start)).into_owned();
@@ -349,7 +361,7 @@ fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> 
     let width = usize::from(area.width);
     // A complaint about what was typed goes over it until the next key.
     if matches!(state.mode, Mode::Comparing { .. }) {
-        let text = "comparando por contenido… Esc cancela";
+        let text = cx.get("comparing");
         buffer.set_string(area.x + 1, area.y, text, cx.palette.secondary());
         return None;
     }

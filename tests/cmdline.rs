@@ -250,7 +250,7 @@ fn emptying_the_trash_asks_and_says_what_goes() {
     let Mode::Confirm(question) = &h.state.mode else {
         panic!("no question: {}", h.notice());
     };
-    let text = h.state.question(question);
+    let text = h.asked(question);
     assert!(text.contains("No se puede deshacer"), "{text}");
     h.keys("n");
     assert_eq!(h.names("../Trash/files").len(), 3);

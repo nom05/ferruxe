@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::i18n::Text;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyCode {
     Char(char),
@@ -117,13 +119,11 @@ pub fn keys_to_string(keys: &[Key]) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyParseError(pub String);
 
-impl fmt::Display for KeyParseError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "tecla desconocida «{}»", self.0)
+impl From<KeyParseError> for Text {
+    fn from(e: KeyParseError) -> Self {
+        Self::new("key-unknown").with("text", e.0)
     }
 }
-
-impl std::error::Error for KeyParseError {}
 
 /// Reads Vim notation: `,o`, `<c-w>x`, `<a-i>`, `<f3>`, `<space>`.
 /// A `<` that does not open a known name stands for itself.

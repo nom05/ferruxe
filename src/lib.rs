@@ -6,6 +6,7 @@ pub mod config;
 pub mod core;
 pub mod find;
 pub mod fs;
+pub mod i18n;
 pub mod import;
 pub mod input;
 pub mod open;

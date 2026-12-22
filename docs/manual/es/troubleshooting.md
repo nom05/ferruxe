@@ -1,0 +1,50 @@
+# Solución de problemas
+
+## Los iconos salen como cuadrados
+
+Falta una fuente Nerd Font en la terminal. Instálala, o pon `icons = "ascii"` en
+[`[ui]`](configuration.md#aspecto).
+
+## El programa sale en otro idioma
+
+Mira `echo $LC_ALL $LC_MESSAGES $LANG`, o fija el idioma con `language` en la
+[configuración](configuration.md#aspecto). El francés está pendiente de revisión.
+
+## Las imágenes se ven a cuadros
+
+Son medios bloques: ferruxe no ha reconocido la terminal, o estás dentro de tmux o
+screen. Prueba `images = "kitty"` o `images = "sixel"` y reinicia.
+
+## Intro ya no abre los comprimidos con mi programa
+
+Pon [`archives = false`](archives.md#abrirlos-con-otro-programa).
+
+## Una macro se rechaza
+
+El aviso dice por qué. Se explica en
+[Nombres peligrosos](command-line.md#nombres-peligrosos).
+
+## `<c-i>` cambia de panel
+
+La terminal envía lo mismo para Ctrl-i y para el tabulador. Usa `:forward`.
+
+## `yf` no llega al portapapeles
+
+ferruxe usa `wl-copy`, `xclip` o `xsel`, y además pide a la terminal que lo copie,
+para que funcione por SSH. Algunas terminales lo tienen desactivado (OSC 52).
+
+## Ha quedado un fichero `.ferruxe-…`
+
+Es de una copia que se cortó de golpe. Si no hay ninguna en marcha, puedes
+borrarlo. Si se llama `.ferruxe-rename-…`, **no lo borres**: es un fichero tuyo a
+medio renombrar, con su nombre al final. Renómbralo.
+
+## Se ha perdido un aviso
+
+`:messages` lista los de esta sesión.
+
+## Informar de un fallo
+
+En [GitHub](https://github.com/nom05/ferruxe/issues). Di qué teclas pulsaste, tu
+terminal y lo que dice `ferruxe --version`. Quita antes los nombres de ficheros que
+no quieras enseñar.

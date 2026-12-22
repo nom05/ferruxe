@@ -40,9 +40,9 @@ fn output() -> io::Result<File> {
 }
 
 /// After a command that asked for it, with the terminal still lent.
-pub fn wait_for_key() -> io::Result<()> {
+pub fn wait_for_key(prompt: &str) -> io::Result<()> {
     let mut out = output()?;
-    write!(out, "\r\nPulsa una tecla para volver a ferruxe")?;
+    write!(out, "\r\n{prompt}")?;
     out.flush()?;
     enable_raw_mode()?;
     let pressed = loop {

@@ -6,10 +6,11 @@ pub mod state;
 mod theme;
 
 use std::collections::BTreeMap;
-use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::i18n::{Lang, Text};
 use crate::input::Keymap;
+use crate::ops::explain;
 pub use icons::{CLASSES, IconRule, IconSet};
 use reader::Reader;
 pub use theme::{Rgb, Theme};
@@ -74,6 +75,8 @@ pub struct Config {
     pub number: Number,
     pub scrolloff: usize,
     pub theme: String,
+    /// `None` is the one of the environment.
+    pub language: Option<Lang>,
     pub icons: Icons,
     pub columns: Vec<Column>,
     pub time_format: String,
@@ -106,6 +109,7 @@ impl Default for Config {
             number: Number::Relative,
             scrolloff: 4,
             theme: Theme::DEFAULT_NAME.into(),
+            language: None,
             icons: Icons::Nerd,
             columns: vec![Column::Name, Column::Size, Column::Perms, Column::Mtime],
             time_format: "%Y/%m/%d %H:%M".into(),
@@ -133,17 +137,7 @@ impl Default for Config {
 pub struct Diagnostic {
     pub file: PathBuf,
     pub line: Option<usize>,
-    pub message: String,
-}
-
-impl fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.file.display())?;
-        if let Some(line) = self.line {
-            write!(f, ":{line}")?;
-        }
-        write!(f, ": {}", self.message)
-    }
+    pub message: Text,
 }
 
 /// Where things live, from the environment.
@@ -152,6 +146,8 @@ pub struct Paths {
     pub home: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
+    /// The language of the environment.
+    pub lang: Lang,
 }
 
 impl Paths {
@@ -173,6 +169,7 @@ impl Paths {
                 .unwrap_or_else(|| base("XDG_CONFIG_HOME", ".config").join("config.toml")),
             state: base("XDG_STATE_HOME", ".local/state").join("state.toml"),
             home,
+            lang: Lang::from_env(|name| std::env::var(name).ok()),
         }
     }
 
@@ -190,6 +187,8 @@ impl Paths {
 pub struct Loaded {
     pub config: Config,
     pub theme: Theme,
+    /// The one to use: that of the file, or else that of the environment.
+    pub lang: Lang,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -207,7 +206,7 @@ pub fn load(paths: &Paths) -> Loaded {
                 diagnostics.push(Diagnostic {
                     file: paths.config.clone(),
                     line: None,
-                    message: e.to_string(),
+                    message: explain(&e),
                 });
             }
             Config::default()
@@ -215,6 +214,7 @@ pub fn load(paths: &Paths) -> Loaded {
     };
     let theme = load_theme(&config.theme, paths, &mut diagnostics);
     Loaded {
+        lang: config.language.unwrap_or(paths.lang),
         config,
         theme,
         diagnostics,
@@ -234,7 +234,7 @@ fn load_theme(name: &str, paths: &Paths, diagnostics: &mut Vec<Diagnostic>) -> T
             diagnostics.push(Diagnostic {
                 file,
                 line: None,
-                message: format!("no se puede leer el tema: {e}"),
+                message: Text::new("config-theme").with("why", explain(&e)),
             });
             Theme::default()
         }
@@ -276,11 +276,11 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                                 if path.is_absolute() {
                                     config.marks.insert(c, path);
                                 } else {
-                                    r.error(value.span(), "la marca necesita una ruta absoluta");
+                                    r.error(value.span(), "config-mark-path");
                                 }
                             }
                         }
-                        _ => r.error(key.span(), "una marca es una sola letra, a-z o A-Z"),
+                        _ => r.error(key.span(), "config-mark-letter"),
                     }
                 }
             }
@@ -298,7 +298,12 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                         if let Some(text) = r.string(lhs, rhs)
                             && let Err(e) = map.bind_user(lhs.get_ref(), &text)
                         {
-                            r.error(lhs.span(), format!("atajo «{}»: {e}", lhs.get_ref()));
+                            r.error(
+                                lhs.span(),
+                                Text::new("config-key")
+                                    .with("keys", lhs.get_ref().as_ref())
+                                    .with("why", Text::from(e)),
+                            );
                         }
                     }
                 }
@@ -352,7 +357,7 @@ fn read_icons<'a>(
                 }
                 "type" => match r.string(key, value) {
                     Some(class) if CLASSES.contains(&class.as_str()) => rule.class = Some(class),
-                    _ => r.error(value.span(), "«type» es dir, exe, reg o link"),
+                    _ => r.error(value.span(), "config-icon-type"),
                 },
                 "icon" => {
                     let icon = r.string(key, value).unwrap_or_default();
@@ -360,7 +365,7 @@ fn read_icons<'a>(
                     if icon.chars().count() == 1 && crate::text::width(&icon) == 1 {
                         rule.icon = icon;
                     } else {
-                        r.error(value.span(), "el icono es un solo carácter de una columna");
+                        r.error(value.span(), "config-icon");
                     }
                 }
                 _ => r.unknown(key, &["match", "type", "icon"]),
@@ -395,7 +400,7 @@ fn read_ui<'a>(
                 .collect();
             match <[u16; 3]>::try_from(parts) {
                 Ok(parts) => config.miller = parts,
-                Err(_) => r.error(value.span(), "«miller» necesita tres enteros positivos"),
+                Err(_) => r.error(value.span(), "config-miller"),
             }
         }
         "number" => r.choice(
@@ -430,11 +435,16 @@ fn read_ui<'a>(
         "theme" => {
             if let Some(name) = r.string(key, value) {
                 if name.is_empty() || name.contains('/') {
-                    r.error(value.span(), "el tema es un nombre, no una ruta");
+                    r.error(value.span(), "config-theme-name");
                 } else {
                     config.theme = name;
                 }
             }
+        }
+        "language" => {
+            let mut choices = vec![("auto", None)];
+            choices.extend(Lang::ALL.map(|l| (l.code(), Some(l))));
+            r.choice(&mut config.language, key, value, &choices);
         }
         "icons" => r.choice(
             &mut config.icons,
@@ -475,7 +485,10 @@ fn read_ui<'a>(
             if let Some(format) = r.string(key, value) {
                 match jiff::fmt::strtime::format(&format, &jiff::ZonedDateTime::default()) {
                     Ok(_) => config.time_format = format,
-                    Err(e) => r.error(value.span(), format!("formato de fecha: {e}")),
+                    Err(e) => r.error(
+                        value.span(),
+                        Text::new("config-time").with("why", e.to_string()),
+                    ),
                 }
             }
         }
@@ -492,6 +505,7 @@ fn read_ui<'a>(
                 "icons",
                 "columns",
                 "time_format",
+                "language",
             ],
         ),
     }
@@ -556,7 +570,7 @@ fn read_rules<'a>(r: &mut Reader<'a>, key: &reader::Key, value: &reader::Value<'
             }
         }
         if rule.patterns.is_empty() || rule.run.is_empty() {
-            r.error(item.span(), "la regla necesita «match» y «run»");
+            r.error(item.span(), "config-rule");
         } else {
             rules.push(rule);
         }
@@ -571,7 +585,12 @@ mod tests {
 
     fn read(text: &str) -> (Config, Vec<String>) {
         let (config, errors) = parse(text, Path::new("c.toml"), Path::new("/home/u"));
-        (config, errors.iter().map(ToString::to_string).collect())
+        let shown = |d: &Diagnostic| {
+            let line = d.line.map_or(String::new(), |l| format!("{l}"));
+            let why = Lang::Es.catalog().text(&d.message);
+            format!("{}:{line}: {why}", d.file.display())
+        };
+        (config, errors.iter().map(shown).collect())
     }
 
     #[test]

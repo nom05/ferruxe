@@ -10,6 +10,7 @@ use rustix::io::Errno;
 use super::control::{Cancelled, Control};
 use super::meta::{Losses, Object, Stat, preserve, preserve_path};
 use super::sys::Sys;
+use crate::i18n::failure;
 
 /// Longest stretch between two looks at pause and cancel.
 const RANGE: usize = 32 << 20;
@@ -98,7 +99,7 @@ impl Copier<'_> {
                     .open(from)?;
                 let before = Stat::of_file(&source)?;
                 if !before.is_file() {
-                    return Err(io::Error::other("ya no es un fichero normal").into());
+                    return Err(failure("ops-not-regular").into());
                 }
                 let target = OpenOptions::new()
                     .write(true)
@@ -130,15 +131,13 @@ impl Copier<'_> {
                 std::os::unix::fs::symlink(std::fs::read_link(from)?, to)?;
                 Ok(self.finish_special(from, stat, to, losses))
             }
-            FileType::Socket => Err(io::Error::other("los sockets no se copian").into()),
+            FileType::Socket => Err(failure("ops-socket").into()),
             kind @ (FileType::Fifo | FileType::CharacterDevice | FileType::BlockDevice) => {
                 let device = makedev(stat.rdev.0, stat.rdev.1);
                 mknodat(CWD, to, kind, Mode::RUSR | Mode::WUSR, device)?;
                 Ok(self.finish_special(from, stat, to, losses))
             }
-            FileType::Directory | FileType::Unknown => {
-                Err(io::Error::other("tipo de fichero desconocido").into())
-            }
+            FileType::Directory | FileType::Unknown => Err(failure("ops-unknown-type").into()),
         }
     }
 

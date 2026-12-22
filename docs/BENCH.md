@@ -21,6 +21,17 @@ Metas: R-04 menos de 100 ms, R-05 menos de 16 ms (p99), R-06 menos de 50 ms. Se
 cumplen las tres. R-05 mide la copia en marcha: lo que se escribe en los 250 ms
 siguientes a `p` espera a su resultado, a propósito (véase `DECISIONS.md`).
 
+Al acabar la fase 5, con los catálogos de los cuatro idiomas (L-07):
+
+```
+R-06 arranque, primer fotograma                      mediana    2.53 ms   p99    4.88 ms
+R-06 arranque, lista visible                         mediana    2.60 ms   p99    5.01 ms
+R-04 abrir 100 000 entradas                          mediana   44.36 ms   p99   45.45 ms
+Tecla j/k con 100 000 entradas                       mediana    0.48 ms   p99    1.25 ms
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.16 ms   p99    0.64 ms
+R-05 tecla mientras se copian 2 GB                   mediana    0.11 ms   p99    1.11 ms
+```
+
 Al acabar la fase 3, con la configuración de fábrica:
 
 ```

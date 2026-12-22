@@ -49,13 +49,13 @@ pub fn list(
 }
 
 /// A line of the menu of `:file`.
-pub fn program(launch: &Launch) -> String {
+pub fn program(launch: &Launch, cx: &Context) -> String {
     let label = match launch {
         Launch::Rule(rule) => match &rule.name {
             Some(name) => format!("{name}: {}", rule.run),
             None => rule.run.clone(),
         },
-        Launch::Editor => "editor".into(),
+        Launch::Editor => cx.get("program-editor"),
         Launch::System => "xdg-open".into(),
     };
     text::sanitize(&label).into_owned()

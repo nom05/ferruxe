@@ -2,6 +2,7 @@
 
 use super::keys::check_macros;
 use super::{Kind, Note, Reader, Rule};
+use crate::i18n::Text;
 
 /// `{a,b},<m1,m2>` or `a,b`: the patterns, and what follows them.
 fn patterns(text: &str) -> (Vec<String>, &str) {
@@ -60,7 +61,7 @@ impl Reader<'_> {
     pub(super) fn association(&mut self, rest: &str, viewer: bool) {
         let (patterns, rest) = patterns(rest);
         if patterns.is_empty() || rest.is_empty() {
-            self.missing("faltan los patrones o el programa");
+            self.missing("import-rule-empty");
             return;
         }
         let before = self.preview.len();
@@ -71,15 +72,9 @@ impl Reader<'_> {
         if self.preview.len() > before {
             let any = |wanted: &[&str]| patterns.iter().any(|p| wanted.contains(&p.as_str()));
             if any(&["image/*", "*.png"]) {
-                self.note(
-                    Kind::Changed,
-                    "ferruxe ya dibuja las imágenes: borra esta regla para verlas",
-                );
+                self.note(Kind::Changed, "import-rule-images");
             } else if any(&["*", "*[^/]"]) {
-                self.note(
-                    Kind::Changed,
-                    "ferruxe ya colorea el texto y dibuja las imágenes: esta regla lo tapa",
-                );
+                self.note(Kind::Changed, "import-rule-all");
             }
         }
     }
@@ -90,7 +85,7 @@ impl Reader<'_> {
             None => (None, program),
         };
         // Each program of a line is reported on its own.
-        let report = |reader: &mut Self, kind: Kind, reason: String| {
+        let report = |reader: &mut Self, kind: Kind, reason: Text| {
             reader.notes.push(Note {
                 line: reader.line,
                 kind,
@@ -99,7 +94,7 @@ impl Reader<'_> {
             });
         };
         if run.starts_with("FUSE_MOUNT") {
-            let reason = "ferruxe no monta ficheros comprimidos ni sistemas remotos";
+            let reason = "import-rule-mount";
             report(self, Kind::Missing, reason.into());
             return;
         }
@@ -107,7 +102,7 @@ impl Reader<'_> {
         // Marks for the status bar, the split screen and the preview of vifm.
         if run.contains("%S") && !run.starts_with("!!") {
             run = format!("!!{}", run.replace("%S", ""));
-            let reason = "%S no existe: la salida se lee antes de volver";
+            let reason = "import-rule-status";
             report(self, Kind::Changed, reason.into());
         }
         for mark in ["%s", "%q"] {
@@ -116,7 +111,7 @@ impl Reader<'_> {
                 report(
                     self,
                     Kind::Changed,
-                    format!("se quita {mark}, que no hace falta"),
+                    Text::new("import-rule-mark").with("mark", mark),
                 );
             }
         }
@@ -141,7 +136,7 @@ impl Reader<'_> {
         }
         let first = run.trim_start_matches('!').split_whitespace().next();
         if let Some(first) = first.filter(|p| !(self.executable)(p)) {
-            let reason = format!("«{first}» no está instalado: la regla queda inactiva");
+            let reason = Text::new("import-rule-absent").with("name", first);
             report(self, Kind::Changed, reason);
         }
         let rule = Rule {

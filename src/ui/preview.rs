@@ -40,7 +40,7 @@ pub fn render(buffer: &mut Buffer, area: Rect, cx: &Context) {
         Body::Image(picture) => ratatui_image::Image::new(&picture.0).render(inner, buffer),
         Body::Card(kind) => card(buffer, inner, kind, &preview.entry, cx),
         Body::Failed(error) => {
-            let error = text::sanitize(error);
+            let error = cx.words(error);
             let error = text::truncate_end(&error, usize::from(inner.width));
             let style = cx.palette.fg(cx.palette.theme.error);
             buffer.set_string(inner.x, inner.y, &error, style);
@@ -93,19 +93,22 @@ fn source(buffer: &mut Buffer, area: Rect, lines: &[Line], cx: &Context) {
     }
 }
 
-fn card(buffer: &mut Buffer, area: Rect, kind: &str, entry: &Entry, cx: &Context) {
+fn card(buffer: &mut Buffer, area: Rect, kind: &'static str, entry: &Entry, cx: &Context) {
     let mut rows = vec![
-        ("tipo", kind.to_string()),
-        ("tamaño", text::human_size(entry.size)),
-        ("permisos", text::permissions(entry.mode)),
-        ("fecha", cx.time(entry.mtime)),
+        ("card-type", cx.get(kind)),
+        ("card-size", text::human_size(entry.size)),
+        ("card-mode", text::permissions(entry.mode)),
+        ("card-date", cx.time(entry.mtime)),
     ];
     if let Some(link) = &entry.link {
         let target = link.target.to_string_lossy();
-        rows.push(("destino", text::sanitize(&target).into_owned()));
+        rows.push(("card-target", text::sanitize(&target).into_owned()));
     }
-    for ((label, value), y) in rows.iter().zip(area.y..area.bottom()) {
-        let line = format!("{label:<9} {value}");
+    let labels: Vec<String> = rows.iter().map(|(id, _)| cx.get(id)).collect();
+    let widest = labels.iter().map(|l| text::width(l)).max().unwrap_or(0);
+    let rows = labels.iter().zip(rows.iter().map(|(_, value)| value));
+    for ((label, value), y) in rows.zip(area.y..area.bottom()) {
+        let line = format!("{label:<widest$}  {value}");
         let line = text::truncate_end(&line, usize::from(area.width));
         buffer.set_string(area.x, y, &line, cx.palette.secondary());
     }

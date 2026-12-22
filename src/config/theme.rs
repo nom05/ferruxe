@@ -118,7 +118,7 @@ impl Theme {
             if let Some(text) = r.string(key, value) {
                 match Rgb::parse(&text) {
                     Some(color) => *slot = color,
-                    None => r.error(value.span(), "un color se escribe «#rrggbb»"),
+                    None => r.error(value.span(), "config-color"),
                 }
             }
         }

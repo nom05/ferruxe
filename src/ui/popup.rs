@@ -6,6 +6,7 @@ use ratatui::widgets::{Clear, Widget};
 use super::{Context, framed};
 use crate::core::SortMenu;
 use crate::fs::SortKey;
+use crate::i18n::Text;
 use crate::text;
 
 fn window(buffer: &mut Buffer, area: Rect, title: &str, cx: &Context) -> Rect {
@@ -55,7 +56,10 @@ pub fn hints(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let mut title = text::sanitize(&cx.state.parser.pending()).into_owned();
     let hidden = hints.len().saturating_sub(rows * columns);
     if hidden > 0 {
-        title.push_str(&format!(" · y {hidden} más"));
+        let more = Text::new("hints-more")
+            .with("title", title)
+            .with("n", hidden);
+        title = cx.words(&more);
     }
     let inner = window(buffer, place, &title, cx);
     for (i, (key, description)) in hints.iter().take(rows * columns).enumerate() {
@@ -84,7 +88,13 @@ pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
     let arrow = if menu.sort.reverse { '↓' } else { '↑' };
     let width = 32.min(area.width);
     let height = SortKey::ALL.len() as u16 + 3;
-    let inner = centered(buffer, area, (width, height), &format!("Orden {arrow}"), cx);
+    let inner = centered(
+        buffer,
+        area,
+        (width, height),
+        &cx.words(&Text::new("sort-title").with("arrow", arrow)),
+        cx,
+    );
     for (i, key) in SortKey::ALL.iter().enumerate() {
         let y = inner.y + i as u16;
         if i == menu.cursor {
@@ -94,12 +104,17 @@ pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
             );
             buffer.set_string(inner.x, y, "▌", cx.palette.frame(true));
         }
-        buffer.set_string(inner.x + 2, y, key.label(), ratatui::style::Style::new());
+        buffer.set_string(
+            inner.x + 2,
+            y,
+            cx.get(key.label()),
+            ratatui::style::Style::new(),
+        );
     }
     buffer.set_string(
         inner.x + 1,
         inner.bottom() - 1,
-        "Enter elige · r invierte",
+        cx.get("sort-help"),
         cx.palette.secondary(),
     );
 }

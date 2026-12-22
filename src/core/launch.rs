@@ -11,7 +11,7 @@ impl State {
     pub(super) fn ask_programs(&mut self, purpose: Purpose) {
         match self.pane().current_path() {
             Some(path) => self.effects.push(Effect::Programs { path, purpose }),
-            None => self.warn("no hay ningún fichero"),
+            None => self.warn("no-file"),
         }
     }
 
@@ -37,7 +37,7 @@ impl State {
             Launch::System => ("xdg-open %c", true),
             Launch::Editor => {
                 if background {
-                    self.warn("el editor necesita la terminal: ábrelo con Intro");
+                    self.warn("editor-needs-terminal");
                 } else {
                     self.effects.push(Effect::Edit(path.to_path_buf()));
                 }

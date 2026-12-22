@@ -1,5 +1,6 @@
 //! `[[icon]]` rules: the icon of some names, or of a kind of file.
 
+use crate::i18n::Text;
 use std::ffi::OsStr;
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
@@ -29,7 +30,7 @@ pub struct IconSet {
 
 impl IconSet {
     /// Also the globs that could not be read.
-    pub fn new(rules: &[IconRule]) -> (Self, Vec<String>) {
+    pub fn new(rules: &[IconRule]) -> (Self, Vec<Text>) {
         let mut set = Self::default();
         let mut wrong = Vec::new();
         let mut files = GlobSetBuilder::new();
@@ -55,13 +56,13 @@ impl IconSet {
                         builder.add(glob);
                         icons.push(icon);
                     }
-                    Err(e) => wrong.push(e.to_string()),
+                    Err(e) => wrong.push(Text::raw(e.to_string())),
                 }
             }
         }
         match (files.build(), dirs.build()) {
             (Ok(files), Ok(dirs)) => (set.files, set.dirs) = (files, dirs),
-            (Err(e), _) | (_, Err(e)) => wrong.push(e.to_string()),
+            (Err(e), _) | (_, Err(e)) => wrong.push(Text::raw(e.to_string())),
         }
         (set, wrong)
     }

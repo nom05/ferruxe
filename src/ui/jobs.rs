@@ -8,8 +8,9 @@ use ratatui::style::{Modifier, Style};
 
 use super::popup::centered;
 use super::{Context, decimal_size, framed};
-use crate::core::{Mode, Question};
-use crate::ops::{Choice, Conflict, JobState, JobView, Stat};
+use crate::core::{CHOICES, COMPARE, Mode, Question};
+use crate::i18n::Text;
+use crate::ops::{Conflict, JobState, JobView, Stat};
 use crate::text;
 
 fn clock(left: Duration) -> String {
@@ -33,40 +34,37 @@ fn share(done: u64, total: u64) -> String {
 }
 
 /// What the job is doing, in one word, and the rest of its title.
-fn heading(job: &JobView) -> (String, &str) {
-    let (verb, rest) = job.title.split_once(' ').unwrap_or((&job.title, ""));
-    let label = match job.state {
-        JobState::Queued => return ("En cola".into(), &job.title),
+fn heading(job: &JobView, cx: &Context) -> (String, String) {
+    let id = match job.state {
+        JobState::Queued => "state-queued",
         JobState::Running => {
-            return match verb {
-                "Copiar" => ("Copiando".into(), rest),
-                "Mover" => ("Moviendo".into(), rest),
-                "Borrar" => ("Borrando".into(), rest),
-                "Enviar" => ("Enviando".into(), rest),
-                _ => ("En marcha".into(), &job.title),
-            };
+            let part = |name| cx.state.catalog().attribute(&job.title, name);
+            if let (Some(doing), Some(rest)) = (part("doing"), part("rest")) {
+                return (doing, rest);
+            }
+            "state-running"
         }
-        JobState::Paused => "En pausa",
-        JobState::Waiting => "Conflicto",
-        JobState::Syncing => "Al disco",
-        JobState::Done => "Hecho",
-        JobState::Failed => "Con errores",
-        JobState::Cancelled => "Cancelado",
+        JobState::Paused => "state-paused",
+        JobState::Waiting => "state-waiting",
+        JobState::Syncing => "state-syncing",
+        JobState::Done => "state-done",
+        JobState::Failed => "state-failed",
+        JobState::Cancelled => "state-cancelled",
     };
-    (label.into(), &job.title)
+    (cx.get(id), cx.words(&job.title))
 }
 
-fn details(job: &JobView, width: usize) -> String {
+fn details(job: &JobView, width: usize, cx: &Context) -> String {
     let p = &job.progress;
     let mut parts = Vec::new();
     if !job.conflicts.is_empty() {
-        parts.push(format!("{} por resolver", job.conflicts.len()));
+        parts.push(cx.words(&Text::new("jobs-to-resolve").with("n", job.conflicts.len())));
     }
     if job.failed > 0 {
-        parts.push(format!("{} errores", job.failed));
+        parts.push(cx.words(&Text::new("jobs-errors").with("n", job.failed)));
     }
     if job.state == JobState::Syncing {
-        parts.push("copiado, escribiendo en el disco: no lo desmontes".into());
+        parts.push(cx.get("jobs-syncing"));
     } else if !job.state.is_over() && job.state != JobState::Queued {
         let bytes = p.total_bytes > 0;
         let done = if bytes {
@@ -87,7 +85,7 @@ fn details(job: &JobView, width: usize) -> String {
                 format!("{done}/{}", p.total_files)
             });
         } else {
-            parts.push(format!("{done} · calculando"));
+            parts.push(cx.words(&Text::new("jobs-counting").with("done", done)));
         }
         if job.state == JobState::Running && bytes {
             parts.push(format!("{}/s", decimal_size(job.speed)));
@@ -103,12 +101,13 @@ pub fn panel(buffer: &mut Buffer, area: Rect, cx: &Context) {
         state.mode,
         Mode::Jobs { .. } | Mode::Errors { .. } | Mode::Conflict { .. }
     );
-    let inner = framed(buffer, area, "Operaciones", focused, cx);
+    let inner = framed(buffer, area, &cx.get("jobs-title"), focused, cx);
     let rows = usize::from(inner.height);
     let top = (state.job_cursor + 1).saturating_sub(rows);
     let hidden = state.jobs.len().saturating_sub(rows);
     if hidden > 0 {
-        let more = format!(" y {hidden} más ");
+        let more = cx.words(&Text::new("jobs-more").with("n", hidden));
+        let more = format!(" {more} ");
         let x = area.right().saturating_sub(text::width(&more) as u16 + 2);
         buffer.set_string(x, area.y, more, cx.palette.secondary());
     }
@@ -118,7 +117,7 @@ pub fn panel(buffer: &mut Buffer, area: Rect, cx: &Context) {
             let line = Rect::new(inner.x, y, inner.width, 1);
             buffer.set_style(line, cx.palette.cursor(true));
         }
-        let (label, title) = heading(job);
+        let (label, title) = heading(job, cx);
         let color = match job.state {
             JobState::Failed => cx.palette.theme.error,
             JobState::Done => cx.palette.theme.mode_normal,
@@ -128,10 +127,9 @@ pub fn panel(buffer: &mut Buffer, area: Rect, cx: &Context) {
         buffer.set_string(inner.x + 1, y, format!("{label:<11}"), style);
         let width = usize::from(inner.width);
         let room = width.saturating_sub(14);
-        let right = details(job, width);
+        let right = details(job, width, cx);
         let right = text::truncate_end(&right, room);
         let at = width.saturating_sub(text::width(&right) + 1);
-        let title = text::sanitize(title);
         let title = text::truncate_end(&title, at.saturating_sub(15));
         buffer.set_string(inner.x + 13, y, &title, Style::new());
         buffer.set_string(inner.x + at as u16, y, &right, cx.palette.secondary());
@@ -140,7 +138,7 @@ pub fn panel(buffer: &mut Buffer, area: Rect, cx: &Context) {
 
 fn side(stat: &Stat, cx: &Context) -> String {
     let size = if stat.is_dir() {
-        "directorio".into()
+        cx.get("conflict-directory")
     } else {
         text::human_size(stat.size)
     };
@@ -152,40 +150,61 @@ pub fn conflict(buffer: &mut Buffer, area: Rect, conflict: &Conflict, cx: &Conte
     let width = 72.min(area.width);
     let room = usize::from(width).saturating_sub(4);
     let title = text::truncate_name(&name, room.saturating_sub(12)).into_owned();
-    let inner = centered(buffer, area, (width, 9), &format!("Ya existe {title}"), cx);
-    let options: Vec<&str> = [
-        (Choice::Overwrite, "s sobrescribir"),
-        (Choice::Skip, "t saltar"),
-        (Choice::Rename, "r renombrar"),
-        (Choice::Newest, "m más reciente"),
-        (Choice::Merge, "f fusionar"),
-    ]
-    .into_iter()
-    .filter(|(choice, _)| conflict.allows(*choice))
-    .map(|(_, text)| text)
-    .chain((!conflict.same_file()).then_some("c comparar"))
-    .collect();
+    let inner = centered(
+        buffer,
+        area,
+        (width, 9),
+        &cx.words(&Text::new("conflict-title").with("name", title)),
+        cx,
+    );
+    let options: Vec<String> = CHOICES
+        .into_iter()
+        .filter(|(choice, _)| conflict.allows(*choice))
+        .map(|(_, id)| id)
+        .chain((!conflict.same_file()).then_some(COMPARE))
+        .map(|id| {
+            let key = cx.state.catalog().key(id).unwrap_or(' ');
+            format!("{key} {}", cx.get(id))
+        })
+        .collect();
     let newer = |a: &Stat, b: &Stat| {
         if a.mtime > b.mtime {
-            "  más nuevo"
+            format!("  {}", cx.get("conflict-newer"))
         } else {
-            ""
+            String::new()
         }
     };
     let (source, target) = (&conflict.source, &conflict.target);
+    let heads = [cx.get("conflict-new"), cx.get("conflict-old")];
+    let indent = heads.iter().map(|h| text::width(h)).max().unwrap_or(0) + 1;
     let half = options.len().div_ceil(2);
     let lines = [
         format!(
-            "Nuevo: {}",
+            "{:<indent$}{}",
+            heads[0],
             cx.state
                 .display_path(conflict.origin.as_ref().unwrap_or(&conflict.from))
         ),
-        format!("       {}{}", side(source, cx), newer(source, target)),
-        format!("Hay:   {}", cx.state.display_path(&conflict.to)),
-        format!("       {}{}", side(target, cx), newer(target, source)),
+        format!(
+            "{:indent$}{}{}",
+            "",
+            side(source, cx),
+            newer(source, target)
+        ),
+        format!(
+            "{:<indent$}{}",
+            heads[1],
+            cx.state.display_path(&conflict.to)
+        ),
+        format!(
+            "{:indent$}{}{}",
+            "",
+            side(target, cx),
+            newer(target, source)
+        ),
         options[..half].join(" · "),
         options[half..].join(" · "),
-        "Mayúscula: para todos · Esc: decidir luego".into(),
+        cx.get("conflict-help"),
     ];
     for (i, line) in lines.iter().enumerate().take(usize::from(inner.height)) {
         let style = match i {
@@ -202,29 +221,33 @@ pub fn errors(buffer: &mut Buffer, area: Rect, job: &JobView, top: usize, cx: &C
     let width = area.width.saturating_sub(4).max(10);
     let most = (area.height * 2 / 3).max(4);
     let height = (job.errors.len() as u16).saturating_add(3).min(most);
-    let title = format!("{} errores", job.failed);
+    let title = cx.words(&Text::new("jobs-errors").with("n", job.failed));
     let inner = centered(buffer, area, (width, height), &title, cx);
     let room = usize::from(inner.width).saturating_sub(2);
     let rows = usize::from(inner.height).saturating_sub(1);
     for (i, (path, error)) in job.errors.iter().skip(top).take(rows).enumerate() {
-        let error = text::sanitize(error);
+        let error = cx.words(error);
         let path = cx.state.display_path(path);
         let path = text::truncate_start(&path, room.saturating_sub(text::width(&error) + 2));
         let line = format!("{path}: {error}");
         let line = text::truncate_end(&line, room);
         buffer.set_string(inner.x + 1, inner.y + i as u16, &line, Style::new());
     }
-    let help = text::truncate_end("j k recorre · Esc vuelve", room).into_owned();
+    let help = text::truncate_end(&cx.get("errors-help"), room).into_owned();
     let y = inner.bottom().saturating_sub(1);
     buffer.set_string(inner.x + 1, y, help, cx.palette.secondary());
 }
 
-/// One that must be read whole, in as many lines as it takes.
-fn long_question(buffer: &mut Buffer, area: Rect, question: &str, cx: &Context) {
-    let width = area.width.min(64);
-    let room = usize::from(width).saturating_sub(4).max(1);
+/// The key that says yes, and that any other says no.
+fn answers(cx: &Context) -> String {
+    let yes = cx.state.catalog().key("confirm-yes").unwrap_or('y');
+    cx.words(&Text::new("confirm-yes").with("key", yes))
+}
+
+/// In as many lines as it takes: the end is what warns.
+fn wrapped(text: &str, room: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
-    for word in question.split(' ') {
+    for word in text.split(' ') {
         let line = lines.last_mut().expect("starts with one");
         if !line.is_empty() && text::width(line) + 1 + text::width(word) > room {
             lines.push(word.to_string());
@@ -235,45 +258,32 @@ fn long_question(buffer: &mut Buffer, area: Rect, question: &str, cx: &Context) 
             line.push_str(word);
         }
     }
+    lines
+}
+
+pub fn question(buffer: &mut Buffer, area: Rect, question: &Question, cx: &Context) {
+    // In one line if it fits. If not, a long name gives way.
+    let mut most = usize::from(area.width.saturating_sub(4)).max(1);
+    let mut text = cx.words(&cx.state.question(question, usize::MAX));
+    if text::width(&text) > most {
+        most = most.min(60);
+        text = cx.words(&cx.state.question(question, most / 2));
+    }
+    let title = cx.get("confirm");
+    let keys = answers(cx);
+    let lines = wrapped(&text, most);
+    let widest = lines.iter().chain([&keys]).map(|l| text::width(l)).max();
+    let width = (widest.unwrap_or(0) as u16 + 4).max(34).min(area.width);
     let size = (width, lines.len() as u16 + 3);
-    let inner = centered(buffer, area, size, "Confirmar", cx);
+    let inner = centered(buffer, area, size, &title, cx);
+    let room = usize::from(inner.width).saturating_sub(2);
     let style = cx.palette.fg(cx.palette.theme.error);
     let rows = usize::from(inner.height).saturating_sub(1);
     for (i, line) in lines.iter().take(rows).enumerate() {
         let line = text::truncate_end(line, room);
         buffer.set_string(inner.x + 1, inner.y + i as u16, line, style);
     }
-    let keys = text::truncate_end("s sí · otra tecla, no", room);
-    buffer.set_string(
-        inner.x + 1,
-        inner.bottom() - 1,
-        keys,
-        cx.palette.secondary(),
-    );
-}
-
-pub fn question(buffer: &mut Buffer, area: Rect, question: &Question, cx: &Context) {
-    let text = cx.state.question(question);
-    let width = (text::width(&text) as u16)
-        .saturating_add(4)
-        .clamp(34, area.width.max(34));
-    let width = width.min(area.width);
-    if matches!(question, Question::EmptyTrash { .. }) {
-        return long_question(buffer, area, &text, cx);
-    }
-    let inner = centered(buffer, area, (width, 4), "Confirmar", cx);
-    let room = usize::from(inner.width).saturating_sub(2);
-    // The end is what warns: the path gives way.
-    let shown = if text::width(&text) > room {
-        let (head, tail) = text.split_at(text.rfind(" para siempre?").unwrap_or(0));
-        let head = text::truncate_end(head, room.saturating_sub(text::width(tail)));
-        format!("{head}{tail}")
-    } else {
-        text
-    };
-    let shown = text::truncate_end(&shown, room);
-    let style = cx.palette.fg(cx.palette.theme.error);
-    buffer.set_string(inner.x + 1, inner.y, &shown, style);
-    let keys = text::truncate_end("s sí · otra tecla, no", room).into_owned();
-    buffer.set_string(inner.x + 1, inner.y + 1, keys, cx.palette.secondary());
+    let keys = text::truncate_end(&keys, room);
+    let y = inner.bottom().saturating_sub(1);
+    buffer.set_string(inner.x + 1, y, keys, cx.palette.secondary());
 }

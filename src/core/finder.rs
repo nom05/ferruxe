@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use super::{Effect, Mode, State};
 use crate::find::{Found, Hit, Query};
+use crate::i18n::Text;
 use crate::input::{Key, KeyCode, LineEdit, LineOutcome};
 use crate::text;
 
@@ -171,10 +172,15 @@ impl State {
             return;
         }
         let shown = finder.hits.len();
-        let mut title = format!("Resultados de «{}»", text::sanitize(finder.line.text()));
-        if finder.matched > shown {
-            title.push_str(&format!(": {shown} de {}", finder.matched));
+        let title = if finder.matched > shown {
+            Text::new("finder-title-some")
+                .with("shown", shown)
+                .with("total", finder.matched)
+        } else {
+            Text::new("finder-title")
         }
+        .with("text", finder.line.text());
+        let title = self.catalog().text(&title);
         let lines = finder
             .hits
             .iter()

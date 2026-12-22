@@ -1,3 +1,4 @@
+use crate::i18n::Text;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::File;
@@ -102,13 +103,10 @@ impl Losses {
         }
     }
 
-    pub fn describe(&self) -> Vec<String> {
+    pub fn describe(&self) -> Vec<Text> {
         self.0
             .iter()
-            .map(|(what, n)| {
-                let files = if *n == 1 { "fichero" } else { "ficheros" };
-                format!("no se conserva {what} en {n} {files}")
-            })
+            .map(|(what, n)| Text::new(what).with("n", *n))
             .collect()
     }
 }
@@ -170,7 +168,7 @@ fn copy_xattrs(from: &Object, to: &Object, losses: &mut Losses) -> bool {
         Ok(names) => names,
         Err(Errno::OPNOTSUPP | Errno::NOSYS) => return false,
         Err(_) => {
-            losses.add("los atributos extendidos");
+            losses.add("ops-lost-xattrs");
             return false;
         }
     };
@@ -180,9 +178,9 @@ fn copy_xattrs(from: &Object, to: &Object, losses: &mut Losses) -> bool {
         // Labels of the security modules belong to the destination.
         if copied.is_err() && !name.as_bytes().starts_with(b"security.") {
             losses.add(if name.as_bytes().starts_with(b"system.posix_acl") {
-                "la lista de acceso (ACL)"
+                "ops-lost-acl"
             } else {
-                "los atributos extendidos"
+                "ops-lost-xattrs"
             });
         }
     }
@@ -220,17 +218,17 @@ pub fn preserve(from: &Object, stat: &Stat, to: &File, created: &Stat, losses: &
             if !group {
                 mode &= !0o2000;
             }
-            losses.add("el propietario");
+            losses.add("ops-lost-owner");
         }
     }
     // An access list changes the permissions too.
     let extra = copy_xattrs(from, &Object::File(to), losses);
     let right = same_owner && !extra && created.mode & 0o7777 == mode;
     if !right && fchmod(to, Mode::from_raw_mode(mode)).is_err() {
-        losses.add("los permisos");
+        losses.add("ops-lost-mode");
     }
     if futimens(to, &times(stat)).is_err() {
-        losses.add("la fecha");
+        losses.add("ops-lost-date");
     }
 }
 
@@ -248,7 +246,7 @@ pub fn preserve_path(from: &Path, stat: &Stat, to: &Path, losses: &mut Losses) {
         )
         .is_err()
     {
-        losses.add("el propietario");
+        losses.add("ops-lost-owner");
     }
     copy_xattrs(&Object::Path(from), &Object::Path(to), losses);
     if stat.kind() != FileType::Symlink
@@ -260,9 +258,9 @@ pub fn preserve_path(from: &Path, stat: &Stat, to: &Path, losses: &mut Losses) {
         )
         .is_err()
     {
-        losses.add("los permisos");
+        losses.add("ops-lost-mode");
     }
     if utimensat(CWD, to, &times(stat), AtFlags::SYMLINK_NOFOLLOW).is_err() {
-        losses.add("la fecha");
+        losses.add("ops-lost-date");
     }
 }

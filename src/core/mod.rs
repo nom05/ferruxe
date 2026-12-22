@@ -20,6 +20,7 @@ use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, View};
 use crate::find::{Found, Query};
 use crate::fs::compare::Comparison;
 use crate::fs::{Filter, FsInfo, Kind, Listing, Sort, SortKey, Users};
+use crate::i18n::{Catalog, Lang, Text};
 use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
     Outcome, Parser, Target,
@@ -31,8 +32,8 @@ use bulk::Bulk;
 pub use command::{CommandMode, Completion, Run};
 pub use finder::Finder;
 use layout::Layout;
+pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, shown};
 use operate::{Change, Operation};
-pub use operate::{Held, JobOrder, Question, Rename, UNNAMED, files, shown};
 pub use pane::{Goal, History, Pane, Pending};
 
 /// Work for the rest of the program.
@@ -89,7 +90,7 @@ pub enum Effect {
     /// Give an operation to the queue.
     Submit {
         id: u64,
-        title: String,
+        title: Text,
         request: crate::ops::Request,
     },
     Job(JobOrder),
@@ -106,7 +107,7 @@ pub enum Effect {
 pub enum Message {
     Listed {
         id: u64,
-        result: Result<Arc<Listing>, String>,
+        result: Result<Arc<Listing>, Text>,
     },
     FsInfo {
         dir: PathBuf,
@@ -121,7 +122,7 @@ pub enum Message {
     },
     DirSize {
         dir: PathBuf,
-        result: Result<u64, String>,
+        result: Result<u64, Text>,
     },
     DirChanged(PathBuf),
     Edited {
@@ -129,16 +130,16 @@ pub enum Message {
         text: Option<Vec<u8>>,
     },
     Extracted {
-        copy: Result<PathBuf, String>,
+        copy: Result<PathBuf, Text>,
         then: Then,
     },
     Compared {
         id: u64,
-        result: Result<Comparison, String>,
+        result: Result<Comparison, Text>,
     },
     Users(Users),
     Config(Box<Loaded>),
-    Notice(Severity, String),
+    Notice(Severity, Text),
     Job(Event),
     /// What a command with `%m` or `%u` printed.
     Output {
@@ -276,6 +277,7 @@ pub struct State {
     pub parser: Parser,
     pub config: Config,
     pub theme: Theme,
+    pub lang: Lang,
     pub size: (u16, u16),
     pub home: PathBuf,
     pub users: Users,
@@ -338,6 +340,7 @@ impl State {
             parser: Parser::default(),
             config: Config::default(),
             theme: Theme::default(),
+            lang: Lang::default(),
             size,
             home,
             users: Users::default(),
@@ -620,7 +623,7 @@ impl State {
                 }
                 Outcome::Ex { command, .. } => self.execute(&command),
                 Outcome::Invalid(keys) => {
-                    self.warn(format!("«{keys}» no es una orden"));
+                    self.warn(Text::new("not-a-command").with("text", keys));
                 }
             }
         }
@@ -631,12 +634,25 @@ impl State {
         });
     }
 
-    fn info(&mut self, text: impl Into<String>) {
-        self.notice = Some((Severity::Info, text.into()));
+    /// The words of the language in use.
+    pub fn catalog(&self) -> &'static Catalog {
+        self.lang.catalog()
     }
 
-    fn warn(&mut self, text: impl Into<String>) {
-        self.notice = Some((Severity::Warning, text.into()));
+    pub fn notify(&mut self, severity: Severity, text: &Text) {
+        self.notice = Some((severity, self.catalog().text(text)));
+    }
+
+    fn info(&mut self, text: impl Into<Text>) {
+        self.notify(Severity::Info, &text.into());
+    }
+
+    fn warn(&mut self, text: impl Into<Text>) {
+        self.notify(Severity::Warning, &text.into());
+    }
+
+    fn error(&mut self, text: impl Into<Text>) {
+        self.notify(Severity::Error, &text.into());
     }
 
     fn action(&mut self, action: Action) {
@@ -656,7 +672,7 @@ impl State {
                     file: pane.current().map(|e| e.name.clone()),
                 };
                 self.marks.insert(name, mark);
-                self.info(format!("marca {name} puesta"));
+                self.info(Text::new("mark-set").with("name", name));
             }
             Action::Operate {
                 operator,
@@ -674,7 +690,7 @@ impl State {
     // --- Movement --------------------------------------------------------
 
     /// Where a motion leads. The error is the message for the user.
-    fn resolve(&self, motion: Motion, count: Option<usize>, alone: bool) -> Result<usize, String> {
+    fn resolve(&self, motion: Motion, count: Option<usize>, alone: bool) -> Result<usize, Text> {
         let pane = self.pane();
         let last = pane.len().saturating_sub(1);
         let n = count.unwrap_or(1);
@@ -690,21 +706,21 @@ impl State {
             Motion::PageUp => pane.cursor.saturating_sub(n.saturating_mul(rows)),
             Motion::Find { c, backward } => self.find(c, backward, n, alone)?,
             Motion::RepeatFind { reverse } => {
-                let (c, backward) = self.last_find.ok_or("no hay ningún f ni F que repetir")?;
+                let (c, backward) = self.last_find.ok_or("no-last-find")?;
                 self.find(c, backward != reverse, n, alone)?
             }
             Motion::SearchNext { reverse } => self.search_from(reverse, n)?,
             Motion::Mark(name) => {
                 let mark = self
                     .mark(name)
-                    .ok_or_else(|| format!("la marca {name} no existe"))?;
+                    .ok_or_else(|| Text::new("mark-missing").with("name", name))?;
                 if mark.dir != pane.dir {
-                    return Err(format!("la marca {name} está en otro directorio"));
+                    return Err(Text::new("mark-elsewhere").with("name", name));
                 }
                 match &mark.file {
                     Some(file) => pane
                         .find(file)
-                        .ok_or_else(|| format!("el fichero de la marca {name} no está"))?,
+                        .ok_or_else(|| Text::new("mark-file-gone").with("name", name))?,
                     None => pane.cursor,
                 }
             }
@@ -712,7 +728,7 @@ impl State {
     }
 
     /// `f` and `F` wrap around on their own, but not when they select.
-    fn find(&self, c: char, backward: bool, n: usize, wrap: bool) -> Result<usize, String> {
+    fn find(&self, c: char, backward: bool, n: usize, wrap: bool) -> Result<usize, Text> {
         let pane = self.pane();
         let matches: Vec<usize> = (0..pane.len())
             .filter(|&i| {
@@ -720,7 +736,7 @@ impl State {
                     .is_some_and(|e| e.name.to_string_lossy().starts_with(c))
             })
             .collect();
-        let missing = || format!("ningún nombre empieza por «{c}» en ese sentido");
+        let missing = || Text::new("no-name-starts").with("c", c);
         if matches.is_empty() {
             return Err(missing());
         }
@@ -846,8 +862,8 @@ impl State {
                 then: Then::Open,
             }),
             Some(Kind::File | Kind::Unknown) => self.effects.push(Effect::Open(path)),
-            None => self.warn("el enlace está roto"),
-            Some(_) => self.warn("no es un fichero normal: no se abre"),
+            None => self.warn("link-broken"),
+            Some(_) => self.warn("not-openable"),
         }
     }
 
@@ -867,7 +883,7 @@ impl State {
                     },
                 );
             }
-            None => self.warn("no hay más historial"),
+            None => self.warn("no-more-history"),
         }
     }
 
@@ -971,10 +987,10 @@ impl State {
             }
             Command::Shell | Command::Terminal if self.refuse_in_archive() => {}
             Command::FuzzyFind if self.pane().is_archive() => {
-                self.warn("el buscador no entra en los archivos comprimidos");
+                self.warn("no-finder-in-archive");
             }
             Command::OpenBackground if self.pane().is_archive() => {
-                self.warn("dentro de un archivo comprimido, ábrelo con Intro");
+                self.warn("open-inside-with-enter");
             }
             Command::MakeDir if self.refuse_in_archive() => {}
             Command::Shell => {
@@ -999,20 +1015,13 @@ impl State {
                     Some(e) if e.kind == Kind::Dir => pane.dir.join(&e.name),
                     _ => pane.dir.clone(),
                 };
-                self.info(format!(
-                    "calculando el tamaño de {}…",
-                    self.display_path(&dir)
-                ));
+                self.info(Text::new("measuring").with("path", self.display_path(&dir)));
                 self.effects.push(Effect::DirSize(dir));
             }
             Command::EditConfig => self.effects.push(Effect::EditConfig),
             Command::ToggleWrap => {
                 self.wrap = !self.wrap;
-                self.info(if self.wrap {
-                    "ajuste de línea activado"
-                } else {
-                    "ajuste de línea desactivado"
-                });
+                self.info(if self.wrap { "wrap-on" } else { "wrap-off" });
             }
             Command::ViewFile | Command::EditFile => {
                 let pane = self.pane();
@@ -1030,7 +1039,7 @@ impl State {
                             _ => Effect::Edit(path),
                         });
                     } else {
-                        self.warn("no es un fichero normal");
+                        self.warn("not-regular");
                     }
                 }
             }
@@ -1093,7 +1102,7 @@ impl State {
                 pane.cursor = cursor;
                 self.mode = Mode::Visual;
             }
-            None => self.warn("no hay ninguna selección anterior"),
+            None => self.warn("no-last-selection"),
         }
     }
 
@@ -1216,14 +1225,14 @@ impl State {
             Message::Edited { id, text } => self.edited(id, text),
             Message::Extracted { copy, then } => match copy {
                 Ok(copy) => {
-                    self.info("copia de solo lectura: lo que cambies no vuelve al archivo");
+                    self.info("read-only-copy");
                     self.effects.push(match then {
                         Then::Open => Effect::Open(copy),
                         Then::View => Effect::Page(copy),
                         Then::Edit => Effect::Edit(copy),
                     });
                 }
-                Err(e) => self.notice = Some((Severity::Error, e)),
+                Err(e) => self.error(e),
             },
             Message::Compared { id, result } => self.compared(id, result),
             Message::Listed { id, result } => {
@@ -1263,12 +1272,12 @@ impl State {
             Message::DirSize { dir, result } => match result {
                 Ok(size) => {
                     let text = crate::text::human_size(size);
-                    self.info(format!("{}: {text}", self.display_path(&dir)));
+                    self.info(Text::raw(format!("{}: {text}", self.display_path(&dir))));
                     self.dir_sizes.insert(dir, size);
                 }
                 Err(e) => {
-                    let text = format!("{}: {e}", self.display_path(&dir));
-                    self.notice = Some((Severity::Error, text));
+                    let path = self.display_path(&dir);
+                    self.error(Text::new("error-at").with("path", path).with("why", e));
                 }
             },
             Message::DirChanged(dir) => {
@@ -1302,10 +1311,10 @@ impl State {
             Message::Config(loaded) => {
                 self.configure(*loaded);
                 if self.notice.is_none() {
-                    self.info("configuración recargada");
+                    self.info("config-reloaded");
                 }
             }
-            Message::Notice(severity, text) => self.notice = Some((severity, text)),
+            Message::Notice(severity, text) => self.notify(severity, &text),
             Message::Job(event) => self.job_event(event),
         }
         self.settle();
@@ -1317,6 +1326,7 @@ impl State {
         let changed_view = loaded.config.view != self.config.view;
         // Saving the file for something else does not undo `za`.
         let changed_dotfiles = loaded.config.dotfiles != self.config.dotfiles;
+        self.lang = loaded.lang;
         self.config = loaded.config;
         self.theme = loaded.theme;
         self.parser
@@ -1341,9 +1351,9 @@ impl State {
             let more = loaded.diagnostics.len() - 1;
             let mut text = self.describe(first);
             if more > 0 {
-                text.push_str(&format!(" (y {more} más)"));
+                text = Text::new("and-more").with("what", text).with("n", more);
             }
-            self.notice = Some((Severity::Error, text));
+            self.error(text);
         }
     }
 
@@ -1356,9 +1366,11 @@ impl State {
         }
     }
 
-    fn describe(&self, d: &Diagnostic) -> String {
+    fn describe(&self, d: &Diagnostic) -> Text {
         let line = d.line.map(|l| format!(":{l}")).unwrap_or_default();
-        format!("{}{line}: {}", self.display_path(&d.file), d.message)
+        Text::new("error-at")
+            .with("path", format!("{}{line}", self.display_path(&d.file)))
+            .with("why", d.message.clone())
     }
 
     fn refresh(&mut self, tab: usize, pane: usize) {
@@ -1376,7 +1388,7 @@ impl State {
         );
     }
 
-    fn listed(&mut self, id: u64, result: Result<Arc<Listing>, String>) {
+    fn listed(&mut self, id: u64, result: Result<Arc<Listing>, Text>) {
         let matches = |p: &Pane| p.pending.as_ref().is_some_and(|w| w.id == id);
         for t in 0..self.tabs.len() {
             for p in 0..2 {
@@ -1431,23 +1443,23 @@ impl State {
                                 .is_none()
                         {
                             self.mode = Mode::Normal;
-                            self.warn("el fichero ya no está");
+                            self.warn("file-gone");
                         }
                         self.effects.push(Effect::FsInfo(dir));
                         if stale {
                             self.refresh(t, p);
                         }
                     }
-                    Err(e) => self.list_failed(t, p, pending, &e),
+                    Err(e) => self.list_failed(t, p, pending, e),
                 }
                 return;
             }
         }
     }
 
-    fn list_failed(&mut self, tab: usize, pane: usize, pending: Pending, error: &str) {
-        let text = format!("{}: {error}", self.display_path(&pending.dir));
-        self.notice = Some((Severity::Error, text));
+    fn list_failed(&mut self, tab: usize, pane: usize, pending: Pending, error: Text) {
+        let path = self.display_path(&pending.dir);
+        self.error(Text::new("error-at").with("path", path).with("why", error));
         // The rest of a command line was meant for that directory.
         self.script.clear();
         let never_listed = self.tabs[tab].panes[pane].listing.is_none();
@@ -1644,7 +1656,10 @@ impl State {
                     .collect();
             }
         }
-        self.parser.continuations()
+        let catalog = self.catalog();
+        let keys = self.parser.continuations().into_iter();
+        keys.map(|(keys, what)| (keys, catalog.text(&what)))
+            .collect()
     }
 
     /// Warns, and leaves Visual, if the pane shows the inside of an archive.
@@ -1660,7 +1675,7 @@ impl State {
         if matches!(self.mode, Mode::Visual) {
             self.leave_visual();
         }
-        self.warn("los archivos comprimidos son de solo lectura");
+        self.warn("archives-read-only");
     }
 
     /// Name of the first component of a tab, for the tab bar.
@@ -1676,13 +1691,17 @@ impl State {
         }
     }
 
+    fn prompt(&self, id: &'static str) -> String {
+        format!("{} ", self.catalog().get(id))
+    }
+
     /// What is typed in the last line, split at the cursor, after its label.
-    pub fn typed_line(&self) -> Option<(&'static str, &str, &str)> {
+    pub fn typed_line(&self) -> Option<(String, &str, &str)> {
         let (label, line) = match &self.mode {
-            Mode::Filter { line } => ("=", line),
-            Mode::MakeDir { line } => ("crear directorio: ", line),
-            Mode::Command(mode) => (":", &mode.line),
-            Mode::Find(finder) => ("buscar: ", &finder.line),
+            Mode::Filter { line } => ("=".into(), line),
+            Mode::MakeDir { line } => (self.prompt("prompt-mkdir"), line),
+            Mode::Command(mode) => (":".into(), &mode.line),
+            Mode::Find(finder) => (self.prompt("prompt-find"), &finder.line),
             _ => return None,
         };
         Some((label, line.before_cursor(), line.after_cursor()))

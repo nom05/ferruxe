@@ -60,10 +60,7 @@ impl Run<'_> {
                 continue;
             };
             if item.mode == Mode::Move {
-                self.report().fail(
-                    &item.from,
-                    "un archivo comprimido es de solo lectura: se copia, no se mueve",
-                );
+                self.report().fail(&item.from, "ops-archive-read-only");
                 continue;
             }
             let (Some(parent), Some(name)) = (item.to.parent(), item.to.file_name()) else {

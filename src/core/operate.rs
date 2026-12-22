@@ -4,12 +4,23 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use super::{Bulk, Effect, Goal, Mode, Pending, Severity, State};
+use super::{Bulk, Effect, Goal, Mode, Pending, State};
+use crate::i18n::Text;
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator, Target};
 use crate::ops::{
     Answer, Choice, Conflict, Event, Item, JobState, JobView, Journal, Mode as Transfer, Report,
     Request, Step, outermost,
 };
+
+/// What a conflict offers, with the message that has its name and its key.
+pub const CHOICES: [(Choice, &str); 5] = [
+    (Choice::Overwrite, "choice-overwrite"),
+    (Choice::Skip, "choice-skip"),
+    (Choice::Rename, "choice-rename"),
+    (Choice::Newest, "choice-newest"),
+    (Choice::Merge, "choice-merge"),
+];
+pub const COMPARE: &str = "choice-compare";
 
 /// The register that every operation writes to.
 pub const UNNAMED: char = '"';
@@ -47,7 +58,7 @@ pub enum Question {
     },
     /// The list of names was wrong.
     EditAgain {
-        why: String,
+        why: Text,
         bulk: Bulk,
         text: Vec<u8>,
     },
@@ -64,9 +75,9 @@ pub struct Rename {
 /// An operation under way.
 #[derive(Debug, Clone)]
 pub(super) struct Operation {
-    title: String,
-    /// `movid`, to agree with how many.
-    participle: String,
+    title: Text,
+    /// The message for when it is over; its title does if there is none.
+    done: Option<&'static str>,
     after: After,
     /// Keys handled when it began: a window never opens over later ones.
     typed: u64,
@@ -90,13 +101,6 @@ pub(super) enum After {
 pub(super) enum Change {
     Operate(Operator, Option<char>, Target),
     Run(Command, Option<char>),
-}
-
-pub fn files(n: usize) -> String {
-    match n {
-        1 => "1 fichero".into(),
-        n => format!("{n} ficheros"),
-    }
 }
 
 /// Bytes that are not UTF-8 are edited as characters of a private plane, and
@@ -146,10 +150,10 @@ pub fn shown(text: &str) -> String {
 
 pub(super) fn check_name(name: &OsStr) -> Result<(), &'static str> {
     match name.as_bytes() {
-        b"" => Err("el nombre está vacío"),
-        b"." | b".." => Err("ese nombre está reservado"),
-        name if name.contains(&b'/') => Err("un nombre no puede llevar «/»"),
-        name if name.contains(&0) => Err("un nombre no puede llevar un byte nulo"),
+        b"" => Err("name-empty"),
+        b"." | b".." => Err("name-reserved"),
+        name if name.contains(&b'/') => Err("name-slash"),
+        name if name.contains(&0) => Err("name-nul"),
         _ => Ok(()),
     }
 }
@@ -159,7 +163,7 @@ impl State {
 
     /// Files of a range, in the order of the list. Also puts the cursor on
     /// the first one, as Vim does.
-    fn take(&mut self, target: Target) -> Result<Vec<PathBuf>, String> {
+    fn take(&mut self, target: Target) -> Result<Vec<PathBuf>, Text> {
         let pane = self.pane();
         let last = pane.len().saturating_sub(1);
         let (from, to) = match target {
@@ -174,7 +178,7 @@ impl State {
                     .map(|e| pane.dir.join(&e.name))
                     .collect::<Vec<_>>();
                 if paths.len() < pane.marked.len() {
-                    return Err("hay marcados que el filtro oculta: Esc los desmarca".into());
+                    return Err("marked-hidden".into());
                 }
                 self.pane_mut().marked.clear();
                 return Ok(paths);
@@ -193,14 +197,14 @@ impl State {
             self.leave_visual();
         }
         if paths.is_empty() {
-            return Err("no hay ningún fichero".into());
+            return Err("no-file".into());
         }
         self.pane_mut().cursor = from;
         Ok(paths)
     }
 
     /// Those that a command without a range works on.
-    pub(super) fn chosen(&mut self) -> Result<Vec<PathBuf>, String> {
+    pub(super) fn chosen(&mut self) -> Result<Vec<PathBuf>, Text> {
         let target = if matches!(self.mode, Mode::Visual) {
             Target::Selection
         } else {
@@ -252,13 +256,13 @@ impl State {
                     })
                     .collect();
                 self.store(register, held);
-                self.info(format!("{} al registro · p copia, P mueve", files(n)));
+                self.info(Text::new("yanked").with("n", n));
             }
             Operator::Delete if self.config.trash => {
-                let title = format!("Enviar {} a la papelera", files(n));
+                let title = Text::new("job-trash").with("n", n);
                 self.submit(
                     title,
-                    "a la papelera",
+                    "done-trash",
                     After::Cut(register),
                     Request::Trash(paths),
                 );
@@ -287,19 +291,19 @@ impl State {
         self.registers.insert(UNNAMED, held);
     }
 
-    fn held(&self, register: Option<char>) -> Result<Vec<Held>, String> {
+    fn held(&self, register: Option<char>) -> Result<Vec<Held>, Text> {
         if self
             .operations
             .values()
             .any(|o| matches!(o.after, After::Cut(_)))
         {
-            return Err("todavía se está cortando: espera a que acabe".into());
+            return Err("still-cutting".into());
         }
         let name = register.unwrap_or(UNNAMED).to_ascii_lowercase();
         match self.registers.get(&name) {
             Some(held) if !held.is_empty() => Ok(held.clone()),
-            _ if name == UNNAMED => Err("no hay nada que pegar".into()),
-            _ => Err(format!("el registro {name} está vacío")),
+            _ if name == UNNAMED => Err("nothing-to-put".into()),
+            _ => Err(Text::new("register-empty").with("name", name)),
         }
     }
 
@@ -316,16 +320,18 @@ impl State {
         let place = self.display_path(&dir);
         if matches!(command, Command::LinkAbsolute | Command::LinkRelative) {
             if held.iter().any(|h| h.trashed) {
-                return self.warn("está en la papelera: no se enlaza");
+                return self.warn("no-link-to-trash");
             }
             let items: Vec<_> = held
                 .into_iter()
                 .map(|h| (h.path, dir.join(h.name)))
                 .collect();
-            let title = format!("Enlazar {} en {place}", files(items.len()));
+            let title = Text::new("job-link")
+                .with("n", items.len())
+                .with("place", place);
             let relative = command == Command::LinkRelative;
             let request = Request::Link { items, relative };
-            return self.submit(title, "enlazad", After::Record, request);
+            return self.submit(title, "done-link", After::Record, request);
         }
         let all = command == Command::PutMove;
         let items: Vec<Item> = held
@@ -346,17 +352,18 @@ impl State {
     fn transfer(&mut self, mut items: Vec<Item>, dir: &Path) {
         items.retain(|i| i.mode == Transfer::Copy || i.from != i.to);
         if items.is_empty() {
-            return self.warn("ya está en ese directorio");
+            return self.warn("already-there");
         }
         let copies = items.iter().any(|i| i.mode == Transfer::Copy);
-        let (verb, participle) = if copies {
-            ("Copiar", "copiad")
+        let (title, done) = if copies {
+            ("job-copy", "done-copy")
         } else {
-            ("Mover", "movid")
+            ("job-move", "done-move")
         };
-        let n = files(items.len());
-        let title = format!("{verb} {n} a {}", self.display_path(dir));
-        self.submit(title, participle, After::Record, Request::Transfer(items));
+        let title = Text::new(title)
+            .with("n", items.len())
+            .with("place", self.display_path(dir));
+        self.submit(title, done, After::Record, Request::Transfer(items));
     }
 
     pub(super) fn send_to_other(&mut self, mode: Transfer) {
@@ -392,7 +399,7 @@ impl State {
                 self.operate(operator, register, target);
             }
             Some(Change::Run(command, register)) => self.put(command, register),
-            None => self.warn("no hay ninguna operación que repetir"),
+            None => self.warn("nothing-to-repeat"),
         }
     }
 
@@ -411,8 +418,8 @@ impl State {
             .collect::<Vec<_>>()
             .join(&b'\n');
         self.info(match paths.as_slice() {
-            [path] => format!("al portapapeles: {}", self.display_path(path)),
-            _ => format!("{} rutas al portapapeles", paths.len()),
+            [path] => Text::new("clipboard-path").with("path", self.display_path(path)),
+            _ => Text::new("clipboard-paths").with("n", paths.len()),
         });
         self.effects.push(Effect::Clipboard(text));
     }
@@ -421,7 +428,7 @@ impl State {
 
     pub(super) fn undo(&mut self, redo: bool) {
         if !self.operations.is_empty() {
-            return self.warn("hay una operación en marcha: espera o cancélala con Ctrl-w j");
+            return self.warn("undo-busy");
         }
         let stack = if redo {
             &mut self.undone
@@ -430,9 +437,9 @@ impl State {
         };
         let Some(journal) = stack.pop() else {
             return self.warn(if redo {
-                "no hay nada que rehacer"
+                "nothing-to-redo"
             } else {
-                "no hay nada que deshacer"
+                "nothing-to-undo"
             });
         };
         let title = journal.title.clone();
@@ -463,8 +470,8 @@ impl State {
 
     pub(super) fn submit(
         &mut self,
-        title: String,
-        participle: &str,
+        title: Text,
+        done: &'static str,
         after: After,
         request: Request,
     ) {
@@ -473,7 +480,7 @@ impl State {
             id,
             Operation {
                 title: title.clone(),
-                participle: participle.into(),
+                done: Some(done).filter(|id| !id.is_empty()),
                 after,
                 typed: self.typed,
             },
@@ -513,16 +520,12 @@ impl State {
             }
             Event::Synced { path, error } => {
                 let path = self.display_path(&path);
-                self.notice = Some(match error {
-                    None => (
-                        Severity::Info,
-                        format!("{path}: todo escrito en el disco, ya se puede desmontar"),
-                    ),
-                    Some(e) => (
-                        Severity::Error,
-                        format!("{path}: no se ha podido escribir todo: {e}"),
-                    ),
-                });
+                match error {
+                    None => self.info(Text::new("synced").with("path", path)),
+                    Some(e) => {
+                        self.error(Text::new("sync-failed").with("path", path).with("why", e));
+                    }
+                }
             }
         }
     }
@@ -592,67 +595,59 @@ impl State {
             if self.is_attentive(operation.typed) {
                 self.mode = Mode::Confirm(Question::DeleteForever(report.no_trash));
             } else {
-                let n = files(report.no_trash.len());
-                self.warn(format!(
-                    "ahí no hay papelera: {n} sin borrar · D borra para siempre"
-                ));
+                self.warn(Text::new("no-trash-there").with("n", report.no_trash.len()));
             }
         }
     }
 
     fn announce(&mut self, operation: &Operation, report: &Report, inverted: bool) {
-        let place = |path: &Path| {
-            if path.as_os_str().is_empty() {
-                String::new()
-            } else {
-                format!("{}: ", self.display_path(path))
+        let title = operation.title.clone();
+        if let Some((path, error)) = report.errors.first() {
+            let mut text = error.clone();
+            if !path.as_os_str().is_empty() {
+                let path = self.display_path(path);
+                text = Text::new("error-at").with("path", path).with("why", text);
             }
-        };
-        let notice = if let Some((path, error)) = report.errors.first() {
-            let more = match report.failed {
-                0 | 1 => String::new(),
-                n => format!(" (y {} errores más)", n - 1),
-            };
-            (Severity::Error, format!("{}{error}{more}", place(path)))
+            if report.failed > 1 {
+                text = Text::new("more-errors")
+                    .with("what", text)
+                    .with("n", report.failed - 1);
+            }
+            self.error(text);
         } else if report.cancelled {
-            (Severity::Warning, format!("cancelado: {}", operation.title))
+            self.warn(Text::new("done-cancelled").with("what", title));
         } else if let Some(warning) = report.warnings.first() {
-            let more = match report.warnings.len() {
-                1 => String::new(),
-                n => format!(" (y {} avisos más)", n - 1),
-            };
-            (Severity::Warning, format!("{warning}{more}"))
+            let mut text = warning.clone();
+            if report.warnings.len() > 1 {
+                text = Text::new("more-warnings")
+                    .with("what", text)
+                    .with("n", report.warnings.len() - 1);
+            }
+            self.warn(text);
         } else if inverted {
-            let what = match operation.after {
-                After::Undo(_) => "deshecho",
-                _ => "rehecho",
+            let id = match operation.after {
+                After::Undo(_) => "done-undone",
+                _ => "done-redone",
             };
-            (Severity::Info, format!("{what}: {}", operation.title))
+            self.info(Text::new(id).with("what", title));
         } else if report.done > 0 {
-            let n = report.done as usize;
-            let mut text = match operation.participle.as_str() {
-                "" => operation.title.clone(),
-                whole if whole.contains(' ') => format!("{} {whole}", files(n)),
-                stem => format!("{} {stem}{}", files(n), if n == 1 { "o" } else { "os" }),
+            let mut text = match operation.done {
+                Some(id) => Text::new(id).with("n", report.done),
+                None => title,
             };
             if report.skipped > 0 {
-                text.push_str(&format!(", {} sin tocar", report.skipped));
+                text = Text::new("done-and-skipped")
+                    .with("what", text)
+                    .with("n", report.skipped);
             }
-            text.push_str(match operation.after {
-                After::Cut(_) => " · p pega, u deshace",
-                After::Forget => "",
-                _ => " · u deshace",
+            self.info(match operation.after {
+                After::Cut(_) => Text::new("done-cut").with("what", text),
+                After::Forget => text,
+                _ => Text::new("done-undoable").with("what", text),
             });
-            (Severity::Info, text)
         } else if report.skipped > 0 {
-            (
-                Severity::Info,
-                format!("{} sin tocar", files(report.skipped as usize)),
-            )
-        } else {
-            return;
-        };
-        self.notice = Some(notice);
+            self.info(Text::new("done-only-skipped").with("n", report.skipped));
+        }
     }
 
     /// Reads again the lists that changed. The cursor goes to what appeared
@@ -717,7 +712,7 @@ impl State {
             };
         }
         let (Some(entry), Some(from)) = (pane.current(), pane.current_path()) else {
-            return self.warn("no hay ningún fichero");
+            return self.warn("no-file");
         };
         let name = editable(&entry.name);
         let dot = name
@@ -756,8 +751,9 @@ impl State {
                 self.mode = Mode::Normal;
                 let to = from.with_file_name(&name);
                 if to != from {
-                    let title =
-                        format!("Renombrar {} a {}", self.display_path(&from), shown(&text));
+                    let title = Text::new("job-rename-to")
+                        .with("path", self.display_path(&from))
+                        .with("name", shown(&text));
                     self.submit(title, "", After::Record, Request::Rename { from, to });
                 }
             }
@@ -778,7 +774,7 @@ impl State {
                 }
                 self.mode = Mode::Normal;
                 let path = self.pane().dir.join(name);
-                let title = format!("Crear {}", self.display_path(&path));
+                let title = Text::new("job-create").with("path", self.display_path(&path));
                 let request = Request::MakeDir {
                     paths: vec![path],
                     parents: false,
@@ -811,33 +807,23 @@ impl State {
         }
     }
 
-    pub fn question(&self, question: &Question) -> String {
+    /// The question, with a name cut to `room` columns.
+    pub fn question(&self, question: &Question, room: usize) -> Text {
         match question {
-            Question::DeleteForever(paths) => {
-                let what = match paths.as_slice() {
-                    [path] => {
-                        let name = path.file_name().unwrap_or(path.as_os_str());
-                        format!("«{}»", crate::text::display_name(name))
-                    }
-                    _ => files(paths.len()),
-                };
-                format!("¿Borrar {what} para siempre? No se puede deshacer")
+            Question::DeleteForever(paths) => match paths.as_slice() {
+                [path] => {
+                    let name = path.file_name().unwrap_or(path.as_os_str());
+                    let name = crate::text::display_name(name);
+                    let name = crate::text::truncate_name(&name, room);
+                    Text::new("ask-delete-one").with("name", name)
+                }
+                _ => Text::new("ask-delete-many").with("n", paths.len()),
+            },
+            Question::EmptyTrash { .. } => {
+                Text::new("ask-empty-trash").with("path", self.display_path(&self.trash_dir))
             }
-            Question::EmptyTrash { .. } => format!(
-                "¿Vaciar la papelera? Todo lo que hay en {} y en la de este disco \
-                 se borra para siempre. No se puede deshacer",
-                self.display_path(&self.trash_dir)
-            ),
-            Question::EditAgain { why, .. } => format!("{why}. ¿Volver a editar la lista?"),
-            Question::Quit { .. } => {
-                let n = self.operations.len();
-                let what = if n == 1 {
-                    "una operación en marcha".into()
-                } else {
-                    format!("{n} operaciones en marcha")
-                };
-                format!("Hay {what}. ¿Cancelar y salir?")
-            }
+            Question::EditAgain { why, .. } => Text::new("ask-edit-again").with("why", why.clone()),
+            Question::Quit { .. } => Text::new("ask-quit").with("n", self.operations.len()),
         }
     }
 
@@ -845,18 +831,21 @@ impl State {
         let Mode::Confirm(question) = std::mem::replace(&mut self.mode, Mode::Normal) else {
             return;
         };
-        if !matches!(key.plain_char(), Some('s' | 'S' | 'y' | 'Y')) {
-            return self.info("no se ha hecho nada");
+        // `y` is understood in every language.
+        let yes = self.catalog().key("confirm-yes");
+        let typed = key.plain_char().map(|c| c.to_ascii_lowercase());
+        if typed.is_none() || (typed != yes && typed != Some('y')) {
+            return self.info("nothing-done");
         }
         match question {
             Question::DeleteForever(paths) => {
                 let paths = outermost(paths);
-                let title = format!("Borrar {} para siempre", files(paths.len()));
-                self.submit(title, "para siempre", After::Forget, Request::Delete(paths));
+                let title = Text::new("job-delete").with("n", paths.len());
+                self.submit(title, "done-delete", After::Forget, Request::Delete(paths));
             }
             Question::EmptyTrash { near } => {
                 let request = Request::EmptyTrash { near };
-                self.submit("Vaciar la papelera".into(), "", After::Emptied, request);
+                self.submit("job-empty-trash".into(), "", After::Emptied, request);
             }
             Question::Quit { save } => self.effects.push(Effect::Quit { save }),
             Question::EditAgain { bulk, text, .. } => self.edit_names(bulk, text),
@@ -909,13 +898,13 @@ impl State {
         if typed.is_some_and(|t| self.is_attentive(t)) {
             self.mode = Mode::Conflict { job: id, conflict };
         } else if awaited {
-            self.warn("hay conflictos por resolver: Ctrl-w j y Enter");
+            self.warn("conflicts-waiting");
         }
     }
 
     pub(super) fn focus_jobs(&mut self) {
         if self.jobs.is_empty() {
-            self.info("no hay operaciones en marcha");
+            self.info("no-jobs");
         } else {
             self.mode = Mode::Jobs { cutting: false };
         }
@@ -954,14 +943,14 @@ impl State {
                     };
                     self.job_cursor = to.unwrap_or(self.job_cursor);
                 } else {
-                    self.warn("solo se reordena lo que está en cola");
+                    self.warn("only-queued-move");
                 }
             }
             KeyCode::Enter => {
                 if let Some(conflict) = self.next_conflict(&job) {
                     self.mode = Mode::Conflict { job: id, conflict };
                 } else if job.errors.is_empty() {
-                    self.info("sin errores ni conflictos");
+                    self.info("no-errors");
                 } else {
                     self.mode = Mode::Errors { job: id, top: 0 };
                 }
@@ -1001,24 +990,20 @@ impl State {
             if let Some(operation) = self.operations.get_mut(&job) {
                 operation.typed = u64::MAX;
             }
-            return self.info("conflicto sin resolver: Ctrl-w j y Enter para volver");
+            return self.info("conflict-left");
         }
         let Some(c) = key.plain_char() else { return };
-        let choice = match c.to_ascii_lowercase() {
-            's' => Choice::Overwrite,
-            't' => Choice::Skip,
-            'r' => Choice::Rename,
-            'm' => Choice::Newest,
-            'f' => Choice::Merge,
-            'c' => {
-                self.effects
-                    .push(Effect::Compare(conflict.to, conflict.from));
-                return;
-            }
-            _ => return,
-        };
+        let typed = Some(c.to_ascii_lowercase());
+        let catalog = self.catalog();
+        if typed == catalog.key(COMPARE) {
+            self.effects
+                .push(Effect::Compare(conflict.to, conflict.from));
+            return;
+        }
+        let chosen = CHOICES.iter().find(|(_, id)| catalog.key(id) == typed);
+        let Some(&(choice, _)) = chosen else { return };
         if !conflict.allows(choice) {
-            return self.warn("esa opción no vale para este conflicto");
+            return self.warn("choice-refused");
         }
         let all = c.is_ascii_uppercase();
         let answer = Answer {

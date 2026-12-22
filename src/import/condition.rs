@@ -87,15 +87,15 @@ struct Block {
 #[derive(Default)]
 pub struct Conditions(Vec<Block>);
 
-const UNKNOWN: &str = "la condición no se puede evaluar sin ejecutar nada";
+const UNKNOWN: &str = "import-condition";
 
 impl Conditions {
     /// The reason to skip the lines here, if there is one.
     pub fn skipping(&self) -> Option<&'static str> {
         if self.0.iter().any(|b| matches!(b.branch, Branch::Unknown)) {
-            Some("está en un «if» cuya condición no se puede evaluar")
+            Some("import-in-unknown-if")
         } else if self.0.iter().any(|b| matches!(b.branch, Branch::Skipped)) {
-            Some("está en una rama de «if» que no se cumple en esta máquina")
+            Some("import-in-false-if")
         } else {
             None
         }

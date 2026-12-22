@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
-use std::fmt;
 
 use super::action::{CharCommand, Command, Motion, Operator};
 use super::key::{Key, KeyCode, KeyParseError, parse_keys};
+use crate::i18n::Text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingKind {
@@ -16,7 +16,7 @@ pub enum BindingKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding {
     pub kind: BindingKind,
-    pub description: String,
+    pub description: Text,
 }
 
 /// Bindings of one mode, sorted so that the continuations of a prefix are
@@ -33,19 +33,15 @@ pub enum KeymapError {
     Digit,
 }
 
-impl fmt::Display for KeymapError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Key(e) => e.fmt(f),
-            Self::Empty => f.write_str("el atajo está vacío"),
-            Self::Digit => {
-                f.write_str("un atajo no puede empezar por un dígito del 1 al 9: es un contador")
-            }
+impl From<KeymapError> for Text {
+    fn from(e: KeymapError) -> Self {
+        match e {
+            KeymapError::Key(e) => e.into(),
+            KeymapError::Empty => Self::new("key-empty"),
+            KeymapError::Digit => Self::new("key-digit"),
         }
     }
 }
-
-impl std::error::Error for KeymapError {}
 
 impl From<KeyParseError> for KeymapError {
     fn from(e: KeyParseError) -> Self {
@@ -107,13 +103,13 @@ impl Keymap {
             keys,
             Binding {
                 kind,
-                description: rhs.to_string(),
+                description: Text::raw(rhs),
             },
         );
         Ok(())
     }
 
-    fn add(&mut self, keys: &str, command: Command, description: &str) {
+    fn add(&mut self, keys: &str, command: Command, description: &'static str) {
         let keys = parse_keys(keys).expect("factory keys are valid");
         debug_assert!(!matches!(
             keys[0].code,
@@ -123,53 +119,49 @@ impl Keymap {
             keys,
             Binding {
                 kind: BindingKind::Command(command),
-                description: description.to_string(),
+                description: Text::new(description),
             },
         );
     }
 
     fn motions(&mut self) {
         use Command::{Char, Motion as M};
-        self.add("j", M(Motion::Down), "bajar");
-        self.add("<down>", M(Motion::Down), "bajar");
-        self.add("k", M(Motion::Up), "subir");
-        self.add("<up>", M(Motion::Up), "subir");
-        self.add("gg", M(Motion::First), "principio o posición n");
-        self.add("<home>", M(Motion::First), "principio");
-        self.add("G", M(Motion::Last), "final o posición n");
-        self.add("<end>", M(Motion::Last), "final");
-        self.add("<c-d>", M(Motion::HalfPageDown), "media página abajo");
-        self.add("<c-f>", M(Motion::PageDown), "página abajo");
-        self.add("<pagedown>", M(Motion::PageDown), "página abajo");
-        self.add("<c-b>", M(Motion::PageUp), "página arriba");
-        self.add("<pageup>", M(Motion::PageUp), "página arriba");
+        self.add("j", M(Motion::Down), "key-down");
+        self.add("<down>", M(Motion::Down), "key-down");
+        self.add("k", M(Motion::Up), "key-up");
+        self.add("<up>", M(Motion::Up), "key-up");
+        self.add("gg", M(Motion::First), "key-first-n");
+        self.add("<home>", M(Motion::First), "key-first");
+        self.add("G", M(Motion::Last), "key-last-n");
+        self.add("<end>", M(Motion::Last), "key-last");
+        self.add("<c-d>", M(Motion::HalfPageDown), "key-half-down");
+        self.add("<c-f>", M(Motion::PageDown), "key-page-down");
+        self.add("<pagedown>", M(Motion::PageDown), "key-page-down");
+        self.add("<c-b>", M(Motion::PageUp), "key-page-up");
+        self.add("<pageup>", M(Motion::PageUp), "key-page-up");
+        self.add("f", Char(CharCommand::FindForward), "key-find-next");
+        self.add("F", Char(CharCommand::FindBackward), "key-find-previous");
         self.add(
-            "f",
-            Char(CharCommand::FindForward),
-            "siguiente que empieza por…",
+            ";",
+            M(Motion::RepeatFind { reverse: false }),
+            "key-find-again",
         );
-        self.add(
-            "F",
-            Char(CharCommand::FindBackward),
-            "anterior que empieza por…",
-        );
-        self.add(";", M(Motion::RepeatFind { reverse: false }), "repetir f/F");
         self.add(
             ",",
             M(Motion::RepeatFind { reverse: true }),
-            "repetir f/F al revés",
+            "key-find-reverse",
         );
         self.add(
             "n",
             M(Motion::SearchNext { reverse: false }),
-            "siguiente coincidencia",
+            "key-match-next",
         );
         self.add(
             "N",
             M(Motion::SearchNext { reverse: true }),
-            "coincidencia anterior",
+            "key-match-previous",
         );
-        self.add("'", Char(CharCommand::GoToMark), "ir a la marca…");
+        self.add("'", Char(CharCommand::GoToMark), "key-go-mark");
     }
 
     pub fn factory_normal() -> Self {
@@ -177,88 +169,84 @@ impl Keymap {
         let mut m = Self::default();
         m.motions();
         for (keys, command, description) in [
-            ("h", C::Parent, "directorio superior"),
-            ("<left>", C::Parent, "directorio superior"),
-            ("l", C::Open, "entrar o abrir"),
-            ("<right>", C::Open, "entrar o abrir"),
-            ("<cr>", C::Open, "entrar o abrir"),
-            ("zt", C::ScrollTop, "cursor arriba"),
-            ("zz", C::ScrollMiddle, "cursor en medio"),
-            ("zb", C::ScrollBottom, "cursor abajo"),
-            ("m", C::Char(CharCommand::SetMark), "poner la marca…"),
-            ("<c-o>", C::HistoryBack, "atrás en el historial"),
-            ("<c-i>", C::HistoryForward, "adelante en el historial"),
-            ("d", C::Operator(Operator::Delete), "cortar"),
-            ("y", C::Operator(Operator::Yank), "copiar"),
+            ("h", C::Parent, "key-parent"),
+            ("<left>", C::Parent, "key-parent"),
+            ("l", C::Open, "key-open"),
+            ("<right>", C::Open, "key-open"),
+            ("<cr>", C::Open, "key-open"),
+            ("zt", C::ScrollTop, "key-scroll-top"),
+            ("zz", C::ScrollMiddle, "key-scroll-middle"),
+            ("zb", C::ScrollBottom, "key-scroll-bottom"),
+            ("m", C::Char(CharCommand::SetMark), "key-set-mark"),
+            ("<c-o>", C::HistoryBack, "key-back"),
+            ("<c-i>", C::HistoryForward, "key-forward"),
+            ("d", C::Operator(Operator::Delete), "key-cut"),
+            ("y", C::Operator(Operator::Yank), "key-copy"),
             (
                 "D",
                 C::Operator(Operator::DeleteForever),
-                "borrar para siempre",
+                "key-delete-forever",
             ),
-            ("p", C::Put, "pegar"),
-            ("P", C::PutMove, "mover aquí"),
-            ("al", C::LinkAbsolute, "pegar como enlace absoluto"),
-            ("rl", C::LinkRelative, "pegar como enlace relativo"),
-            ("v", C::Visual, "selección visual"),
-            ("V", C::Visual, "selección visual"),
-            ("gv", C::ReselectVisual, "repetir la última selección"),
-            ("t", C::ToggleMark, "marcar o desmarcar"),
-            ("u", C::Undo, "deshacer"),
-            ("<c-r>", C::Redo, "rehacer"),
-            (".", C::Repeat, "repetir la última operación"),
-            ("cw", C::RenameEnd, "renombrar"),
-            ("A", C::RenameEnd, "renombrar desde el final"),
-            ("I", C::RenameStart, "renombrar desde el inicio"),
-            ("cc", C::RenameEmpty, "renombrar desde cero"),
-            ("cW", C::RenameStem, "renombrar sin la extensión"),
-            ("za", C::ToggleHidden, "mostrar u ocultar ocultos"),
-            ("=", C::Filter, "filtrar la lista"),
-            ("/", C::FuzzyFind, "buscador difuso"),
-            (":", C::CommandLine, "línea de órdenes"),
-            ("<tab>", C::OtherPane, "cambiar de panel"),
-            ("<space>", C::OtherPane, "cambiar de panel"),
-            ("<c-w>h", C::PaneLeft, "panel izquierdo"),
-            ("<c-w>l", C::PaneRight, "panel derecho"),
-            ("<c-w>w", C::OtherPane, "otro panel"),
-            ("<c-w>j", C::PaneJobs, "panel de operaciones"),
-            ("<c-w>x", C::SwapPanes, "intercambiar paneles"),
-            ("<c-w>o", C::OnlyPane, "un solo panel"),
-            ("<c-w>v", C::TwoPanes, "dos paneles"),
-            ("<c-u>", C::SwapPanes, "intercambiar paneles"),
-            ("-", C::SplitLeft, "separador a la izquierda"),
-            ("_", C::SplitRight, "separador a la derecha"),
-            ("T", C::TabNew, "pestaña nueva"),
-            ("Q", C::TabClose, "cerrar la pestaña"),
-            ("H", C::TabPrevious, "pestaña anterior"),
-            ("L", C::TabNext, "pestaña siguiente"),
-            ("M", C::ViewDual, "vista de dos paneles"),
-            (",M", C::ViewMiller, "vista Miller"),
-            ("w", C::TogglePreview, "mostrar u ocultar la preview"),
-            ("<a-i>", C::SyncOther, "este directorio en el otro panel"),
-            ("<a-o>", C::SyncOtherToCursor, "abrir en el otro panel"),
-            (
-                ",o",
-                C::SyncOtherAndFocus,
-                "abrir en el otro panel y saltar",
-            ),
-            ("yf", C::YankPath, "ruta del fichero al portapapeles"),
-            ("yd", C::YankDir, "ruta del directorio al portapapeles"),
-            ("s", C::Shell, "shell aquí"),
-            (",t", C::Terminal, "terminal nueva aquí"),
-            ("S", C::SortMenu, "menú de orden"),
-            ("gb", C::OpenBackground, "abrir en segundo plano"),
-            ("ga", C::DirSize, "calcular el tamaño"),
-            (",c", C::EditConfig, "editar la configuración"),
-            (",w", C::ToggleWrap, "ajuste de línea en la preview"),
-            ("<f3>", C::ViewFile, "ver"),
-            ("<f4>", C::EditFile, "editar"),
-            ("<f5>", C::CopyToOther, "copiar al otro panel"),
-            ("<f6>", C::MoveToOther, "mover al otro panel"),
-            ("<f7>", C::MakeDir, "crear directorio"),
-            ("<f8>", C::TrashFile, "borrar a la papelera"),
-            ("ZZ", C::QuitSave, "salir guardando el estado"),
-            ("ZQ", C::QuitDiscard, "salir sin guardar"),
-            ("<c-z>", C::Suspend, "suspender"),
+            ("p", C::Put, "key-put"),
+            ("P", C::PutMove, "key-put-move"),
+            ("al", C::LinkAbsolute, "key-link-absolute"),
+            ("rl", C::LinkRelative, "key-link-relative"),
+            ("v", C::Visual, "key-visual"),
+            ("V", C::Visual, "key-visual"),
+            ("gv", C::ReselectVisual, "key-visual-again"),
+            ("t", C::ToggleMark, "key-toggle-mark"),
+            ("u", C::Undo, "key-undo"),
+            ("<c-r>", C::Redo, "key-redo"),
+            (".", C::Repeat, "key-repeat"),
+            ("cw", C::RenameEnd, "key-rename"),
+            ("A", C::RenameEnd, "key-rename-end"),
+            ("I", C::RenameStart, "key-rename-start"),
+            ("cc", C::RenameEmpty, "key-rename-empty"),
+            ("cW", C::RenameStem, "key-rename-stem"),
+            ("za", C::ToggleHidden, "key-hidden"),
+            ("=", C::Filter, "key-filter"),
+            ("/", C::FuzzyFind, "key-fuzzy"),
+            (":", C::CommandLine, "key-command-line"),
+            ("<tab>", C::OtherPane, "key-change-pane"),
+            ("<space>", C::OtherPane, "key-change-pane"),
+            ("<c-w>h", C::PaneLeft, "key-pane-left"),
+            ("<c-w>l", C::PaneRight, "key-pane-right"),
+            ("<c-w>w", C::OtherPane, "key-pane-other"),
+            ("<c-w>j", C::PaneJobs, "key-pane-jobs"),
+            ("<c-w>x", C::SwapPanes, "key-swap-panes"),
+            ("<c-w>o", C::OnlyPane, "key-one-pane"),
+            ("<c-w>v", C::TwoPanes, "key-two-panes"),
+            ("<c-u>", C::SwapPanes, "key-swap-panes"),
+            ("-", C::SplitLeft, "key-split-left"),
+            ("_", C::SplitRight, "key-split-right"),
+            ("T", C::TabNew, "key-tab-new"),
+            ("Q", C::TabClose, "key-tab-close"),
+            ("H", C::TabPrevious, "key-tab-previous"),
+            ("L", C::TabNext, "key-tab-next"),
+            ("M", C::ViewDual, "key-view-dual"),
+            (",M", C::ViewMiller, "key-view-miller"),
+            ("w", C::TogglePreview, "key-preview"),
+            ("<a-i>", C::SyncOther, "key-sync-other"),
+            ("<a-o>", C::SyncOtherToCursor, "key-sync-cursor"),
+            (",o", C::SyncOtherAndFocus, "key-sync-jump"),
+            ("yf", C::YankPath, "key-yank-path"),
+            ("yd", C::YankDir, "key-yank-dir"),
+            ("s", C::Shell, "key-shell"),
+            (",t", C::Terminal, "key-terminal"),
+            ("S", C::SortMenu, "key-sort-menu"),
+            ("gb", C::OpenBackground, "key-background"),
+            ("ga", C::DirSize, "key-dir-size"),
+            (",c", C::EditConfig, "key-edit-config"),
+            (",w", C::ToggleWrap, "key-wrap"),
+            ("<f3>", C::ViewFile, "key-view-file"),
+            ("<f4>", C::EditFile, "key-edit-file"),
+            ("<f5>", C::CopyToOther, "key-copy-other"),
+            ("<f6>", C::MoveToOther, "key-move-other"),
+            ("<f7>", C::MakeDir, "key-make-dir"),
+            ("<f8>", C::TrashFile, "key-trash"),
+            ("ZZ", C::QuitSave, "key-quit-save"),
+            ("ZQ", C::QuitDiscard, "key-quit-discard"),
+            ("<c-z>", C::Suspend, "key-suspend"),
         ] {
             m.add(keys, command, description);
         }
@@ -270,23 +258,23 @@ impl Keymap {
         let mut m = Self::default();
         m.motions();
         for (keys, command, description) in [
-            ("d", C::Operator(Operator::Delete), "cortar"),
-            ("y", C::Operator(Operator::Yank), "copiar"),
+            ("d", C::Operator(Operator::Delete), "key-cut"),
+            ("y", C::Operator(Operator::Yank), "key-copy"),
             (
                 "D",
                 C::Operator(Operator::DeleteForever),
-                "borrar para siempre",
+                "key-delete-forever",
             ),
-            ("cw", C::RenameEnd, "renombrar"),
-            ("v", C::Visual, "terminar la selección"),
-            ("V", C::Visual, "terminar la selección"),
-            ("t", C::ToggleMark, "marcar o desmarcar"),
-            (":", C::CommandLine, "línea de órdenes"),
-            ("w", C::TogglePreview, "mostrar u ocultar la preview"),
-            ("zt", C::ScrollTop, "cursor arriba"),
-            ("zz", C::ScrollMiddle, "cursor en medio"),
-            ("zb", C::ScrollBottom, "cursor abajo"),
-            ("<c-z>", C::Suspend, "suspender"),
+            ("cw", C::RenameEnd, "key-rename"),
+            ("v", C::Visual, "key-visual-end"),
+            ("V", C::Visual, "key-visual-end"),
+            ("t", C::ToggleMark, "key-toggle-mark"),
+            (":", C::CommandLine, "key-command-line"),
+            ("w", C::TogglePreview, "key-preview"),
+            ("zt", C::ScrollTop, "key-scroll-top"),
+            ("zz", C::ScrollMiddle, "key-scroll-middle"),
+            ("zb", C::ScrollBottom, "key-scroll-bottom"),
+            ("<c-z>", C::Suspend, "key-suspend"),
         ] {
             m.add(keys, command, description);
         }

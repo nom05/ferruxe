@@ -10,6 +10,7 @@ use super::operate::After;
 use super::{Effect, Goal, Mark, Mode, Question, State, UNNAMED};
 use crate::config::View;
 use crate::fs::{Filter, Listing, Sort, SortKey};
+use crate::i18n::Text;
 use crate::input::ex::{self, Address, COMMANDS, Range, Statement};
 use crate::input::macros::{self, Output};
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator};
@@ -83,15 +84,15 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-fn smartcase(pattern: &str) -> Result<Regex, String> {
+fn smartcase(pattern: &str) -> Result<Regex, Text> {
     RegexBuilder::new(pattern)
         .case_insensitive(!pattern.chars().any(char::is_uppercase))
         .build()
-        .map_err(|_| format!("«{pattern}» no es una expresión regular"))
+        .map_err(|_| Text::new("bad-regex").with("text", pattern))
 }
 
 /// `/regex/`, or else a glob that must match the whole name.
-fn pattern(text: &str) -> Result<Regex, String> {
+fn pattern(text: &str) -> Result<Regex, Text> {
     if let Some(inner) = text.strip_prefix('/').and_then(|t| t.strip_suffix('/')) {
         return smartcase(inner);
     }
@@ -258,10 +259,11 @@ impl State {
             .unwrap_or(text.len());
         if start <= name_at {
             let (head, word) = text.split_at(name_at);
+            let catalog = self.lang.catalog();
             let mine = self.config.commands.iter();
             let choices = COMMANDS
                 .iter()
-                .map(|(name, _, what)| (name.to_string(), what.to_string()))
+                .map(|(name, _, what)| (name.to_string(), catalog.get(what)))
                 .chain(mine.map(|(name, what)| (name.clone(), what.clone())))
                 .filter(|(name, _)| name.starts_with(word))
                 .collect();
@@ -342,7 +344,7 @@ impl State {
     pub(super) fn completed(
         &mut self,
         id: u64,
-        result: &Result<std::sync::Arc<Listing>, String>,
+        result: &Result<std::sync::Arc<Listing>, Text>,
     ) -> bool {
         let Mode::Command(mode) = &mut self.mode else {
             return false;
@@ -415,7 +417,7 @@ impl State {
         }
     }
 
-    fn statement(&mut self, queued: Queued) -> Result<(), String> {
+    fn statement(&mut self, queued: Queued) -> Result<(), Text> {
         match queued.statement {
             Statement::Goto(address) => {
                 let at = self.address(address)?;
@@ -431,7 +433,7 @@ impl State {
             } => self.run_shell(&script, range, "", pause, background),
             Statement::User { range, name, args } => {
                 if queued.depth >= DEPTH {
-                    return Err(format!("«{name}» se llama a sí misma sin fin"));
+                    return Err(Text::new("command-loops").with("name", name));
                 }
                 self.user_command(&name, range, &args, queued.depth + 1)
             }
@@ -446,13 +448,13 @@ impl State {
         range: Option<Range>,
         args: &str,
         depth: usize,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         let definition = self
             .config
             .commands
             .get(name)
             .cloned()
-            .ok_or_else(|| format!("«{name}» ya no existe"))?;
+            .ok_or_else(|| Text::new("command-gone").with("name", name))?;
         let first = definition.split_whitespace().next().unwrap_or_default();
         let ours =
             definition.starts_with(':') || COMMANDS.iter().any(|(command, ..)| *command == first);
@@ -485,11 +487,7 @@ impl State {
             .collect()
     }
 
-    fn macro_context(
-        &mut self,
-        range: Option<Range>,
-        args: &str,
-    ) -> Result<macros::Context, String> {
+    fn macro_context(&mut self, range: Option<Range>, args: &str) -> Result<macros::Context, Text> {
         let selection = match range {
             Some(range) => self.lines(range)?,
             None => self.picked(),
@@ -524,9 +522,9 @@ impl State {
         args: &str,
         pause: bool,
         background: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), Text> {
         if self.pane().is_archive() {
-            return Err("los archivos comprimidos son de solo lectura: sin órdenes dentro".into());
+            return Err("archives-no-commands".into());
         }
         let context = self.macro_context(range, args)?;
         let expanded = macros::shell(script, &context)?;
@@ -543,7 +541,7 @@ impl State {
 
     // --- Ranges ----------------------------------------------------------
 
-    fn address(&self, address: Address) -> Result<usize, String> {
+    fn address(&self, address: Address) -> Result<usize, Text> {
         let pane = self.pane();
         let last = pane.len().saturating_sub(1);
         let (base, offset) = match address {
@@ -564,7 +562,7 @@ impl State {
                         .and_then(|m| pane.find(m.file.as_deref()?)),
                 };
                 (
-                    at.ok_or_else(|| format!("la marca {name} no está aquí"))?,
+                    at.ok_or_else(|| Text::new("mark-not-here").with("name", name))?,
                     o,
                 )
             }
@@ -573,7 +571,7 @@ impl State {
     }
 
     /// The files of a range.
-    fn lines(&mut self, range: Range) -> Result<Vec<PathBuf>, String> {
+    fn lines(&mut self, range: Range) -> Result<Vec<PathBuf>, Text> {
         let (a, b) = (self.address(range.from)?, self.address(range.to)?);
         let pane = self.pane_mut();
         pane.cursor = a.min(b);
@@ -599,20 +597,20 @@ impl State {
     }
 
     /// What a command that changes files works on.
-    fn targets(&mut self, range: Option<Range>) -> Result<Vec<PathBuf>, String> {
+    fn targets(&mut self, range: Option<Range>) -> Result<Vec<PathBuf>, Text> {
         let paths = match range {
             Some(range) => self.lines(range)?,
             None => {
                 let pane = self.pane();
                 let hidden = pane.marked.iter().any(|name| pane.find(name).is_none());
                 if hidden {
-                    return Err("hay marcados que el filtro oculta: Esc los desmarca".into());
+                    return Err("marked-hidden".into());
                 }
                 self.picked()
             }
         };
         if paths.is_empty() {
-            return Err("no hay ningún fichero".into());
+            return Err("no-file".into());
         }
         self.pane_mut().marked.clear();
         Ok(paths)
@@ -633,7 +631,7 @@ impl State {
     }
 
     /// The words of the arguments, with their macros.
-    fn words(&mut self, args: &str, range: Option<Range>) -> Result<Vec<OsString>, String> {
+    fn words(&mut self, args: &str, range: Option<Range>) -> Result<Vec<OsString>, Text> {
         let mut out = Vec::new();
         let words = ex::arguments(args)?;
         if words.iter().any(|w| w.contains('%')) {
@@ -647,12 +645,12 @@ impl State {
         Ok(out)
     }
 
-    fn list(&mut self, title: &str, lines: Vec<String>, paths: Vec<Option<PathBuf>>) {
+    fn list(&mut self, title: impl Into<Text>, lines: Vec<String>, paths: Vec<Option<PathBuf>>) {
         if lines.is_empty() {
-            self.info(format!("{title}: no hay nada"));
+            self.info(Text::new("list-empty").with("title", title.into()));
         } else {
             self.mode = Mode::List {
-                title: title.into(),
+                title: self.catalog().text(&title.into()),
                 lines,
                 paths,
                 cursor: 0,
@@ -660,7 +658,7 @@ impl State {
         }
     }
 
-    fn builtin(&mut self, line: ex::Line) -> Result<(), String> {
+    fn builtin(&mut self, line: ex::Line) -> Result<(), Text> {
         let ex::Line {
             range,
             name,
@@ -698,14 +696,14 @@ impl State {
                         .history
                         .peek(1, true)
                         .map(|(_, dir)| dir)
-                        .ok_or("no hay directorio anterior")?,
+                        .ok_or("no-previous-dir")?,
                     Some(_) => self.path_of(word.as_deref().expect("has text")),
                 };
                 self.navigate(dir, Goal::Remembered);
             }
             "pwd" => {
                 let dir = self.pane().dir.to_string_lossy().into_owned();
-                self.info(crate::text::sanitize(&dir).into_owned());
+                self.info(Text::raw(dir));
             }
             "mkdir" | "touch" => {
                 let parents = name == "mkdir" && words.first().is_some_and(|w| w == "-p");
@@ -715,11 +713,11 @@ impl State {
                     .map(|w| self.path_of(Path::new(w)))
                     .collect();
                 if paths.is_empty() {
-                    return Err(format!("«{name}» necesita un nombre"));
+                    return Err(Text::new("needs-name").with("name", name));
                 }
                 let title = match paths.as_slice() {
-                    [path] => format!("Crear {}", self.display_path(path)),
-                    _ => format!("Crear {} elementos", paths.len()),
+                    [path] => Text::new("job-create").with("path", self.display_path(path)),
+                    _ => Text::new("job-create-many").with("n", paths.len()),
                 };
                 let request = if name == "touch" {
                     Request::Touch(paths)
@@ -731,19 +729,20 @@ impl State {
             "copy" | "move" => {
                 let dest = match &word {
                     Some(word) if words.len() == 1 => self.path_of(word),
-                    Some(_) => return Err(format!("«{name}» admite un solo destino")),
+                    Some(_) => return Err(Text::new("one-target").with("name", name)),
                     None => other,
                 };
                 let paths = self.targets(range)?;
-                let (mode, verb, participle) = if name == "copy" {
-                    (Transfer::Copy, "Copiar", "copiad")
+                let (mode, title, done) = if name == "copy" {
+                    (Transfer::Copy, "job-copy", "done-copy")
                 } else {
-                    (Transfer::Move, "Mover", "movid")
+                    (Transfer::Move, "job-move", "done-move")
                 };
-                let n = super::files(paths.len());
-                let title = format!("{verb} {n} a {}", self.display_path(&dest));
+                let title = Text::new(title)
+                    .with("n", paths.len())
+                    .with("place", self.display_path(&dest));
                 let request = Request::Into { paths, dest, mode };
-                self.submit(title, participle, After::Record, request);
+                self.submit(title, done, After::Record, request);
             }
             "delete" => {
                 let register = match text.as_deref() {
@@ -752,7 +751,7 @@ impl State {
                         t.chars()
                             .next()
                             .filter(|c| t.len() == 1 && c.is_ascii_alphabetic())
-                            .ok_or("el registro es una letra")?,
+                            .ok_or("register-letter")?,
                     ),
                 };
                 let paths = self.targets(range)?;
@@ -772,24 +771,24 @@ impl State {
                 Some(new) => {
                     let paths = self.targets(range)?;
                     let [from] = paths.as_slice() else {
-                        return Err("para varios, «rename» sin nombre abre el editor".into());
+                        return Err("rename-many-editor".into());
                     };
                     let bytes = new.as_os_str().as_bytes();
                     if words.len() > 1 || bytes.contains(&b'/') || new == Path::new("..") {
-                        return Err("«rename» necesita un nombre, sin «/»".into());
+                        return Err("rename-bad".into());
                     }
                     let to = from.with_file_name(&new);
-                    let title = format!("Renombrar {}", self.display_path(from));
+                    let title = Text::new("job-rename").with("path", self.display_path(from));
                     let from = from.clone();
                     self.submit(title, "", After::Record, Request::Rename { from, to });
                 }
             },
             "chmod" => {
-                let change = text.as_deref().ok_or("uso: chmod 755, o chmod u+x,go-w")?;
+                let change = text.as_deref().ok_or("usage-chmod")?;
                 let change = ModeChange::parse(change)
-                    .ok_or_else(|| format!("«{change}» no son permisos"))?;
+                    .ok_or_else(|| Text::new("bad-mode").with("text", change))?;
                 let paths = self.targets(range)?;
-                let title = format!("Permisos de {} cambiados", super::files(paths.len()));
+                let title = Text::new("job-chmod").with("n", paths.len());
                 self.submit(title, "", After::Forget, Request::Chmod { paths, change });
             }
             "sort" => match text.as_deref() {
@@ -799,8 +798,8 @@ impl State {
                         Some(id) => (true, id),
                         None => (false, t.trim_start_matches('+')),
                     };
-                    let key =
-                        SortKey::from_id(id).ok_or_else(|| format!("no se ordena por «{id}»"))?;
+                    let key = SortKey::from_id(id)
+                        .ok_or_else(|| Text::new("bad-sort").with("text", id))?;
                     self.pane_mut().sort = Sort { key, reverse };
                     self.refresh(self.tab, self.current_tab().active);
                 }
@@ -873,7 +872,7 @@ impl State {
                 Some("left") => self.focus(0),
                 Some("right") => self.focus(1),
                 None | Some("other") => self.focus(1 - self.current_tab().active),
-                Some(t) => return Err(format!("«focus {t}»: usa other, left o right")),
+                Some(t) => return Err(Text::new("bad-focus").with("text", t)),
             },
             "mark" => {
                 let letter = text
@@ -881,7 +880,7 @@ impl State {
                     .filter(|t| t.len() == 1)
                     .and_then(|t| t.chars().next())
                     .filter(char::is_ascii_alphabetic)
-                    .ok_or("uso: mark letra [directorio [fichero]]")?;
+                    .ok_or("usage-mark")?;
                 let pane = self.pane();
                 let mark = match words.get(1) {
                     Some(dir) => Mark {
@@ -894,7 +893,7 @@ impl State {
                     },
                 };
                 self.marks.insert(letter, mark);
-                self.info(format!("marca {letter} puesta"));
+                self.info(Text::new("mark-set").with("name", letter));
             }
             "marks" => {
                 let (lines, paths) = self
@@ -909,7 +908,7 @@ impl State {
                         (line, Some(path))
                     })
                     .unzip();
-                self.list("Marcas", lines, paths);
+                self.list("list-marks", lines, paths);
             }
             "registers" => {
                 let mut lines = Vec::new();
@@ -920,28 +919,31 @@ impl State {
                         paths.push(Some(h.path.clone()));
                     }
                 }
-                self.list("Registros", lines, paths);
+                self.list("list-registers", lines, paths);
             }
             "messages" => {
                 let lines: Vec<String> = self.messages.iter().cloned().collect();
                 let paths = vec![None; lines.len()];
-                self.list("Mensajes", lines, paths);
+                self.list("list-messages", lines, paths);
             }
             "undolist" => {
-                let lines: Vec<String> = self.done.iter().rev().map(|j| j.title.clone()).collect();
+                let catalog = self.catalog();
+                let titles = self.done.iter().rev().map(|j| &j.title);
+                let lines: Vec<String> = titles.map(|t| catalog.text(t)).collect();
                 let paths = vec![None; lines.len()];
-                self.list("Se puede deshacer", lines, paths);
+                self.list("list-undo", lines, paths);
             }
             "help" => {
+                let catalog = self.catalog();
                 let mut lines: Vec<String> = COMMANDS
                     .iter()
-                    .map(|(name, _, what)| format!(":{name:<10} {what}"))
+                    .map(|(name, _, what)| format!(":{name:<10} {}", catalog.get(what)))
                     .collect();
                 for (name, what) in &self.config.commands {
                     lines.push(format!(":{name:<10} {}", crate::text::sanitize(what)));
                 }
                 let paths = vec![None; lines.len()];
-                self.list("Órdenes", lines, paths);
+                self.list("list-commands", lines, paths);
             }
             "tabnew" => {
                 let dir = word.map(|w| self.path_of(&w));
@@ -968,12 +970,12 @@ impl State {
                 self.effects.push(Effect::EditAll(paths));
             }
             "file" if self.pane().is_archive() => {
-                return Err("dentro de un archivo comprimido, ábrelo con Intro".into());
+                return Err("open-inside-with-enter".into());
             }
             "file" => self.ask_programs(super::Purpose::Menu),
             "compare" if words.is_empty() => self.compare_dirs(bang)?,
             "compare" => {
-                return Err("«compare» compara los dos paneles: no lleva argumentos".into());
+                return Err("compare-no-args".into());
             }
             "trash" => match text.as_deref() {
                 None => {
@@ -981,10 +983,10 @@ impl State {
                     self.navigate(dir, Goal::Remembered);
                 }
                 Some("empty") => self.ask_to_empty_trash()?,
-                Some(t) => return Err(format!("«trash {t}» no existe: usa trash empty")),
+                Some(t) => return Err(Text::new("trash-unknown").with("text", t)),
             },
             "empty" if words.is_empty() => self.ask_to_empty_trash()?,
-            "empty" => return Err("«empty» no lleva argumentos".into()),
+            "empty" => return Err("empty-no-args".into()),
             "jobs" => self.focus_jobs(),
             "back" => self.history(1, true),
             "forward" => self.history(1, false),
@@ -1003,21 +1005,21 @@ impl State {
             }
             "q" | "qa" => self.quit(!bang),
             "wq" | "x" => self.quit(true),
-            other => return Err(format!("«{other}» todavía no hace nada")),
+            other => return Err(Text::new("does-nothing-yet").with("name", other)),
         }
         Ok(())
     }
 
-    fn ask_to_empty_trash(&mut self) -> Result<(), String> {
+    fn ask_to_empty_trash(&mut self) -> Result<(), Text> {
         if !self.operations.is_empty() {
-            return Err("hay una operación en marcha: espera a que acabe".into());
+            return Err("busy-wait".into());
         }
         let near = self.pane().dir.clone();
         self.mode = Mode::Confirm(Question::EmptyTrash { near });
         Ok(())
     }
 
-    fn set(&mut self, option: &str) -> Result<(), String> {
+    fn set(&mut self, option: &str) -> Result<(), Text> {
         let (name, value) = match option.split_once('=') {
             Some((name, value)) => (name, Some(value)),
             None => (option, None),
@@ -1025,7 +1027,7 @@ impl State {
         let number = || {
             value
                 .and_then(|v| v.parse::<u64>().ok())
-                .ok_or_else(|| format!("«{name}» necesita un número"))
+                .ok_or_else(|| Text::new("needs-number").with("name", name))
         };
         match name {
             "wrap" => self.wrap = true,
@@ -1043,17 +1045,14 @@ impl State {
             "scrolloff" => self.config.scrolloff = number()?.min(999) as usize,
             "timeoutlen" => self.config.timeoutlen = number()?,
             "undolevels" => self.config.undo_levels = number()?.min(10_000) as usize,
-            _ => return Err(format!("no se conoce la opción «{option}»")),
+            _ => return Err(Text::new("unknown-option").with("name", option)),
         }
         Ok(())
     }
 
     /// The next file that matches the last `:search`, going round.
-    pub(super) fn search_from(&self, reverse: bool, n: usize) -> Result<usize, String> {
-        let pattern = self
-            .search
-            .as_ref()
-            .ok_or("no hay nada que repetir: usa :search")?;
+    pub(super) fn search_from(&self, reverse: bool, n: usize) -> Result<usize, Text> {
+        let pattern = self.search.as_ref().ok_or("no-search")?;
         let pane = self.pane();
         let len = pane.len();
         let matches: Vec<usize> = (1..=len)
@@ -1070,7 +1069,7 @@ impl State {
             })
             .collect();
         match matches.len() {
-            0 => Err(format!("«{}» no está", pattern.as_str())),
+            0 => Err(Text::new("search-not-found").with("text", pattern.as_str())),
             found => Ok(matches[(n.max(1) - 1) % found]),
         }
     }
@@ -1129,7 +1128,7 @@ impl State {
         lines: Vec<Vec<u8>>,
     ) {
         if !matches!(self.mode, Mode::Normal) {
-            return self.warn(format!("la salida de «{title}» llega tarde: se descarta"));
+            return self.warn(Text::new("output-late").with("title", title));
         }
         let paths = lines
             .iter()
@@ -1145,7 +1144,7 @@ impl State {
                 crate::text::sanitize(&text).into_owned()
             })
             .collect();
-        self.list(&title, lines, paths);
+        self.list(Text::raw(title), lines, paths);
     }
 
     /// The trash is gone: what the registers had there is too.

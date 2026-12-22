@@ -15,6 +15,8 @@ use std::time::{Duration, SystemTime};
 
 use super::list::{Entry, Kind, Link, Listing};
 use super::sort::Sort;
+use crate::i18n::{Text, failure};
+use crate::ops::explain;
 
 /// Members beyond this are not read: the index lives in memory.
 const MAX_MEMBERS: usize = 500_000;
@@ -377,7 +379,7 @@ fn read_zip(path: &Path, index: &mut Index) -> io::Result<()> {
 }
 
 fn too_many() -> io::Error {
-    io::Error::other("el archivo tiene demasiados miembros")
+    failure("archive-too-many")
 }
 
 fn read_tar(path: &Path, format: Format, index: &mut Index) -> io::Result<()> {
@@ -441,7 +443,7 @@ static CACHE: Mutex<Vec<(Stamp, Arc<Index>)>> = Mutex::new(Vec::new());
 pub fn index(archive: &Path) -> io::Result<Arc<Index>> {
     let meta = fs::metadata(archive)?;
     let format = archive.file_name().and_then(format_of);
-    let format = format.ok_or_else(|| io::Error::other("no es un archivo comprimido"))?;
+    let format = format.ok_or_else(|| failure("archive-not-one"))?;
     let stamp = Stamp {
         path: archive.to_path_buf(),
         dev: meta.dev(),
@@ -549,7 +551,7 @@ pub type Progress<'a> = dyn FnMut(u64) -> io::Result<()> + 'a;
 #[derive(Debug, Default)]
 pub struct Extracted {
     /// The destination asked for, and why.
-    pub errors: Vec<(PathBuf, String)>,
+    pub errors: Vec<(PathBuf, Text)>,
 }
 
 /// A file to write: where, with what permissions and date.
@@ -562,7 +564,7 @@ struct Plan {
     /// Where each member goes.
     files: HashMap<usize, Vec<Place>>,
     links: Vec<(PathBuf, PathBuf)>,
-    errors: Vec<(PathBuf, String)>,
+    errors: Vec<(PathBuf, Text)>,
 }
 
 impl Plan {
@@ -584,9 +586,7 @@ impl Plan {
                             let place = (dest, node.mode, node.mtime);
                             self.files.entry(ordinal).or_default().push(place);
                         }
-                        None => self
-                            .errors
-                            .push((dest, "enlace a algo que no está en el archivo".into())),
+                        None => self.errors.push((dest, "archive-dangling-link".into())),
                     }
                 }
             }
@@ -661,7 +661,7 @@ pub fn extract(
     for (inner, dest) in wanted {
         match index.find(inner) {
             Some(at) => plan.add(&index, at, dest.clone()),
-            None => plan.errors.push((dest.clone(), "no existe".into())),
+            None => plan.errors.push((dest.clone(), "error-not-found".into())),
         }
     }
     // Directories first and links last: nothing is ever written through one.
@@ -684,7 +684,7 @@ pub fn extract(
         match result {
             Ok(()) => Ok(()),
             Err(Failure::Member(e)) => {
-                errors.extend(places.into_iter().map(|(p, ..)| (p, e.to_string())));
+                errors.extend(places.into_iter().map(|(p, ..)| (p, explain(&e))));
                 Ok(())
             }
             Err(Failure::Stop(e)) => Err(e),
@@ -707,15 +707,18 @@ pub fn extract(
                 take(ordinal, Ok(&mut member?))?;
             }
         }
-        None => return Err(io::Error::other("no es un archivo comprimido")),
+        None => return Err(failure("archive-not-one")),
     }
     for places in files.into_values() {
-        let gone = "el archivo ha cambiado".to_string();
-        errors.extend(places.into_iter().map(|(p, ..)| (p, gone.clone())));
+        errors.extend(
+            places
+                .into_iter()
+                .map(|(p, ..)| (p, "archive-changed".into())),
+        );
     }
     for (target, link) in &plan.links {
         if let Err(e) = symlink(target, link) {
-            errors.push((link.clone(), e.to_string()));
+            errors.push((link.clone(), explain(&e)));
         }
     }
     for (dir, mode, mtime) in plan.dirs.iter().rev() {
@@ -754,7 +757,7 @@ pub fn head(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let file = index
         .resolved(at)
         .and_then(|f| f.ordinal)
-        .ok_or_else(|| io::Error::other("no es un fichero del archivo"))?;
+        .ok_or_else(|| failure("archive-not-file"))?;
     let mut data = Vec::new();
     match archive.file_name().and_then(format_of) {
         Some(Format::Zip) => {

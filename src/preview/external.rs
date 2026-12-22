@@ -54,7 +54,7 @@ pub fn view(request: &Request, run: &str, cancelled: &dyn Fn() -> bool) -> Optio
         .spawn();
     let mut child = match child {
         Ok(child) => Group(child),
-        Err(e) => return Some(Body::Failed(e.to_string())),
+        Err(e) => return Some(Body::Failed(crate::ops::explain(&e))),
     };
     let mut out = child.0.stdout.take()?;
     let start = Instant::now();
@@ -93,7 +93,7 @@ pub fn view(request: &Request, run: &str, cancelled: &dyn Fn() -> bool) -> Optio
     }
     if data.is_empty() {
         if late {
-            return Some(Body::Failed("el visor tardó demasiado".into()));
+            return Some(Body::Failed("viewer-slow".into()));
         }
         // It closed its output: whether it failed says what to show.
         if ended {

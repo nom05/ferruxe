@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use crate::config::{Rgb, Rule};
 use crate::fs::{Entry, Sort, archive, list};
+use crate::i18n::Text;
 use crate::text;
 pub use highlight::Highlighter;
 pub use picture::{Picture, picker};
@@ -68,9 +69,10 @@ pub enum Body {
     Text(Vec<Line>),
     Tree(Vec<Branch>),
     Image(Picture),
-    /// A file with nothing to show but its description.
+    /// A file with nothing to show but its description. The message says
+    /// what it is.
     Card(&'static str),
-    Failed(String),
+    Failed(Text),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,11 +127,11 @@ pub fn compute_with(
         Some(Kind::File) if packed => packed_tree(request, cancelled)
             .or_else(|_| file(request, highlighter, picker, cancelled)),
         Some(Kind::File) => file(request, highlighter, picker, cancelled),
-        Some(Kind::Fifo) => Ok(Body::Card("tubería")),
-        Some(Kind::Socket) => Ok(Body::Card("socket")),
-        Some(Kind::CharDevice | Kind::BlockDevice) => Ok(Body::Card("dispositivo")),
-        Some(Kind::Symlink | Kind::Unknown) => Ok(Body::Card("tipo desconocido")),
-        None => Ok(Body::Card("enlace roto")),
+        Some(Kind::Fifo) => Ok(Body::Card("kind-fifo")),
+        Some(Kind::Socket) => Ok(Body::Card("kind-socket")),
+        Some(Kind::CharDevice | Kind::BlockDevice) => Ok(Body::Card("kind-device")),
+        Some(Kind::Symlink | Kind::Unknown) => Ok(Body::Card("kind-unknown")),
+        None => Ok(Body::Card("kind-broken-link")),
     };
     if cancelled() {
         return None;
@@ -137,7 +139,7 @@ pub fn compute_with(
     Some(Preview {
         path: request.path.clone(),
         entry: entry.clone(),
-        body: body.unwrap_or_else(|e| Body::Failed(e.to_string())),
+        body: body.unwrap_or_else(|e| Body::Failed(crate::ops::explain(&e))),
     })
 }
 
@@ -145,7 +147,7 @@ fn packed_tree(request: &Request, cancelled: &dyn Fn() -> bool) -> io::Result<Bo
     let compressed = archive::format_of(&request.entry.name)
         .is_some_and(|f| !matches!(f, archive::Format::Zip | archive::Format::Tar));
     if compressed && std::fs::metadata(&request.path)?.len() > MAX_PACKED {
-        return Ok(Body::Card("archivo comprimido grande: entra para verlo"));
+        return Ok(Body::Card("kind-big-archive"));
     }
     tree(request, cancelled)
 }
@@ -160,7 +162,7 @@ fn member(
     let mut data = archive::head(&request.path, MAX_BYTES)?;
     if infer::is_image(&data) && request.entry.size > MAX_BYTES {
         if request.entry.size > picture::MAX_FILE {
-            return Ok(Body::Card("imagen"));
+            return Ok(Body::Card("kind-image"));
         }
         data = archive::head(&request.path, picture::MAX_FILE)?;
     }
@@ -208,7 +210,7 @@ fn tree(request: &Request, cancelled: &dyn Fn() -> bool) -> io::Result<Body> {
         }
     }
     if lines.is_empty() {
-        return Ok(Body::Card("directorio vacío"));
+        return Ok(Body::Card("kind-empty-dir"));
     }
     Ok(Body::Tree(lines))
 }
@@ -226,7 +228,7 @@ fn file(
         .open(&request.path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Ok(Body::Card("ya no es un fichero"));
+        return Ok(Body::Card("kind-not-file"));
     }
     let mut data = Vec::new();
     (&mut file).take(MAX_BYTES).read_to_end(&mut data)?;
@@ -253,7 +255,7 @@ fn show(
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Body> {
     if data.is_empty() {
-        return Ok(Body::Card("fichero vacío"));
+        return Ok(Body::Card("kind-empty-file"));
     }
     // SVG is text and is shown as such.
     if infer::is_image(&data) {
@@ -268,10 +270,10 @@ fn show(
                 let height = u16::try_from(request.height).unwrap_or(u16::MAX);
                 picture::load(&data, picker, request.width, height)
             });
-        return Ok(picture.map_or(Body::Card("imagen"), Body::Image));
+        return Ok(picture.map_or(Body::Card("kind-image"), Body::Image));
     }
     if is_binary(&data) {
-        return Ok(Body::Card("binario"));
+        return Ok(Body::Card("kind-binary"));
     }
     let content = String::from_utf8_lossy(&data);
     let lines: Vec<String> = content
@@ -417,9 +419,9 @@ mod tests {
             0,
         )
         .unwrap();
-        assert_eq!(preview(tmp.path(), "bin"), Body::Card("binario"));
-        assert_eq!(preview(tmp.path(), "nada"), Body::Card("fichero vacío"));
-        assert_eq!(preview(tmp.path(), "fifo"), Body::Card("tubería"));
+        assert_eq!(preview(tmp.path(), "bin"), Body::Card("kind-binary"));
+        assert_eq!(preview(tmp.path(), "nada"), Body::Card("kind-empty-file"));
+        assert_eq!(preview(tmp.path(), "fifo"), Body::Card("kind-fifo"));
         let Body::Tree(lines) = preview(tmp.path(), "d") else {
             panic!("not a tree");
         };

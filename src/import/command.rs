@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use super::translate;
 use crate::cli::Import;
 use crate::config::Paths;
+use crate::i18n::{Catalog, Text};
 use crate::open;
+use crate::ops::explain;
 
 fn vifmrc(home: &Path) -> PathBuf {
     let config = std::env::var_os("XDG_CONFIG_HOME")
@@ -24,13 +26,18 @@ fn vifmrc(home: &Path) -> PathBuf {
     }
 }
 
-fn confirmed(path: &Path) -> bool {
-    eprint!("{} ya existe. ¿Sobrescribirlo? [s/N] ", path.display());
+fn confirmed(path: &Path, catalog: &Catalog) -> bool {
+    let yes = catalog.key("confirm-yes").unwrap_or('y');
+    let question = about("import-overwrite", path).with("key", yes);
+    eprint!("{} ", catalog.text(&question));
     let _ = io::stderr().flush();
     let mut answer = String::new();
     // No answer is a no.
-    io::stdin().lock().read_line(&mut answer).is_ok()
-        && matches!(answer.trim(), "s" | "S" | "sí" | "Sí")
+    if io::stdin().lock().read_line(&mut answer).is_err() {
+        return false;
+    }
+    let answer = answer.trim().to_lowercase();
+    answer == yes.to_string() || answer == "y" || answer == catalog.get("import-yes")
 }
 
 /// Whole or not at all, and never through a link into something else.
@@ -52,34 +59,40 @@ fn write_new(path: &Path, content: &str) -> io::Result<()> {
     written
 }
 
-pub fn run(options: &Import) -> Result<(), String> {
+fn about(id: &'static str, path: &Path) -> Text {
+    Text::new(id).with("path", path.to_string_lossy())
+}
+
+pub fn run(options: &Import, catalog: &Catalog) -> Result<(), Text> {
     let paths = Paths::from_env(options.config.clone());
     let source = options
         .source
         .clone()
         .unwrap_or_else(|| vifmrc(&paths.home));
-    let text = fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+    let text =
+        fs::read(&source).map_err(|e| about("error-at", &source).with("why", explain(&e)))?;
     let search = open::search_path();
     let import = translate(
         &String::from_utf8_lossy(&text),
         &|name| std::env::var(name).ok(),
         &|program| open::program_exists(program, &search),
     );
-    eprint!("{}", import.report());
+    eprint!("{}", import.report(catalog));
+    let toml = format!("# {}\n{}", catalog.get("import-header"), import.toml);
     if !options.write {
-        print!("{}", import.toml);
+        print!("{toml}");
+        eprintln!("\n{}", catalog.text(&about("import-dry", &paths.config)));
+        return Ok(());
+    }
+    if paths.config.exists() && !confirmed(&paths.config, catalog) {
         eprintln!(
-            "\nNo se ha escrito nada. Con --write se guarda en {}.",
-            paths.config.display()
+            "{}",
+            catalog.text(&about("import-untouched", &paths.config))
         );
         return Ok(());
     }
-    if paths.config.exists() && !confirmed(&paths.config) {
-        eprintln!("No se ha tocado {}.", paths.config.display());
-        return Ok(());
-    }
-    write_new(&paths.config, &import.toml)
-        .map_err(|e| format!("{}: {e}", paths.config.display()))?;
-    eprintln!("Escrito {}.", paths.config.display());
+    write_new(&paths.config, &toml)
+        .map_err(|e| about("error-at", &paths.config).with("why", explain(&e)))?;
+    eprintln!("{}", catalog.text(&about("import-written", &paths.config)));
     Ok(())
 }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use super::explain;
 use super::meta::Stat;
 use super::trash::Info;
+use crate::i18n::Text;
 
 /// Something done to the file system that can be done backwards. The set is
 /// closed: undoing gives steps too, and undoing those is to redo.
@@ -40,7 +41,7 @@ pub enum Step {
 /// An operation as the user sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Journal {
-    pub title: String,
+    pub title: Text,
     pub steps: Vec<Step>,
 }
 
@@ -75,32 +76,36 @@ impl Future {
     }
 
     /// The file is the one that the step left, untouched.
-    fn intact(&self, path: &Path, left: &Stat) -> Result<(), String> {
+    fn intact(&self, path: &Path, left: &Stat) -> Result<(), Text> {
         if self.there.contains(path) {
             return Ok(());
         }
-        let shown = path.display();
+        let shown = path.to_string_lossy();
         let now = match Stat::of(path) {
             Ok(now) if !self.gone.contains(path) => now,
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                return Err(format!("{shown}: {}", explain(&e)));
+                return Err(Text::new("error-at")
+                    .with("path", shown)
+                    .with("why", explain(&e)));
             }
-            _ => return Err(format!("{shown} ya no está")),
+            _ => return Err(Text::new("ops-gone").with("path", shown)),
         };
         // The date of a directory changes with what is in it, and that moves
         // along with it.
         if !now.same_file(left) || (!left.is_dir() && !now.unchanged(left)) {
-            return Err(format!("{shown} ha cambiado"));
+            return Err(Text::new("ops-has-changed").with("path", shown));
         }
         Ok(())
     }
 
-    fn free(&self, path: &Path) -> Result<(), String> {
+    fn free(&self, path: &Path) -> Result<(), Text> {
         if self.exists(path) {
-            return Err(format!("{} vuelve a existir", path.display()));
+            return Err(Text::new("ops-exists-again").with("path", path.to_string_lossy()));
         }
         match path.parent() {
-            Some(parent) if !self.exists(parent) => Err(format!("{} ya no está", parent.display())),
+            Some(parent) if !self.exists(parent) => {
+                Err(Text::new("ops-gone").with("path", parent.to_string_lossy()))
+            }
             _ => Ok(()),
         }
     }
@@ -168,7 +173,7 @@ impl Journal {
     }
 
     /// Checks that every step can be undone, without touching anything.
-    pub fn check(&self) -> Result<(), String> {
+    pub fn check(&self) -> Result<(), Text> {
         let mut future = Future::default();
         for step in self.steps.iter().rev() {
             match step {
@@ -186,11 +191,17 @@ impl Journal {
                     if stat.is_dir() && !empty() {
                         let now = Stat::of(path).map_err(|e| explain(&e))?;
                         if now.mtime != stat.mtime {
-                            return Err(format!("{} ha cambiado", path.display()));
+                            return Err(
+                                Text::new("ops-has-changed").with("path", path.to_string_lossy())
+                            );
                         }
                         match newer_inside(path, *limit) {
                             Ok(None) => {}
-                            Ok(Some(p)) => return Err(format!("{} ha cambiado", p.display())),
+                            Ok(Some(p)) => {
+                                return Err(
+                                    Text::new("ops-has-changed").with("path", p.to_string_lossy())
+                                );
+                            }
                             Err(e) => return Err(explain(&e)),
                         }
                     }

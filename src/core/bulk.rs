@@ -7,7 +7,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use super::operate::{After, check_name};
-use super::{Effect, Mode, Question, State, files};
+use super::{Effect, Mode, Question, State};
+use crate::i18n::Text;
 use crate::ops::Request;
 
 /// A rename in the editor.
@@ -29,12 +30,14 @@ fn suffix(name: &[u8]) -> &[u8] {
     }
 }
 
-fn quoted(name: &[u8]) -> String {
-    format!("«{}»", crate::text::display_name(OsStr::from_bytes(name)))
+/// Something about a name.
+fn about(id: &'static str, name: &[u8]) -> Text {
+    let name = crate::text::display_name(OsStr::from_bytes(name));
+    Text::new(id).with("name", name)
 }
 
 /// The new paths, for those that change. The error says what is wrong.
-fn read(bulk: &Bulk, text: &[u8]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+fn read(bulk: &Bulk, text: &[u8]) -> Result<Vec<(PathBuf, PathBuf)>, Text> {
     let mut lines: Vec<&[u8]> = text.split(|&b| b == b'\n').collect();
     if lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
@@ -42,14 +45,13 @@ fn read(bulk: &Bulk, text: &[u8]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
     let wanted = bulk.paths.len();
     if lines.len() != wanted {
         let problem = if lines.len() < wanted {
-            "faltan"
+            "bulk-missing"
         } else {
-            "sobran"
+            "bulk-extra"
         };
-        return Err(format!(
-            "{problem} líneas: hay {} y deben ser {wanted}",
-            lines.len()
-        ));
+        return Err(Text::new(problem)
+            .with("have", lines.len())
+            .with("want", wanted));
     }
     let mut taken = HashSet::new();
     let mut pairs = Vec::new();
@@ -60,19 +62,20 @@ fn read(bulk: &Bulk, text: &[u8]) -> Result<Vec<(PathBuf, PathBuf)>, String> {
             old.to_os_string()
         } else {
             if line.contains(&b'\r') {
-                return Err(format!("{}: lleva un retorno de carro", quoted(line)));
+                return Err(about("bulk-return", line));
             }
             let mut name = line.to_vec();
             name.extend(suffix.as_bytes());
             let name = OsString::from_vec(name);
-            check_name(&name).map_err(|why| format!("{}: {why}", quoted(line)))?;
+            check_name(&name)
+                .map_err(|why| about("bulk-bad-name", line).with("why", Text::new(why)))?;
             name
         };
         if !taken.insert(name.clone()) {
-            return Err(format!("{} está repetido", quoted(name.as_bytes())));
+            return Err(about("bulk-repeated", name.as_bytes()));
         }
         if bulk.others.contains(&name) {
-            return Err(format!("{} ya existe", quoted(name.as_bytes())));
+            return Err(about("bulk-exists", name.as_bytes()));
         }
         if name != old {
             pairs.push((from.clone(), from.with_file_name(&name)));
@@ -97,10 +100,7 @@ impl State {
         for path in &paths {
             let name = path.file_name().unwrap_or_default().as_bytes();
             if name.contains(&b'\n') || name.contains(&b'\r') {
-                return self.warn(format!(
-                    "{} lleva un salto de línea: renómbralo aparte con cw",
-                    quoted(name)
-                ));
+                return self.warn(about("bulk-newline", name));
             }
             let dir = pane
                 .find(OsStr::from_bytes(name))
@@ -131,19 +131,17 @@ impl State {
             return;
         };
         let Some(text) = text else {
-            return self.info("renombrado cancelado: no se ha tocado nada");
+            return self.info("bulk-cancelled");
         };
         match read(&bulk, &text) {
-            Ok(pairs) if pairs.is_empty() => self.info("nada que renombrar"),
+            Ok(pairs) if pairs.is_empty() => self.info("bulk-nothing"),
             Ok(pairs) => {
                 let dir = pairs[0].0.parent().unwrap_or(Path::new("/"));
-                let title = format!(
-                    "Renombrar {} en {}",
-                    files(pairs.len()),
-                    self.display_path(dir)
-                );
+                let title = Text::new("job-rename-many")
+                    .with("n", pairs.len())
+                    .with("place", self.display_path(dir));
                 let request = Request::RenameMany(pairs);
-                self.submit(title, "renombrad", After::Record, request);
+                self.submit(title, "done-rename", After::Record, request);
             }
             Err(why) => {
                 self.mode = Mode::Confirm(Question::EditAgain { why, bulk, text });

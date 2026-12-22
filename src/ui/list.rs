@@ -62,22 +62,22 @@ pub fn pane(
     let mut typing = None;
     let mut title = cx.state.display_path(&pane.dir);
     if pane.is_archive() {
-        title.push_str(" [solo lectura]");
+        title.push_str(&format!(" [{}]", cx.get("read-only-mark")));
     }
     let title = text::truncate_start(&title, title_room(area));
     let inner = framed(buffer, area, &title, active, cx);
     let rows = usize::from(inner.height);
     if pane.listing.is_none() {
-        note(buffer, inner, "cargando…", cx);
+        note(buffer, inner, &cx.get("loading"), cx);
         return None;
     }
     if pane.is_empty() {
         let text = if pane.filter.is_empty() {
-            "vacío"
+            "empty"
         } else {
-            "nada pasa el filtro"
+            "all-filtered"
         };
-        note(buffer, inner, text, cx);
+        note(buffer, inner, &cx.get(text), cx);
         return None;
     }
 

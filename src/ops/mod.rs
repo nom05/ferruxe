@@ -25,31 +25,35 @@ pub use trash::Trash;
 
 use std::io;
 
-/// Errors of the system, in the language of the interface.
-pub fn explain(error: &io::Error) -> String {
+use crate::i18n::Text;
+
+/// Errors of the system and those of our own that travel as one.
+pub fn explain(error: &io::Error) -> Text {
     use rustix::io::Errno;
-    let Some(code) = error.raw_os_error() else {
-        return error.to_string();
-    };
-    match Errno::from_raw_os_error(code) {
-        Errno::NOSPC => "no queda espacio en el disco",
-        Errno::DQUOT => "se ha agotado la cuota de disco",
-        Errno::ACCESS => "permiso denegado",
-        Errno::PERM => "operación no permitida",
-        Errno::NOENT => "no existe",
-        Errno::EXIST => "ya existe",
-        Errno::ROFS => "el sistema de ficheros es de solo lectura",
-        Errno::IO => "error de lectura o escritura del disco",
-        Errno::NOTEMPTY => "el directorio no está vacío",
-        Errno::BUSY => "está en uso",
-        Errno::NAMETOOLONG => "el nombre es demasiado largo",
-        Errno::NOTDIR => "no es un directorio",
-        Errno::ISDIR => "es un directorio",
-        Errno::FBIG => "demasiado grande para ese sistema de ficheros",
-        Errno::XDEV => "está en otro sistema de ficheros",
-        Errno::MFILE | Errno::NFILE => "demasiados ficheros abiertos",
-        Errno::INVAL => "el sistema de ficheros no lo admite",
-        _ => return error.to_string(),
+    if let Some(text) = crate::i18n::carried(error) {
+        return text.clone();
     }
-    .into()
+    let Some(code) = error.raw_os_error() else {
+        return Text::raw(error.to_string());
+    };
+    Text::new(match Errno::from_raw_os_error(code) {
+        Errno::NOSPC => "error-no-space",
+        Errno::DQUOT => "error-quota",
+        Errno::ACCESS => "error-access",
+        Errno::PERM => "error-not-permitted",
+        Errno::NOENT => "error-not-found",
+        Errno::EXIST => "error-exists",
+        Errno::ROFS => "error-read-only",
+        Errno::IO => "error-io",
+        Errno::NOTEMPTY => "error-not-empty",
+        Errno::BUSY => "error-busy",
+        Errno::NAMETOOLONG => "error-name-too-long",
+        Errno::NOTDIR => "error-not-dir",
+        Errno::ISDIR => "error-is-dir",
+        Errno::FBIG => "error-too-big",
+        Errno::XDEV => "error-other-fs",
+        Errno::MFILE | Errno::NFILE => "error-too-many-open",
+        Errno::INVAL => "error-unsupported",
+        _ => return Text::raw(error.to_string()),
+    })
 }

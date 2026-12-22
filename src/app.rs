@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -26,10 +26,11 @@ use crate::config::{self, Paths, state as saved};
 use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State, Then};
 use crate::find;
 use crate::fs::{Users, Watcher, archive, compare, directory_size, fs_info, list};
+use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
 use crate::open;
-use crate::ops::{Queue, Real, Trash};
+use crate::ops::{Queue, Real, Trash, explain};
 use crate::preview;
 use crate::term::{self, Term};
 use crate::ui::{Depth, Screen};
@@ -65,7 +66,7 @@ impl Mailbox {
             .name(name.into())
             .spawn(move || work(&mailbox));
         if let Err(e) = started {
-            let text = format!("no se puede crear un hilo: {e}");
+            let text = Text::new("app-no-thread").with("why", explain(&e));
             self.send(Message::Notice(Severity::Error, text));
         }
     }
@@ -196,14 +197,30 @@ fn extract_copy(path: &Path, scratch: &Scratch) -> io::Result<PathBuf> {
     let copy = scratch.fresh()?.join(path.file_name().ok_or_else(missing)?);
     let extracted = archive::extract(&file, &[(inner, copy.clone())], &mut |_| Ok(()))?;
     if let Some((_, why)) = extracted.errors.into_iter().next() {
-        return Err(io::Error::other(why));
+        return Err(failure(why));
     }
     // A link would lead out of the copy.
     if !fs::symlink_metadata(&copy)?.is_file() {
-        return Err(io::Error::other("no es un fichero normal"));
+        return Err(failure("not-regular"));
     }
     fs::set_permissions(&copy, fs::Permissions::from_mode(0o400))?;
     Ok(copy)
+}
+
+/// Something about a file.
+fn at(path: &Path, why: Text) -> Text {
+    Text::new("error-at")
+        .with("path", path.to_string_lossy())
+        .with("why", why)
+}
+
+/// How a program ended badly.
+fn ending(status: ExitStatus) -> Text {
+    let number = |n: i32| u64::from(n.unsigned_abs());
+    match status.signal() {
+        Some(signal) => Text::new("exit-signal").with("n", number(signal)),
+        None => Text::new("exit-code").with("n", number(status.code().unwrap_or(0))),
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -222,14 +239,14 @@ fn current_dir() -> io::Result<PathBuf> {
         .unwrap_or(real))
 }
 
-pub fn run(options: Options) -> Result<u8, String> {
-    let cwd = current_dir().map_err(|e| format!("directorio actual: {e}"))?;
+pub fn run(options: Options) -> Result<u8, Text> {
+    let cwd = current_dir().map_err(|e| Text::new("app-cwd").with("why", explain(&e)))?;
     let mut dirs = Vec::new();
     for dir in &options.dirs {
         let path = absolute(Path::new(dir), &cwd);
-        let meta = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let meta = fs::metadata(&path).map_err(|e| at(&path, explain(&e)))?;
         if !meta.is_dir() {
-            return Err(format!("{}: no es un directorio", path.display()));
+            return Err(at(&path, "error-not-dir".into()));
         }
         dirs.push(path);
     }
@@ -238,7 +255,7 @@ pub fn run(options: Options) -> Result<u8, String> {
     let loaded = config::load(&paths);
     let session = saved::load(&paths.state);
 
-    let io_error = |e: io::Error| format!("terminal: {e}");
+    let io_error = |e: io::Error| Text::new("app-terminal").with("why", explain(&e));
     let tty = term::input().map_err(io_error)?;
     let (reader, wake) = UnixStream::pair().map_err(io_error)?;
     reader.set_nonblocking(true).map_err(io_error)?;
@@ -307,7 +324,7 @@ pub fn run(options: Options) -> Result<u8, String> {
         mailbox.send(Message::Users(Users::load()));
     });
     if let Some(e) = damaged {
-        let text = format!("estado guardado ilegible, se aparta al salir: {e}");
+        let text = Text::new("app-state-damaged").with("why", explain(&e));
         app.mailbox.send(Message::Notice(Severity::Error, text));
     }
     app.execute(effects);
@@ -327,11 +344,11 @@ pub fn run(options: Options) -> Result<u8, String> {
     scratch.remove();
     if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
         fs::write(&file, state.pane().dir.as_os_str().as_bytes())
-            .map_err(|e| format!("{}: {e}", file.display()))?;
+            .map_err(|e| at(&file, explain(&e)))?;
     }
     if matches!(quit, Quit::Save) {
         saved::save(&paths.state, &state.snapshot())
-            .map_err(|e| format!("no se pudo guardar el estado: {e}"))?;
+            .map_err(|e| Text::new("app-state-unsaved").with("why", explain(&e)))?;
     }
     Ok(match quit {
         Quit::Signal => 128 + SIGTERM as u8,
@@ -469,12 +486,12 @@ impl App {
                 self.state.push_key(Key::char(c));
             }
         } else {
-            self.notice(Severity::Warning, "lo pegado se ignora fuera de un texto");
+            self.notice(Severity::Warning, "app-paste-ignored");
         }
     }
 
-    fn notice(&mut self, severity: Severity, text: impl Into<String>) {
-        self.state.notice = Some((severity, text.into()));
+    fn notice(&mut self, severity: Severity, text: impl Into<Text>) {
+        self.state.notify(severity, &text.into());
     }
 
     fn execute(&mut self, effects: Vec<Effect>) {
@@ -487,8 +504,8 @@ impl App {
         match effect {
             Effect::List { id, dir, sort } => self.mailbox.spawn("list", move |mailbox| {
                 let result = catch_unwind(|| list(&dir, sort))
-                    .map_err(|_| "error interno al leer".to_string())
-                    .and_then(|r| r.map(Arc::new).map_err(|e| e.to_string()));
+                    .map_err(|_| Text::new("error-internal"))
+                    .and_then(|r| r.map(Arc::new).map_err(|e| explain(&e)));
                 mailbox.send(Message::Listed { id, result });
             }),
             Effect::FsInfo(dir) => self.mailbox.spawn("fsinfo", move |mailbox| {
@@ -497,7 +514,7 @@ impl App {
                 }
             }),
             Effect::DirSize(dir) => self.mailbox.spawn("size", move |mailbox| {
-                let result = directory_size(&dir).map_err(|e| e.to_string());
+                let result = directory_size(&dir).map_err(|e| explain(&e));
                 mailbox.send(Message::DirSize { dir, result });
             }),
             Effect::Preview(request) => self.preview.request(request),
@@ -513,7 +530,7 @@ impl App {
                     match fs::write(file, path.as_os_str().as_bytes()) {
                         Ok(()) => self.quit = Some(Quit::Save),
                         Err(e) => {
-                            let text = format!("{}: {e}", file.display());
+                            let text = at(file, explain(&e));
                             self.notice(Severity::Error, text);
                         }
                     }
@@ -556,7 +573,7 @@ impl App {
             Effect::EditConfig => {
                 let path = self.config.paths.config.clone();
                 if let Err(e) = fs::create_dir_all(self.config.paths.config_dir()) {
-                    return self.notice(Severity::Error, e.to_string());
+                    return self.notice(Severity::Error, explain(&e));
                 }
                 self.edit(&path);
                 let theme = self.state.config.theme.clone();
@@ -598,7 +615,10 @@ impl App {
     /// the desktop, for terminals that ignore it.
     fn clipboard(&mut self, text: Vec<u8>) {
         if let Err(e) = term::copy(&text) {
-            return self.notice(Severity::Error, format!("portapapeles: {e}"));
+            return self.notice(
+                Severity::Error,
+                Text::new("app-clipboard").with("why", explain(&e)),
+            );
         }
         let mut programs: Vec<(&str, &[&str])> = Vec::new();
         if environment("WAYLAND_DISPLAY").is_some() {
@@ -666,13 +686,18 @@ impl App {
     /// The terminal is the editor's meanwhile.
     fn edit_names(&mut self, id: u64, text: Vec<u8>) {
         let file = self.scratch.fresh().and_then(|dir| {
-            let file = dir.join("nombres");
+            let file = dir.join("names");
             fs::write(&file, text)?;
             Ok(file)
         });
         let file = match file {
             Ok(file) => file,
-            Err(e) => return self.notice(Severity::Error, format!("lista de nombres: {e}")),
+            Err(e) => {
+                return self.notice(
+                    Severity::Error,
+                    Text::new("app-names").with("why", explain(&e)),
+                );
+            }
         };
         let mut script = OsString::from("exec ");
         script.push(self.editor());
@@ -691,7 +716,7 @@ impl App {
     fn extract(&mut self, path: PathBuf, then: Then) {
         let scratch = self.scratch.clone();
         self.mailbox.spawn("extract", move |mailbox| {
-            let copy = extract_copy(&path, &scratch).map_err(|e| e.to_string());
+            let copy = extract_copy(&path, &scratch).map_err(|e| explain(&e));
             mailbox.send(Message::Extracted { copy, then });
         });
     }
@@ -704,7 +729,7 @@ impl App {
             let result = match compare::compare(&left, &right, hidden, &cancelled) {
                 Ok(Some(found)) => Ok(found),
                 Ok(None) => return,
-                Err(e) => Err(e.to_string()),
+                Err(e) => Err(explain(&e)),
             };
             mailbox.send(Message::Compared { id, result });
         });
@@ -747,16 +772,17 @@ impl App {
             Output::Menu | Output::Files => self.capture(command, title, run),
             Output::Show if !run.background => {
                 let pause = run.pause;
+                let prompt = self.state.catalog().get("press-a-key");
                 let result = self.term.lend(|| -> io::Result<ExitStatus> {
                     let status = command.status()?;
                     // What a failed command said must not vanish either.
                     if pause || !status.success() {
-                        term::wait_for_key()?;
+                        term::wait_for_key(&prompt)?;
                     }
                     Ok(status)
                 });
                 if let Some(status) = self.resume(result).filter(|s| !s.success()) {
-                    let text = format!("la orden terminó con {status}");
+                    let text = Text::new("app-command-ended").with("status", ending(status));
                     self.notice(Severity::Warning, text);
                 }
             }
@@ -769,8 +795,10 @@ impl App {
                 self.mailbox.spawn("command", move |mailbox| {
                     let text = match command.status() {
                         Ok(status) if status.success() => return,
-                        Ok(status) => format!("«{title}» terminó con {status}"),
-                        Err(e) => e.to_string(),
+                        Ok(status) => Text::new("app-named-ended")
+                            .with("title", title)
+                            .with("status", ending(status)),
+                        Err(e) => explain(&e),
                     };
                     mailbox.send(Message::Notice(Severity::Warning, text));
                 });
@@ -809,7 +837,7 @@ impl App {
                         lines,
                     }
                 }
-                Err(e) => Message::Notice(Severity::Error, e.to_string()),
+                Err(e) => Message::Notice(Severity::Error, explain(&e)),
             });
         });
     }
@@ -820,13 +848,13 @@ impl App {
         if let Some(status) = status.filter(|s| report && !s.success()) {
             self.notice(
                 Severity::Warning,
-                format!("el programa terminó con {status}"),
+                Text::new("app-program-ended").with("status", ending(status)),
             );
         }
     }
 
     /// Back from lending the terminal: its size and the files may be others.
-    fn resume<T, E: std::fmt::Display>(&mut self, result: io::Result<Result<T, E>>) -> Option<T> {
+    fn resume<T>(&mut self, result: io::Result<io::Result<T>>) -> Option<T> {
         if let Ok(size) = crossterm::terminal::size() {
             let effects = self.state.resize(size);
             self.execute(effects);
@@ -836,11 +864,14 @@ impl App {
         match result {
             Ok(Ok(value)) => Some(value),
             Ok(Err(e)) => {
-                self.notice(Severity::Error, e.to_string());
+                self.notice(Severity::Error, explain(&e));
                 None
             }
             Err(e) => {
-                self.notice(Severity::Error, format!("terminal: {e}"));
+                self.notice(
+                    Severity::Error,
+                    Text::new("app-terminal").with("why", explain(&e)),
+                );
                 None
             }
         }
@@ -848,7 +879,7 @@ impl App {
 
     fn terminal(&mut self, dir: &Path) {
         let Some(terminal) = environment("TERMINAL") else {
-            return self.notice(Severity::Warning, "define $TERMINAL para usar ,t");
+            return self.notice(Severity::Warning, "app-set-terminal");
         };
         let mut script = OsString::from("exec ");
         script.push(&terminal);
@@ -866,9 +897,9 @@ impl App {
             let status: io::Result<ExitStatus> = command.status();
             let text = match status {
                 Ok(status) if status.code() == Some(127) => {
-                    format!("no se encuentra {}", terminal.to_string_lossy())
+                    Text::new("app-not-found").with("name", terminal.to_string_lossy())
                 }
-                Err(e) => e.to_string(),
+                Err(e) => explain(&e),
                 Ok(_) => return,
             };
             mailbox.send(Message::Notice(Severity::Error, text));

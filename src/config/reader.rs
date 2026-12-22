@@ -5,6 +5,7 @@ use toml::Spanned;
 use toml::de::{DeArray, DeString, DeTable, DeValue};
 
 use super::Diagnostic;
+use crate::i18n::Text;
 
 pub type Key<'a> = Spanned<DeString<'a>>;
 pub type Value<'a> = Spanned<DeValue<'a>>;
@@ -28,7 +29,7 @@ impl<'a> Reader<'a> {
     pub fn parse(&mut self) -> Spanned<DeTable<'a>> {
         let (root, errors) = DeTable::parse_recoverable(self.text);
         for error in errors {
-            self.error(error.span().unwrap_or(0..0), error.message().to_string());
+            self.error(error.span().unwrap_or(0..0), Text::raw(error.message()));
         }
         root
     }
@@ -42,7 +43,7 @@ impl<'a> Reader<'a> {
         self.diagnostics.len()
     }
 
-    pub fn error(&mut self, span: Range<usize>, message: impl Into<String>) {
+    pub fn error(&mut self, span: Range<usize>, message: impl Into<Text>) {
         let start = span.start.min(self.text.len());
         let line = self.text.as_bytes()[..start]
             .iter()
@@ -68,7 +69,7 @@ impl<'a> Reader<'a> {
         match value.get_ref().as_table() {
             Some(table) => ordered(table),
             None => {
-                self.wrong_type(key, value, "una tabla");
+                self.wrong_type(key, value, "config-a-table");
                 Vec::new()
             }
         }
@@ -78,7 +79,7 @@ impl<'a> Reader<'a> {
         match value.get_ref().as_array() {
             Some(array) => as_slice(array),
             None => {
-                self.wrong_type(key, value, "una lista");
+                self.wrong_type(key, value, "config-a-list");
                 &[]
             }
         }
@@ -87,7 +88,7 @@ impl<'a> Reader<'a> {
     pub fn string(&mut self, key: &Key, value: &Value) -> Option<String> {
         let found = value.get_ref().as_str().map(str::to_string);
         if found.is_none() {
-            self.wrong_type(key, value, "un texto");
+            self.wrong_type(key, value, "config-a-text");
         }
         found
     }
@@ -95,7 +96,7 @@ impl<'a> Reader<'a> {
     pub fn boolean(&mut self, key: &Key, value: &Value) -> Option<bool> {
         let found = value.get_ref().as_bool();
         if found.is_none() {
-            self.wrong_type(key, value, "true o false");
+            self.wrong_type(key, value, "config-a-boolean");
         }
         found
     }
@@ -107,7 +108,13 @@ impl<'a> Reader<'a> {
             .and_then(|i| i64::from_str_radix(i.as_str(), i.radix()).ok())
             .filter(|n| (min..=max).contains(n));
         if found.is_none() {
-            self.wrong_type(key, value, &format!("un entero entre {min} y {max}"));
+            self.wrong_type(
+                key,
+                value,
+                Text::new("config-an-integer")
+                    .with("min", min.unsigned_abs())
+                    .with("max", max.unsigned_abs()),
+            );
         }
         found
     }
@@ -124,7 +131,7 @@ impl<'a> Reader<'a> {
             Some((_, choice)) => *slot = *choice,
             None => {
                 let names: Vec<&str> = choices.iter().map(|(n, _)| *n).collect();
-                self.wrong_type(key, value, &names.join(", "));
+                self.wrong_type(key, value, Text::raw(names.join(", ")));
             }
         }
     }
@@ -132,18 +139,18 @@ impl<'a> Reader<'a> {
     pub fn unknown(&mut self, key: &Key, valid: &[&str]) {
         self.error(
             key.span(),
-            format!(
-                "no existe «{}»; se admite: {}",
-                key.get_ref(),
-                valid.join(", ")
-            ),
+            Text::new("config-unknown")
+                .with("name", key.get_ref().as_ref())
+                .with("valid", valid.join(", ")),
         );
     }
 
-    fn wrong_type(&mut self, key: &Key, value: &Value, expected: &str) {
+    fn wrong_type(&mut self, key: &Key, value: &Value, expected: impl Into<Text>) {
         self.error(
             value.span(),
-            format!("«{}» espera {expected}", key.get_ref()),
+            Text::new("config-expects")
+                .with("name", key.get_ref().as_ref())
+                .with("what", expected.into()),
         );
     }
 }

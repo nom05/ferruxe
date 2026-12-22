@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
+use ferruxe::i18n::{Lang, Text};
 use ferruxe::ops::{
     Answer, Choice, Control, Engine, Event, Item, JobState, Journal, Mode, Queue, Real, Report,
     Request, Stat, Step, Sys, Trash,
@@ -100,7 +101,7 @@ impl Place {
 
     fn undo(&self, report: &Report) -> Report {
         self.run(Request::Invert(Journal {
-            title: String::new(),
+            title: Text::raw(""),
             steps: report.steps.clone(),
         }))
     }
@@ -118,15 +119,19 @@ fn items(mode: Mode, from: &[&Path], dir: &Path) -> Request {
     )
 }
 
+fn es(text: &Text) -> String {
+    Lang::Es.catalog().text(text)
+}
+
 fn no_errors(report: &Report) {
     assert_eq!(report.errors, []);
-    assert_eq!(report.warnings, Vec::<String>::new());
+    assert_eq!(report.warnings, Vec::<Text>::new());
 }
 
 /// Everything that a copy must keep, by relative path.
 fn describe(root: &Path) -> BTreeMap<PathBuf, String> {
     let mut out = BTreeMap::new();
-    let mut names: BTreeMap<u64, PathBuf> = BTreeMap::new();
+    let mut links: BTreeMap<u64, Vec<PathBuf>> = BTreeMap::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(path) = stack.pop() {
         let relative = path.strip_prefix(root).unwrap().to_path_buf();
@@ -145,10 +150,8 @@ fn describe(root: &Path) -> BTreeMap<PathBuf, String> {
             text.push_str(&format!(" {} enlaces={}", m.len(), m.nlink()));
             if m.is_file() {
                 text.push_str(&format!(" {:?}", hash(&fs::read(&path).unwrap())));
-                // Which names are the same file.
-                let first = names.entry(m.ino()).or_insert_with(|| relative.clone());
                 if m.nlink() > 1 {
-                    text.push_str(&format!(" {}", first.display()));
+                    links.entry(m.ino()).or_default().push(relative.clone());
                 }
             } else if m.is_symlink() {
                 text.push_str(&format!(" -> {:?}", fs::read_link(&path).unwrap()));
@@ -163,6 +166,13 @@ fn describe(root: &Path) -> BTreeMap<PathBuf, String> {
             text.push_str(&format!(" {name}={:?}", &value[..n]));
         }
         out.insert(relative, text);
+    }
+    // Which names are the same file, whatever order the disk lists them in.
+    for names in links.values() {
+        let first = names.iter().min().unwrap().display().to_string();
+        for name in names {
+            out.get_mut(name).unwrap().push_str(&format!(" {first}"));
+        }
     }
     out
 }
@@ -316,7 +326,7 @@ fn moving_opens_only_the_read_only_directories_of_the_user() {
     let report = place.transfer(Mode::Move, &[&from], &to);
     assert_eq!(report.errors, []);
     assert_eq!(report.warnings.len(), 1);
-    assert!(report.warnings[0].contains("sub/fondo: no tienes permiso"));
+    assert!(es(&report.warnings[0]).contains("sub/fondo: no tienes permiso"));
     assert_eq!(describe(&from), before, "whole, permissions included");
     assert_eq!(describe(&to.join("t")), before, "and so is the copy");
     // It was a copy after all, and is undone as one.
@@ -417,7 +427,7 @@ fn a_source_that_changes_while_it_moves_is_kept() {
     fs::write(&from, "vieja").unwrap();
     let place = Place::with(Meddler(from.clone()));
     let report = place.transfer(Mode::Move, &[&from], &place.far("b"));
-    assert!(report.warnings[0].contains("se conserva el original"));
+    assert!(es(&report.warnings[0]).contains("se conserva el original"));
     assert_eq!(fs::read_to_string(&from).unwrap(), "versión nueva");
 }
 
@@ -449,7 +459,7 @@ fn c04_a_full_disk_stops_that_file_and_not_the_rest() {
         report
             .errors
             .iter()
-            .all(|(_, e)| e == "no queda espacio en el disco")
+            .all(|(_, e)| *e == Text::new("error-no-space"))
     );
     let names: Vec<OsString> = fs::read_dir(&to)
         .unwrap()
@@ -585,10 +595,7 @@ fn c06_one_unreadable_file_does_not_stop_the_other_999() {
     let each = place.transfer(Mode::Copy, &files, &place.far("c"));
     for (report, dir) in [(report, "b/mil"), (each, "")] {
         assert_eq!(report.failed, 1);
-        assert_eq!(
-            report.errors[0],
-            (from.join("f500"), "permiso denegado".into())
-        );
+        assert_eq!(report.errors[0], (from.join("f500"), "error-access".into()));
         let dir = if dir.is_empty() {
             place.far("c")
         } else {
@@ -896,14 +903,17 @@ fn undo_touches_nothing_if_anything_changed() {
     std::thread::sleep(Duration::from_millis(20));
     fs::write(place.dir("b/d").join("s/f"), "trabajo nuevo").unwrap();
     let undone = place.undo(&copied);
-    assert!(undone.errors[0].1.contains("ha cambiado"), "{undone:?}");
+    assert!(
+        es(&undone.errors[0].1).contains("ha cambiado"),
+        "{undone:?}"
+    );
     assert!(place.dir("b/d").join("s/f").exists());
 
     let trashed = place.run(Request::Trash(vec![from.join("g"), from.join("s")]));
     fs::write(from.join("g"), "otro").unwrap();
     let undone = place.undo(&trashed);
     assert!(
-        undone.errors[0].1.contains("vuelve a existir"),
+        es(&undone.errors[0].1).contains("vuelve a existir"),
         "{undone:?}"
     );
     assert!(!from.join("s").exists(), "all or nothing");
@@ -933,7 +943,7 @@ fn a_chain_of_operations_comes_undone_and_done_again() {
         to: b.join("u"),
     });
     let journal = |report: Report| Journal {
-        title: String::new(),
+        title: Text::raw(""),
         steps: report.steps,
     };
     let mut done: Vec<Journal> = [trashed, put, renamed].map(journal).into();

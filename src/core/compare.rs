@@ -3,19 +3,20 @@
 use std::ffi::OsString;
 use std::path::{Component, Path};
 
-use super::{Effect, Mode, Severity, State};
+use super::{Effect, Mode, State};
 use crate::fs::compare::{Comparison, Side};
+use crate::i18n::Text;
 use crate::input::{Key, KeyCode};
 
 impl State {
-    pub(super) fn compare_dirs(&mut self, mark: bool) -> Result<(), String> {
+    pub(super) fn compare_dirs(&mut self, mark: bool) -> Result<(), Text> {
         let tab = self.current_tab();
         let (here, other) = (&tab.panes[tab.active], &tab.panes[1 - tab.active]);
         if here.is_archive() || other.is_archive() {
-            return Err("no se compara lo que está dentro de un archivo comprimido".into());
+            return Err("compare-in-archive".into());
         }
         if here.dir == other.dir {
-            return Err("los dos paneles están en el mismo directorio".into());
+            return Err("compare-same".into());
         }
         let (left, right) = (here.dir.clone(), other.dir.clone());
         let hidden = here.show_hidden;
@@ -41,11 +42,11 @@ impl State {
         if stop {
             self.mode = Mode::Normal;
             self.effects.push(Effect::CancelCompare);
-            self.info("comparación cancelada");
+            self.info("compare-cancelled");
         }
     }
 
-    pub(super) fn compared(&mut self, id: u64, result: Result<Comparison, String>) {
+    pub(super) fn compared(&mut self, id: u64, result: Result<Comparison, Text>) {
         let Mode::Comparing {
             id: wanted,
             mark,
@@ -63,7 +64,7 @@ impl State {
         let found = match result {
             Ok(found) => found,
             Err(e) => {
-                self.notice = Some((Severity::Error, format!("comparar: {e}")));
+                self.error(Text::new("compare-failed").with("why", e));
                 return;
             }
         };
@@ -71,27 +72,39 @@ impl State {
             self.mark_differences(&found, &left, &right);
         }
         if found.differences.is_empty() {
-            return self.info("los dos directorios son iguales");
+            return self.info("compare-equal");
         }
-        let title = format!(
-            "{} ↔ {}{}",
-            self.display_path(&left),
-            self.display_path(&right),
-            if found.truncated { " (cortado)" } else { "" }
-        );
+        let title = Text::new(if found.truncated {
+            "compare-title-cut"
+        } else {
+            "compare-title"
+        })
+        .with("left", self.display_path(&left))
+        .with("right", self.display_path(&right));
+        let title = self.catalog().text(&title);
+        let words = [
+            "compare-only-here",
+            "compare-only-there",
+            "compare-different",
+            "compare-unreadable",
+        ]
+        .map(|id| self.catalog().get(id));
+        let room = words.iter().map(|w| crate::text::width(w)).max();
+        let room = room.unwrap_or(0);
         let (lines, paths) = found
             .differences
             .iter()
             .map(|d| {
                 let (what, root) = match d.side {
-                    Side::OnlyLeft => ("solo aquí", &left),
-                    Side::OnlyRight => ("solo allí", &right),
-                    Side::Different => ("distinto ", &left),
-                    Side::Unknown => ("ilegible ", &left),
+                    Side::OnlyLeft => (&words[0], &left),
+                    Side::OnlyRight => (&words[1], &right),
+                    Side::Different => (&words[2], &left),
+                    Side::Unknown => (&words[3], &left),
                 };
                 let slash = if d.is_dir { "/" } else { "" };
                 let name = d.path.to_string_lossy();
-                let line = format!("{what}  {}{slash}", crate::text::sanitize(&name));
+                let pad = room - crate::text::width(what);
+                let line = format!("{what}{:pad$}  {}{slash}", "", crate::text::sanitize(&name));
                 (line, Some(root.join(&d.path)))
             })
             .unzip();

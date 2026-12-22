@@ -1,6 +1,7 @@
 //! Bindings and user commands.
 
 use super::{Kind, Reader};
+use crate::i18n::Text;
 use crate::input::macros::{self, Context};
 use crate::input::{BindingKind, Command, Key, Keymap, ex, keys_to_string, parse_keys};
 
@@ -80,7 +81,7 @@ fn understood(line: &str, user: &[&str]) -> bool {
 impl Reader<'_> {
     pub(super) fn binding(&mut self, rest: &str, visual: bool) {
         let Some((lhs, rhs)) = rest.split_once([' ', '\t']) else {
-            self.missing("falta lo que hace el atajo");
+            self.missing("import-key-no-action");
             return;
         };
         let rhs = rhs.trim();
@@ -90,7 +91,7 @@ impl Reader<'_> {
             Keymap::factory_normal()
         };
         let Ok(keys) = parse_keys(lhs) else {
-            self.missing("ferruxe no conoce esa tecla");
+            self.missing("import-key-unknown");
             return;
         };
         let lhs = keys_to_string(&keys);
@@ -118,7 +119,7 @@ impl Reader<'_> {
         };
         if let Some(command) = command {
             if map.get(&keys).map(|b| &b.kind) == Some(&BindingKind::Command(command)) {
-                self.note(Kind::Factory, "el mismo atajo de fábrica");
+                self.note(Kind::Factory, "import-key-same");
                 return;
             }
             // Without a key of its own in this mode, the line is tried as is.
@@ -136,28 +137,25 @@ impl Reader<'_> {
                 if typed && understood(line, &user) {
                     emit(self, format!(":{line}"));
                 } else {
-                    self.missing("ferruxe no entiende esa orden");
+                    self.missing("import-key-command");
                 }
             }
             None => match parse_keys(rhs) {
                 Ok(_) => emit(self, rhs.to_string()),
-                Err(_) => self.missing("ferruxe no conoce alguna de esas teclas"),
+                Err(_) => self.missing("import-key-keys"),
             },
         }
     }
 
     pub(super) fn user_command(&mut self, rest: &str, bang: bool) {
         let Some((name, definition)) = rest.split_once([' ', '\t']) else {
-            self.missing("la orden no tiene definición");
+            self.missing("import-command-empty");
             return;
         };
         let definition = definition.trim();
         if definition.contains("term(") && definition.contains("fzf") {
             self.finders.push(name.to_string());
-            self.note(
-                Kind::Factory,
-                "es un buscador difuso: ferruxe tiene el suyo, en «/»",
-            );
+            self.note(Kind::Factory, "import-command-finder");
             return;
         }
         if let Err(why) = runnable(definition) {
@@ -166,9 +164,9 @@ impl Reader<'_> {
         }
         if let Some((_, line, text)) = self.commands.remove(name) {
             let reason = if bang {
-                "otra definición posterior con el mismo nombre la sustituye"
+                "import-command-replaced"
             } else {
-                "definida dos veces: queda la última"
+                "import-command-twice"
             };
             self.notes.push(super::Note {
                 line,
@@ -183,12 +181,12 @@ impl Reader<'_> {
 }
 
 /// Whether ferruxe could run the definition of a command as it is.
-fn runnable(definition: &str) -> Result<(), String> {
+fn runnable(definition: &str) -> Result<(), Text> {
     let first = definition.split_whitespace().next().unwrap_or_default();
     if definition.starts_with(':') || ex::COMMANDS.iter().any(|(c, ..)| *c == first) {
         return match ex::parse(definition, &[]) {
             Ok(_) => Ok(()),
-            Err(e) => Err(format!("ferruxe no la entiende: {e}")),
+            Err(e) => Err(Text::new("import-command-wrong").with("why", e)),
         };
     }
     let script = definition.trim_start_matches('!').trim();
@@ -196,7 +194,7 @@ fn runnable(definition: &str) -> Result<(), String> {
 }
 
 /// Whether the macros of a shell command are ones that ferruxe expands there.
-pub(super) fn check_macros(script: &str) -> Result<(), String> {
+pub(super) fn check_macros(script: &str) -> Result<(), Text> {
     let context = Context {
         dir: "/d".into(),
         other_dir: "/o".into(),

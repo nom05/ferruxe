@@ -306,9 +306,12 @@ proptest! {
     /// Whatever the quoting around a macro, if the command is accepted no name
     /// is run. The vocabulary cannot write anything dangerous by itself.
     #[test]
-    fn no_template_runs_a_name(parts in proptest::collection::vec(fragment(), 1..12)) {
+    fn no_template_runs_a_name(parts in proptest::collection::vec(fragment(), 1..12), empty in any::<bool>()) {
         let template = parts.concat();
-        let place = place();
+        let mut place = place();
+        if empty {
+            place.context.other_selection.clear();
+        }
         if let Ok(expanded) = shell(&template, &place.context) {
             let _ = place.command(&expanded).output().unwrap();
             prop_assert!(!place.has_pwned(place.tmp.path()), "{template:?}");
@@ -330,6 +333,13 @@ fn fragment() -> impl Strategy<Value = &'static str> {
         "%d",
         "%F",
         "%c:t",
+        "%c:e",
+        "%a",
+        "{-c,-x} ",
+        "-c",
+        "-O ",
+        "-eo ",
+        "${x}",
         "'",
         "'",
         "\"",
@@ -371,4 +381,90 @@ fn fragment() -> impl Strategy<Value = &'static str> {
         "''",
         "echo;",
     ])
+}
+
+/// What is empty when the shell runs leaves the rest of the word alone: a
+/// flag or a program that the template only seems not to have.
+#[test]
+fn what_expands_to_nothing_hides_neither_flags_nor_programs() {
+    let mut p = place();
+    p.context.other_selection.clear();
+    let templates = [
+        "$SHELL $x-c %c",
+        "sh ${x}-c %c",
+        "sh \"$x\"-c %c",
+        "sh $(true)-c %c",
+        "sh %F-c %c",
+        "sh '%F-c' %c",
+        "sh \"%F\"-c %c",
+        "sh %c:e-c %c",
+        "sh '%c:e'-c %c",
+        "sh %a-c %c",
+        "sh -%c:e\"\"c %c",
+        "sh -%c %f",
+        "sh -$x\"\"c %c",
+        "sh -c \"$x\"-x %c",
+        "sh -c $x-o 'errexit' %c",
+        "sh -c -eo 'errexit' %c",
+        "bash -c -O 'extglob' %c",
+        "${x}ssh host %c",
+        "\"$x\"ssh host %c",
+        "%F\"\"ssh host %c",
+        "${x}perl -e %c",
+        "sh {-c,-x} %c",
+        "\\%Fsh -c %c",
+        "$(echo sh -c) %c",
+        "$(echo sh -c)\"\" %c",
+        "$(echo ''sh -c )case %c",
+        "nohup $(echo sh -c) %c",
+        "$x $(echo sh -c) %c",
+        "sh $(echo -c) %c",
+        "sh $x %c",
+        "sh $(echo -)c %c",
+        "echo %f | s$(echo h)",
+        "echo %f | sh $x",
+        "echo %f | sh $x-s y",
+        "echo %f | $x sh",
+        "echo %f | ${x}sh",
+    ];
+    let open: Vec<_> = templates
+        .into_iter()
+        .filter(|t| shell(t, &p.context).is_ok())
+        .collect();
+    assert!(open.is_empty(), "accepted: {open:#?}");
+    for template in [
+        "$EDITOR %f",
+        "$PAGER %c",
+        "\"$HOME/bin/x\" %f",
+        "cat $x %f",
+        "tar -cf %c:r.tar %f",
+        "tar -c$x %f",
+        "find . -name x -exec cp {} %d \\;",
+        "{ cat %f; }",
+        "cat x | python3 %c",
+        "echo %f | sh \"$x\"",
+        "sh -c 'cat \"$@\"' sh $x %f",
+        "sh script.sh $x %f",
+        "sh \"$script\" %f",
+        "$EDITOR $x %f",
+        "\"$(command -v cat)\" %f",
+        "cat $(echo a) %f",
+        "cat \"$(echo a)/%c\"",
+        "echo \\%c \"\\%c\"",
+        "echo 100%% %f",
+        "echo $? $1 $$ %f",
+        "echo %a %f",
+    ] {
+        let done = shell(template, &p.context);
+        assert!(done.is_ok(), "{template}: {done:?}");
+    }
+}
+
+/// A backslash before a macro neither frees its name nor loses it.
+#[test]
+fn a_backslash_does_not_break_the_quotes() {
+    let mut p = place();
+    p.context.current = Some("a  b".into());
+    let out = p.run("printf '%%s|' \\%c \"\\%c\" \\%%");
+    assert_eq!(String::from_utf8(out).unwrap(), "a  b|\\a  b|%|");
 }

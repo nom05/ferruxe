@@ -2,7 +2,7 @@
 //! only inside a temporary directory.
 #![allow(dead_code)]
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -10,11 +10,12 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime};
 
 use ferruxe::config::{self, Loaded, state as saved};
-use ferruxe::core::{Effect, JobOrder, Message, State};
+use ferruxe::core::{Effect, JobOrder, Message, Question, State};
 use ferruxe::find;
 use ferruxe::fs::{FsInfo, Kind, Users, compare, list};
+use ferruxe::i18n::Lang;
 use ferruxe::input::parse_keys;
-use ferruxe::ops::{Event, JobView, Queue, Real, Report, Request, Step, Trash};
+use ferruxe::ops::{Event, JobView, Queue, Real, Report, Request, Step, Trash, explain};
 use ferruxe::preview;
 use ferruxe::ui::{self, Depth, Screen};
 use ratatui::Terminal;
@@ -29,6 +30,8 @@ pub struct Harness {
     pub trash: PathBuf,
     queue: Queue,
     events: Receiver<Event>,
+    /// Conflicts that got their answer, as job and conflict.
+    answered: HashSet<(u64, u64)>,
     /// In another file system.
     pub far: TempDir,
     tmp: TempDir,
@@ -63,6 +66,7 @@ impl Harness {
         let start = fill(&home);
         let (config, diagnostics) = config::parse(config, Path::new("config.toml"), &home);
         let loaded = Loaded {
+            lang: config.language.unwrap_or(Lang::Es),
             config,
             diagnostics,
             ..Loaded::default()
@@ -85,6 +89,7 @@ impl Harness {
             trash,
             queue,
             events,
+            answered: HashSet::new(),
             far,
             tmp,
         };
@@ -97,7 +102,7 @@ impl Harness {
         while let Some(effect) = queue.pop_front() {
             let message = match effect {
                 Effect::List { id, dir, sort } => {
-                    let result = list(&dir, sort).map_err(|e| e.to_string()).map(|mut l| {
+                    let result = list(&dir, sort).map_err(|e| explain(&e)).map(|mut l| {
                         // What depends on the machine that runs the test.
                         for e in &mut l.entries {
                             (e.uid, e.gid) = (1000, 1000);
@@ -143,7 +148,7 @@ impl Harness {
                 } => {
                     let result = compare::compare(&left, &right, hidden, &|| false)
                         .map(|found| found.expect("not cancelled"))
-                        .map_err(|e| e.to_string());
+                        .map_err(|e| explain(&e));
                     Message::Compared { id, result }
                 }
                 Effect::Submit { id, title, request } => {
@@ -166,6 +171,12 @@ impl Harness {
                 Effect::Job(order) => {
                     match order {
                         JobOrder::Answer(id, answer) => {
+                            // As the state does: late news may still list it.
+                            let jobs = self.state.jobs.iter().filter(|j| j.id == id);
+                            let settled = jobs.flat_map(|j| &j.conflicts).filter(|c| {
+                                c.id == answer.conflict || (answer.all && c.allows(answer.choice))
+                            });
+                            self.answered.extend(settled.map(|c| (id, c.id)));
                             self.queue.answer(id, answer);
                             let effects = self.wait(id);
                             queue.extend(effects);
@@ -259,7 +270,11 @@ impl Harness {
         use ferruxe::ops::JobState;
         // Behind a paused one, a queued job would never end either.
         matches!(job.state, JobState::Paused | JobState::Queued)
-            || (job.state == JobState::Waiting && !job.conflicts.is_empty())
+            || (job.state == JobState::Waiting
+                && job
+                    .conflicts
+                    .iter()
+                    .any(|c| !self.answered.contains(&(job.id, c.id))))
     }
 
     /// Names in the directory of the test, in order.
@@ -330,6 +345,12 @@ impl Harness {
             .as_ref()
             .map(|(_, t)| t.clone())
             .unwrap_or_default()
+    }
+
+    pub fn asked(&self, question: &Question) -> String {
+        self.state
+            .catalog()
+            .text(&self.state.question(question, 60))
     }
 
     pub fn terminal(&self, depth: Depth) -> Terminal<TestBackend> {

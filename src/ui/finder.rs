@@ -30,10 +30,10 @@ pub fn render(buffer: &mut Buffer, area: Rect, finder: &Finder, cx: &Context) {
 
     let mut counts = format!("{}/{}", finder.matched, finder.total);
     if finder.hidden {
-        counts.push_str(" · con ocultos");
+        counts.push_str(&format!(" · {}", cx.get("finder-hidden")));
     }
     if !finder.done {
-        counts.push_str(" · buscando…");
+        counts.push_str(&format!(" · {}", cx.get("finder-busy")));
     }
     let root = cx.state.display_path(&finder.root);
     let room = title_room(left).saturating_sub(text::width(&counts) + 3);

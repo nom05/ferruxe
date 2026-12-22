@@ -71,6 +71,7 @@ impl Session {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
             .env("TERM", "xterm-256color")
+            .env("LANG", "es_ES.UTF-8")
             .env("EDITOR", &editor)
             .stdin(end())
             .stdout(end())

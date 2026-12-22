@@ -23,6 +23,7 @@ use super::rename;
 use super::sys::Sys;
 use super::trash::{Info, Trash};
 use super::unpack::Staging;
+use crate::i18n::{Text, failure};
 
 /// Files from this size on are copied one at a time.
 const LARGE: u64 = 4 << 20;
@@ -98,10 +99,10 @@ pub struct Moved {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     pub steps: Vec<Step>,
-    pub errors: Vec<(PathBuf, String)>,
+    pub errors: Vec<(PathBuf, Text)>,
     /// How many there were, kept or not.
     pub failed: u64,
-    pub warnings: Vec<String>,
+    pub warnings: Vec<Text>,
     /// Files, links and directories asked for that are where they should.
     pub done: u64,
     pub skipped: u64,
@@ -142,7 +143,7 @@ impl Report {
         })
     }
 
-    pub(super) fn fail(&mut self, path: &Path, message: impl Into<String>) {
+    pub(super) fn fail(&mut self, path: &Path, message: impl Into<Text>) {
         self.failed += 1;
         if self.errors.len() < MAX_ERRORS {
             self.errors.push((path.to_path_buf(), message.into()));
@@ -327,6 +328,13 @@ pub(super) fn remove_temporary(path: &Path) {
     let _ = fs::remove_dir_all(path);
 }
 
+/// Something about a file.
+fn at(path: &Path, why: &'static str) -> Text {
+    Text::new("error-at")
+        .with("path", path.to_string_lossy())
+        .with("why", Text::new(why))
+}
+
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -362,8 +370,7 @@ impl Run<'_> {
         for item in items {
             match Stat::of(&item.from) {
                 Ok(stat) if inside_itself(&stat, &item.to) => {
-                    self.report()
-                        .fail(&item.from, "no se puede poner dentro de sí mismo");
+                    self.report().fail(&item.from, "ops-inside-itself");
                 }
                 Ok(stat) => {
                     if stat.is_dir() {
@@ -579,8 +586,7 @@ impl Run<'_> {
         }
         // Replacing a directory that holds the source would take it along.
         if inside_itself(&target, &item.from) {
-            self.report()
-                .fail(&item.to, "contiene el original: no se sobrescribe");
+            self.report().fail(&item.to, "ops-holds-source");
             return Prepared::Nothing;
         }
         Prepared::Ready(Ready {
@@ -635,12 +641,10 @@ impl Run<'_> {
     /// and comes back if the name cannot be given after all.
     fn place(&self, from: &Path, to: &Path, replace: bool) -> io::Result<Placed> {
         let replaced = if replace && Stat::of(to).is_ok() {
-            let (target, info) = self.trash.put(self.sys, to).map_err(|e| {
-                io::Error::other(format!(
-                    "no se puede guardar en la papelera lo que había: {}",
-                    explain(&e)
-                ))
-            })?;
+            let (target, info) = self
+                .trash
+                .put(self.sys, to)
+                .map_err(|e| failure(Text::new("ops-cannot-trash-old").with("why", explain(&e))))?;
             let stat = Stat::of(&target)?;
             Some((target, info, stat))
         } else {
@@ -842,9 +846,9 @@ impl Run<'_> {
                     !copied.changed && Stat::of(&from).is_ok_and(|now| now.unchanged(&copied.stat));
                 let note = Trash::info(&from).filter(|_| self.trash.holds(&from));
                 if !safe {
-                    warning = Some("no se pudo asegurar en el disco: se conserva el original");
+                    warning = Some("ops-not-synced");
                 } else if !same {
-                    warning = Some("cambió durante la copia: se conserva el original");
+                    warning = Some("ops-changed-kept");
                 } else if let Err(e) = fs::remove_file(&from) {
                     self.fail(&from, &e);
                 } else {
@@ -861,16 +865,14 @@ impl Run<'_> {
                     };
                 }
             } else if copied.changed {
-                warning = Some("cambió durante la copia");
+                warning = Some("ops-changed");
             }
             let mut report = self.report();
             report.done += 1;
             report.steps.extend(replaced.map(|step| *step));
             report.steps.push(step);
             if let Some(warning) = warning {
-                report
-                    .warnings
-                    .push(format!("{}: {warning}", from.display()));
+                report.warnings.push(at(from.as_ref(), warning));
             }
         }
     }
@@ -931,15 +933,14 @@ impl Run<'_> {
         if *mode == Mode::Move {
             let parent = to.parent().unwrap_or(Path::new("/"));
             if !durable || !tree.complete || self.sync_dir(parent).is_err() {
-                warning = Some("no se ha copiado entero: se conserva el original");
+                warning = Some("ops-incomplete-kept");
             } else {
                 let note = Trash::info(from).filter(|_| self.trash.holds(from));
                 let closed = self.closed(&tree.manifest);
                 if let Err(path) = closed {
-                    self.report().warnings.push(format!(
-                        "{}: no tienes permiso para borrarlo: se conserva el original entero",
-                        path.display()
-                    ));
+                    self.report()
+                        .warnings
+                        .push(at(&path, "ops-undeletable-kept"));
                 } else if self.delete_copied(&tree.manifest, &closed.unwrap_or_default()) {
                     if let Some(note) = &note {
                         let _ = fs::remove_file(&note.path);
@@ -953,7 +954,7 @@ impl Run<'_> {
                         removed: note,
                     };
                 } else {
-                    warning = Some("cambió durante la copia: se conserva lo que no se ha copiado");
+                    warning = Some("ops-changed-partly-kept");
                 }
             }
         }
@@ -962,9 +963,7 @@ impl Run<'_> {
         report.steps.extend(replaced.map(|step| *step));
         report.steps.push(step);
         if let Some(warning) = warning {
-            report
-                .warnings
-                .push(format!("{}: {warning}", from.display()));
+            report.warnings.push(at(from.as_ref(), warning));
         }
         None
     }
@@ -1081,9 +1080,7 @@ impl Run<'_> {
                     self.control.add_file();
                     if copied.changed {
                         incomplete.store(true, Relaxed);
-                        self.report()
-                            .warnings
-                            .push(format!("{}: cambió durante la copia", task.from.display()));
+                        self.report().warnings.push(at(&task.from, "ops-changed"));
                     }
                     lock(&manifest).push((task.from, copied.stat));
                 }
@@ -1189,7 +1186,7 @@ impl Run<'_> {
                         &mut scratch.losses,
                     );
                 }
-                _ => scratch.losses.add("los permisos"),
+                _ => scratch.losses.add("ops-lost-mode"),
             }
         }
         lock(&self.losses).merge(scratch.losses);
@@ -1219,8 +1216,7 @@ impl Run<'_> {
                 continue;
             }
             if self.trash.holds(path) {
-                self.report()
-                    .fail(path, "ya está en la papelera: D lo borra para siempre");
+                self.report().fail(path, "ops-already-in-trash");
                 continue;
             }
             let (target, info) = match self.trash.reserve(path) {
@@ -1332,7 +1328,7 @@ impl Run<'_> {
             Err((path, why)) => {
                 return self
                     .report()
-                    .fail(&path, format!("{why}: no se ha tocado nada"));
+                    .fail(&path, Text::new("ops-nothing-touched").with("why", why));
             }
         };
         let mut done: Vec<Step> = Vec::new();
@@ -1386,9 +1382,7 @@ impl Run<'_> {
         }
         if !done.is_empty() {
             let mut report = self.report();
-            report
-                .warnings
-                .push("renombrado solo en parte: u vuelve atrás".into());
+            report.warnings.push("ops-renamed-partly".into());
             report.steps = done;
         }
     }
@@ -1465,7 +1459,7 @@ impl Run<'_> {
     fn put_into(&self, paths: &[PathBuf], dest: &Path, mode: Mode) {
         let is_dir = fs::metadata(dest).is_ok_and(|m| m.is_dir());
         if !is_dir && paths.len() > 1 {
-            return self.report().fail(dest, "no es un directorio");
+            return self.report().fail(dest, "error-not-dir");
         }
         let items: Vec<Item> = paths
             .iter()
@@ -1537,8 +1531,10 @@ impl Run<'_> {
 
     fn invert(&self, journal: &Journal) {
         if let Err(why) = journal.check() {
-            self.report()
-                .fail(Path::new(""), format!("{why}: no se ha tocado nada"));
+            self.report().fail(
+                Path::new(""),
+                Text::new("ops-nothing-touched").with("why", why),
+            );
             return;
         }
         let mut done = Vec::new();
@@ -1558,7 +1554,7 @@ impl Run<'_> {
                     }
                     let mut report = self.report();
                     if stuck {
-                        report.warnings.push("deshecho solo en parte".into());
+                        report.warnings.push("ops-undone-partly".into());
                     }
                     report.steps = left;
                     return;
@@ -1663,14 +1659,14 @@ impl Run<'_> {
             .into_inner()
             .unwrap_or_else(|e| e.into_inner());
         if self.control.is_cancelled() && report.steps.is_empty() {
-            return Err(io::Error::other("cancelado"));
+            return Err(failure("ops-cancelled"));
         }
         match report.steps.last() {
             Some(Step::Move { .. }) => Ok(()),
             _ => {
                 let why = report.errors.first().map(|(_, e)| e.clone());
                 let why = why.or(report.warnings.first().cloned());
-                Err(io::Error::other(why.unwrap_or("no se pudo mover".into())))
+                Err(failure(why.unwrap_or("ops-not-moved".into())))
             }
         }
     }

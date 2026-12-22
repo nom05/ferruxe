@@ -42,7 +42,10 @@ fn an_image_fits_the_preview() {
     // 40 columns of 10 pixels hold 400 by 100: five rows of 20.
     assert_eq!(image.size(), (40, 5));
     // Without a way to draw it, it is described.
-    assert_eq!(viewed(tmp.path(), "ancha.png", None), Body::Card("imagen"));
+    assert_eq!(
+        viewed(tmp.path(), "ancha.png", None),
+        Body::Card("kind-image")
+    );
 }
 
 #[test]
@@ -51,7 +54,7 @@ fn a_broken_image_is_only_described() {
     fs::write(tmp.path().join("rota.png"), b"\x89PNG\r\n\x1a\n\0\0\0\0").unwrap();
     let picker = preview::picker(Images::Blocks, |_| None, (10, 20));
     let body = viewed(tmp.path(), "rota.png", picker.as_ref());
-    assert_eq!(body, Body::Card("imagen"));
+    assert_eq!(body, Body::Card("kind-image"));
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use ferruxe::config::{self, Config, Number, View};
+use ferruxe::i18n::{Lang, Text};
 use ferruxe::import::{Import, Kind, translate};
 use ferruxe::input::{BindingKind, keys_to_string};
 
@@ -35,12 +36,12 @@ fn loaded(import: &Import) -> Config {
     config
 }
 
-fn noted<'a>(import: &'a Import, kind: Kind, text: &str) -> Vec<&'a str> {
+fn noted(import: &Import, kind: Kind, text: &str) -> Vec<String> {
     import
         .notes
         .iter()
         .filter(|n| n.kind == kind && n.text.contains(text))
-        .map(|n| n.reason.as_str())
+        .map(|n| Lang::Es.catalog().text(&n.reason))
         .collect()
 }
 
@@ -94,7 +95,7 @@ fn i03_fzffind_and_the_slash_are_the_finder_of_ferruxe() {
         .iter()
         .find(|(keys, _)| keys_to_string(keys) == "/")
         .unwrap();
-    assert_eq!(slash.1.description, "buscador difuso");
+    assert_eq!(slash.1.description, Text::new("key-fuzzy"));
 }
 
 #[test]
@@ -303,6 +304,7 @@ fn i07_no_process_is_started() {
         .arg(&vifmrc)
         .env_clear()
         .env("HOME", tmp.path())
+        .env("LANG", "es_ES.UTF-8")
         .env("PATH", &bin)
         .stdin(Stdio::null())
         .output()
@@ -339,6 +341,7 @@ fn writing_never_replaces_a_configuration_without_asking() {
             .args(["import-vifmrc", "--write"])
             .env_clear()
             .env("HOME", tmp.path())
+            .env("LANG", "es_ES.UTF-8")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

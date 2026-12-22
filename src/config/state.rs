@@ -1,5 +1,6 @@
 //! What survives between sessions: tabs, histories, marks and registers.
 
+use crate::i18n::{Text, failure};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -127,7 +128,7 @@ mod paths {
 /// aside when a new state is saved.
 pub fn load(file: &Path) -> io::Result<State> {
     match fs::read_to_string(file) {
-        Ok(text) => toml::from_str(&text).map_err(|e| io::Error::other(e.message().to_string())),
+        Ok(text) => toml::from_str(&text).map_err(|e| failure(Text::raw(e.message()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(State::default()),
         Err(e) => Err(e),
     }
@@ -139,7 +140,7 @@ pub fn load(file: &Path) -> io::Result<State> {
 pub fn save(file: &Path, state: &State) -> io::Result<()> {
     let dir = file
         .parent()
-        .ok_or_else(|| io::Error::other("ruta de estado sin directorio"))?;
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     fs::create_dir_all(dir)?;
     let mut merged = state.clone();
     match load(file) {

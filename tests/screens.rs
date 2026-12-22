@@ -4,6 +4,7 @@ use common::{Harness, write};
 use std::time::Duration;
 
 use ferruxe::core::{Message, Mode};
+use ferruxe::i18n::Text;
 use ferruxe::ops::{Conflict, Event, JobState, JobView, Progress, Stat};
 use ferruxe::ui::Depth;
 use ratatui::style::{Color, Modifier};
@@ -125,10 +126,10 @@ fn colors_follow_the_terminal() {
     );
 }
 
-fn job(id: u64, title: &str, state: JobState) -> JobView {
+fn job(id: u64, title: Text, state: JobState) -> JobView {
     JobView {
         id,
-        title: title.into(),
+        title,
         state,
         progress: Progress {
             files: 2,
@@ -154,23 +155,43 @@ fn show_jobs(h: &mut Harness, jobs: Vec<JobView>) {
 fn screen_operations() {
     for (width, height) in SIZES {
         let mut h = project((width, height), "");
-        let mut failed = job(4, "Copiar 1000 ficheros a ~/x", JobState::Failed);
+        let mut failed = job(
+            4,
+            Text::new("job-copy")
+                .with("n", 1000_usize)
+                .with("place", "~/x"),
+            JobState::Failed,
+        );
         failed.failed = 2;
         failed.errors = vec![
             (h.home.join("secreto"), "permiso denegado".into()),
             (h.home.join("malo\u{1b}[31m"), "permiso denegado".into()),
         ];
-        let mut counting = job(2, "Mover 1 fichero a /mnt/x", JobState::Running);
+        let mut counting = job(
+            2,
+            Text::new("job-move")
+                .with("n", 1_usize)
+                .with("place", "/mnt/x"),
+            JobState::Running,
+        );
         counting.progress.counted = false;
         counting.left = None;
         let jobs = vec![
             job(
                 1,
-                "Copiar 4 ficheros a /run/media/nom05/backup",
+                Text::new("job-copy")
+                    .with("n", 4_usize)
+                    .with("place", "/run/media/nom05/backup"),
                 JobState::Running,
             ),
             counting,
-            job(3, "Mover 2 ficheros a ~/Documentos", JobState::Queued),
+            job(
+                3,
+                Text::new("job-move")
+                    .with("n", 2_usize)
+                    .with("place", "~/Documentos"),
+                JobState::Queued,
+            ),
             failed,
         ];
         show_jobs(&mut h, jobs);
@@ -191,7 +212,13 @@ fn screen_conflict() {
         let mut h = project((width, height), "");
         let from = h.home.join("proyectos/ferruxe/Cargo.toml");
         let to = h.home.join("proyectos/ferruxe/Cargo.lock");
-        let mut waiting = job(1, "Copiar 1 fichero a ~/x", JobState::Waiting);
+        let mut waiting = job(
+            1,
+            Text::new("job-copy")
+                .with("n", 1_usize)
+                .with("place", "~/x"),
+            JobState::Waiting,
+        );
         waiting.conflicts = vec![Conflict {
             id: 1,
             source: Stat::of(&from).unwrap(),
@@ -231,4 +258,88 @@ fn screen_command_line() {
         h.keys("<esc>:trash<space>empty<cr>");
         insta::assert_snapshot!(format!("empty_trash_{width}x{height}"), h.screen());
     }
+}
+
+/// The pictures of the README, drawn by the program itself:
+/// `cargo test --test screens -- --ignored`.
+#[test]
+#[ignore = "writes docs/images"]
+fn pictures_of_the_readme() {
+    for lang in ferruxe::i18n::Lang::ALL {
+        let config = format!("[ui]\nicons = \"none\"\nlanguage = \"{}\"\n", lang.code());
+        let mut h = Harness::new((104, 24), &config, |home| {
+            let root = home.join("ferruxe");
+            for dir in ["docs", "music", "photos"] {
+                std::fs::create_dir_all(home.join(dir)).unwrap();
+            }
+            write(&root.join("src/main.rs"), "fn main() {}\n");
+            write(&root.join("locales/en.ftl"), "");
+            write(&root.join("themes/papercolor-dark.toml"), "");
+            write(&root.join("Cargo.lock"), &"#".repeat(62_000));
+            write(&root.join("Cargo.toml"), include_str!("../Cargo.toml"));
+            write(&root.join("LICENSE"), include_str!("../LICENSE"));
+            write(&root.join("README.md"), &"#".repeat(4200));
+            write(&root.join("release.tar.zst"), &"#".repeat(910_000));
+            write(&root.join("screenshot.png"), &"#".repeat(48_000));
+            root
+        });
+        h.keys("fC;2yy");
+        let file = format!("docs/images/miller-{}.svg", lang.code());
+        std::fs::create_dir_all("docs/images").unwrap();
+        std::fs::write(file, picture(h.terminal(Depth::True).backend().buffer())).unwrap();
+    }
+}
+
+fn picture(buffer: &ratatui::buffer::Buffer) -> String {
+    use std::fmt::Write;
+    const CELL: (f32, f32) = (8.4, 16.0);
+    let hex = |color: Color, default: &str| match color {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        _ => default.to_string(),
+    };
+    let (width, height) = (buffer.area.width, buffer.area.height);
+    let (w, h) = (f32::from(width) * CELL.0, f32::from(height) * CELL.1);
+    let mut back = String::new();
+    let mut front = String::new();
+    for y in 0..height {
+        let mut x = 0;
+        while x < width {
+            let style = |x: u16| {
+                let cell = &buffer[(x, y)];
+                (cell.fg, cell.bg, cell.modifier)
+            };
+            let from = x;
+            let mut text = String::new();
+            while x < width && style(x) == style(from) {
+                text.push_str(buffer[(x, y)].symbol());
+                x += 1;
+            }
+            let (fg, bg, modifier) = style(from);
+            let (left, top) = (f32::from(from) * CELL.0, f32::from(y) * CELL.1);
+            let long = f32::from(x - from) * CELL.0;
+            let bg = hex(bg, "#1c1c1c");
+            writeln!(back, "<rect x=\"{left:.1}\" y=\"{top:.1}\" width=\"{long:.1}\" height=\"{}\" fill=\"{bg}\"/>", CELL.1).unwrap();
+            let fg = hex(fg, "#d0d0d0");
+            let bold = match modifier.contains(Modifier::BOLD) {
+                true => " font-weight=\"bold\"",
+                false => "",
+            };
+            // Each word in its place: browsers join the spaces.
+            let base = top + 12.5;
+            let mut column = 0;
+            for word in text.split(' ') {
+                let cells = word.chars().count();
+                if cells > 0 {
+                    let left = left + column as f32 * CELL.0;
+                    let long = cells as f32 * CELL.0;
+                    let word = word.replace('&', "&amp;").replace('<', "&lt;");
+                    writeln!(front, "<text x=\"{left:.1}\" y=\"{base:.1}\" textLength=\"{long:.1}\" fill=\"{fg}\"{bold}>{word}</text>").unwrap();
+                }
+                column += cells + 1;
+            }
+        }
+    }
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w:.1} {h:.1}\" width=\"{w:.0}\" font-family=\"ui-monospace, 'DejaVu Sans Mono', monospace\" font-size=\"14\" shape-rendering=\"crispEdges\">\n{back}{front}</svg>\n"
+    )
 }

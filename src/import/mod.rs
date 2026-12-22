@@ -7,6 +7,7 @@ mod keys;
 mod rules;
 mod settings;
 
+use crate::i18n::{Catalog, Text};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
@@ -29,7 +30,7 @@ pub struct Note {
     pub line: usize,
     pub kind: Kind,
     pub text: String,
-    pub reason: String,
+    pub reason: Text,
 }
 
 #[derive(Debug, Default)]
@@ -40,23 +41,27 @@ pub struct Import {
 
 impl Import {
     /// The notes, for people.
-    pub fn report(&self) -> String {
+    pub fn report(&self, catalog: &Catalog) -> String {
         let mut out = String::new();
         for (kind, title) in [
-            (Kind::Missing, "Sin traducir"),
-            (Kind::Changed, "Traducido con cambios"),
-            (Kind::Factory, "Ya es así de fábrica"),
+            (Kind::Missing, "import-missing"),
+            (Kind::Changed, "import-changed"),
+            (Kind::Factory, "import-factory"),
         ] {
             let notes: Vec<&Note> = self.notes.iter().filter(|n| n.kind == kind).collect();
             if notes.is_empty() {
                 continue;
             }
-            let _ = writeln!(out, "{title} ({}):", notes.len());
+            let title = Text::new(title).with("n", notes.len());
+            let _ = writeln!(out, "{}", catalog.text(&title));
             for note in notes {
                 let text = crate::text::sanitize(&note.text);
                 let text = crate::text::truncate_end(&text, 60);
-                let reason = crate::text::sanitize(&note.reason);
-                let _ = writeln!(out, "  línea {}: {text}\n      {reason}", note.line);
+                let line = Text::new("import-line")
+                    .with("n", note.line)
+                    .with("text", text);
+                let (line, reason) = (catalog.text(&line), catalog.text(&note.reason));
+                let _ = writeln!(out, "  {line}\n      {reason}");
             }
         }
         out
@@ -101,7 +106,7 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn note(&mut self, kind: Kind, reason: impl Into<String>) {
+    fn note(&mut self, kind: Kind, reason: impl Into<Text>) {
         self.notes.push(Note {
             line: self.line,
             kind,
@@ -110,7 +115,7 @@ impl Reader<'_> {
         });
     }
 
-    fn missing(&mut self, reason: impl Into<String>) {
+    fn missing(&mut self, reason: impl Into<Text>) {
         self.note(Kind::Missing, reason);
     }
 
@@ -141,7 +146,7 @@ impl Reader<'_> {
         } else if is("colorscheme", 4) {
             self.colorscheme(rest);
         } else {
-            self.missing("ferruxe no tiene esa orden en su configuración");
+            self.missing("import-no-command");
         }
     }
 
@@ -152,15 +157,15 @@ impl Reader<'_> {
         match (letters.next(), letters.next(), path) {
             (Some(c), None, Some(path)) if c.is_ascii_alphabetic() => {
                 if !(path.starts_with('/') || path == "~" || path.starts_with("~/")) {
-                    self.missing("la marca necesita una ruta absoluta");
+                    self.missing("config-mark-path");
                     return;
                 }
                 self.marks.insert(c, path.to_string());
                 if file.is_some() {
-                    self.note(Kind::Changed, "la marca lleva al directorio, no al fichero");
+                    self.note(Kind::Changed, "import-mark-file");
                 }
             }
-            _ => self.missing("una marca es una letra, a-z o A-Z, y una ruta"),
+            _ => self.missing("import-mark-form"),
         }
     }
 
@@ -172,7 +177,7 @@ impl Reader<'_> {
             Some(name) => {
                 self.ui.insert("theme", quoted(&name.to_ascii_lowercase()));
             }
-            None => self.missing("no hay un tema de ferruxe con ese nombre"),
+            None => self.missing("import-no-theme"),
         }
     }
 
@@ -186,7 +191,7 @@ impl Reader<'_> {
             }
             (false, false) => {}
         }
-        let mut toml = String::from("# Generado por ferruxe import-vifmrc.\n");
+        let mut toml = String::new();
         let mut table = |name: &str, entries: Vec<(String, String)>| {
             if !entries.is_empty() {
                 let _ = writeln!(toml, "\n[{name}]");

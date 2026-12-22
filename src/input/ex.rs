@@ -1,5 +1,7 @@
 //! What a command line says. Pure: it knows the names, not what they do.
 
+use crate::i18n::Text;
+
 /// A line of the list, plus an offset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Address {
@@ -45,51 +47,51 @@ pub enum Statement {
     },
 }
 
-/// Every command with its shortest abbreviation and what it does.
+/// Every command with its shortest abbreviation and the message that says what it does.
 pub const COMMANDS: [(&str, usize, &str); 40] = [
-    ("cd", 2, "cambiar de directorio"),
-    ("pwd", 2, "mostrar el directorio"),
-    ("mkdir", 3, "crear directorios"),
-    ("touch", 3, "crear ficheros vacíos"),
-    ("copy", 2, "copiar a otro sitio"),
-    ("compare", 4, "comparar con el otro panel"),
-    ("move", 1, "mover a otro sitio"),
-    ("delete", 1, "a la papelera"),
-    ("rename", 3, "renombrar"),
-    ("chmod", 3, "cambiar permisos"),
-    ("sort", 3, "ordenar la lista"),
-    ("filter", 4, "filtrar la lista"),
-    ("search", 3, "buscar en la lista"),
-    ("select", 3, "seleccionar"),
-    ("unselect", 4, "quitar la selección"),
-    ("sync", 3, "llevar el otro panel"),
-    ("focus", 3, "cambiar de panel"),
-    ("mark", 2, "poner una marca"),
-    ("marks", 5, "ver las marcas"),
-    ("registers", 3, "ver los registros"),
-    ("tabnew", 4, "pestaña nueva"),
-    ("tabclose", 4, "cerrar la pestaña"),
-    ("view", 3, "preview en el otro panel"),
-    ("shell", 2, "abrir un shell"),
-    ("edit", 1, "editar"),
-    ("file", 2, "abrir con un programa"),
-    ("trash", 3, "ver o vaciar la papelera"),
-    ("empty", 5, "vaciar la papelera"),
-    ("jobs", 3, "panel de operaciones"),
-    ("undolist", 5, "ver lo que se puede deshacer"),
-    ("messages", 3, "ver los mensajes"),
-    ("back", 3, "atrás en el historial"),
-    ("forward", 3, "adelante en el historial"),
-    ("set", 2, "cambiar una opción"),
-    ("help", 1, "ayuda"),
-    ("reload", 3, "releer la configuración"),
-    ("q", 1, "cerrar la pestaña o salir"),
-    ("qa", 2, "salir"),
-    ("wq", 2, "guardar y salir"),
-    ("x", 1, "guardar y salir"),
+    ("cd", 2, "cmd-cd"),
+    ("pwd", 2, "cmd-pwd"),
+    ("mkdir", 3, "cmd-mkdir"),
+    ("touch", 3, "cmd-touch"),
+    ("copy", 2, "cmd-copy"),
+    ("compare", 4, "cmd-compare"),
+    ("move", 1, "cmd-move"),
+    ("delete", 1, "cmd-delete"),
+    ("rename", 3, "cmd-rename"),
+    ("chmod", 3, "cmd-chmod"),
+    ("sort", 3, "cmd-sort"),
+    ("filter", 4, "cmd-filter"),
+    ("search", 3, "cmd-search"),
+    ("select", 3, "cmd-select"),
+    ("unselect", 4, "cmd-unselect"),
+    ("sync", 3, "cmd-sync"),
+    ("focus", 3, "cmd-focus"),
+    ("mark", 2, "cmd-mark"),
+    ("marks", 5, "cmd-marks"),
+    ("registers", 3, "cmd-registers"),
+    ("tabnew", 4, "cmd-tabnew"),
+    ("tabclose", 4, "cmd-tabclose"),
+    ("view", 3, "cmd-view"),
+    ("shell", 2, "cmd-shell"),
+    ("edit", 1, "cmd-edit"),
+    ("file", 2, "cmd-file"),
+    ("trash", 3, "cmd-trash"),
+    ("empty", 5, "cmd-empty"),
+    ("jobs", 3, "cmd-jobs"),
+    ("undolist", 5, "cmd-undolist"),
+    ("messages", 3, "cmd-messages"),
+    ("back", 3, "cmd-back"),
+    ("forward", 3, "cmd-forward"),
+    ("set", 2, "cmd-set"),
+    ("help", 1, "cmd-help"),
+    ("reload", 3, "cmd-reload"),
+    ("q", 1, "cmd-q"),
+    ("qa", 2, "cmd-qa"),
+    ("wq", 2, "cmd-wq"),
+    ("x", 1, "cmd-x"),
 ];
 
-fn address(text: &str) -> Result<(Address, &str), String> {
+fn address(text: &str) -> Result<(Address, &str), Text> {
     let number = |text: &str| {
         let end = text
             .find(|c: char| !c.is_ascii_digit())
@@ -102,14 +104,14 @@ fn address(text: &str) -> Result<(Address, &str), String> {
         Some('.') => (Address::Current(0), &text[1..]),
         Some('$') => (Address::Last(0), &text[1..]),
         Some('\'') => {
-            let mark = chars.next().ok_or("falta el nombre de la marca")?;
+            let mark = chars.next().ok_or("ex-no-mark")?;
             (Address::Mark(mark, 0), &text[1 + mark.len_utf8()..])
         }
         Some('+' | '-') => (Address::Current(0), text),
         _ => {
             let (value, end) = number(text);
             (
-                Address::Number(value.ok_or("falta un número en el rango")?, 0),
+                Address::Number(value.ok_or("ex-no-number")?, 0),
                 &text[end..],
             )
         }
@@ -130,7 +132,7 @@ fn address(text: &str) -> Result<(Address, &str), String> {
     Ok((address, rest))
 }
 
-fn range(text: &str) -> Result<(Option<Range>, &str), String> {
+fn range(text: &str) -> Result<(Option<Range>, &str), Text> {
     if let Some(rest) = text.strip_prefix('%') {
         let all = Range {
             from: Address::Number(1, 0),
@@ -168,7 +170,7 @@ fn statement_end(text: &str) -> usize {
 }
 
 /// The command that an abbreviation or a whole name stands for.
-fn find(typed: &str, user: &[&str]) -> Result<Result<&'static str, String>, String> {
+fn find(typed: &str, user: &[&str]) -> Result<Result<&'static str, String>, Text> {
     if user.contains(&typed) {
         return Ok(Err(typed.into()));
     }
@@ -184,14 +186,14 @@ fn find(typed: &str, user: &[&str]) -> Result<Result<&'static str, String>, Stri
     let mut mine = user.iter().filter(|name| name.starts_with(typed));
     match (mine.next(), mine.next()) {
         (Some(name), None) => Ok(Err((*name).into())),
-        (Some(_), Some(_)) => Err(format!("«{typed}» puede ser varias órdenes")),
-        _ => Err(format!("«{typed}» no es una orden")),
+        (Some(_), Some(_)) => Err(Text::new("ex-ambiguous").with("text", typed)),
+        _ => Err(Text::new("not-a-command").with("text", typed)),
     }
 }
 
 /// The statements of a line, without its colon. `user` are the names of the
 /// commands of the configuration.
-pub fn parse(line: &str, user: &[&str]) -> Result<Vec<Statement>, String> {
+pub fn parse(line: &str, user: &[&str]) -> Result<Vec<Statement>, Text> {
     let mut statements = Vec::new();
     let mut rest = line;
     loop {
@@ -202,7 +204,7 @@ pub fn parse(line: &str, user: &[&str]) -> Result<Vec<Statement>, String> {
         let (range, after) = range(rest)?;
         rest = after.trim_start();
         if rest.is_empty() || rest.starts_with('|') {
-            let range = range.ok_or("falta la orden")?;
+            let range = range.ok_or("ex-no-command")?;
             statements.push(Statement::Goto(range.to));
             rest = rest.strip_prefix('|').unwrap_or(rest);
             continue;
@@ -216,7 +218,7 @@ pub fn parse(line: &str, user: &[&str]) -> Result<Vec<Statement>, String> {
                 script = script[..script.len() - 1].trim_end();
             }
             if script.is_empty() {
-                return Err("falta la orden después de !".into());
+                return Err("ex-no-shell-command".into());
             }
             statements.push(Statement::Shell {
                 range,
@@ -259,7 +261,7 @@ pub fn parse(line: &str, user: &[&str]) -> Result<Vec<Statement>, String> {
 
 /// Words of the arguments, with the quotes of a shell but none of its
 /// meanings. Macros are left for `macros::words`.
-pub fn arguments(text: &str) -> Result<Vec<String>, String> {
+pub fn arguments(text: &str) -> Result<Vec<String>, Text> {
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut quote = None;
@@ -272,7 +274,7 @@ pub fn arguments(text: &str) -> Result<Vec<String>, String> {
             }
             _ if quote == Some(c) => quote = None,
             '\\' if quote != Some('\'') => {
-                let next = chars.next().ok_or("sobra una barra al final")?;
+                let next = chars.next().ok_or("ex-trailing-backslash")?;
                 word.get_or_insert_default().push(next);
             }
             ' ' | '\t' if quote.is_none() => words.extend(word.take()),
@@ -280,7 +282,7 @@ pub fn arguments(text: &str) -> Result<Vec<String>, String> {
         }
     }
     if quote.is_some() {
-        return Err("falta cerrar una comilla".into());
+        return Err("ex-open-quote".into());
     }
     words.extend(word);
     Ok(words)

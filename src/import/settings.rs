@@ -4,20 +4,14 @@ use super::{Icon, Kind, Reader, quoted};
 
 /// Options that need no translation: what they ask for is how ferruxe is.
 const FACTORY: [(&str, &str); 8] = [
-    ("syscalls", "ferruxe copia y borra por sí mismo"),
-    (
-        "sortnumbers",
-        "los nombres se ordenan con los números en orden",
-    ),
-    ("ignorecase", "las búsquedas usan smartcase"),
-    ("smartcase", "las búsquedas usan smartcase"),
-    (
-        "nofollowlinks",
-        "entrar en un enlace no resuelve su destino",
-    ),
-    ("nohlsearch", "las coincidencias no se resaltan"),
-    ("norunexec", "Intro no ejecuta ficheros"),
-    ("wildmenu", "la línea de órdenes completa en una ventana"),
+    ("syscalls", "import-syscalls"),
+    ("sortnumbers", "import-sortnumbers"),
+    ("ignorecase", "import-smartcase"),
+    ("smartcase", "import-smartcase"),
+    ("nofollowlinks", "import-links"),
+    ("nohlsearch", "import-hlsearch"),
+    ("norunexec", "import-runexec"),
+    ("wildmenu", "import-wildmenu"),
 ];
 
 impl Reader<'_> {
@@ -33,7 +27,7 @@ impl Reader<'_> {
         if name == "classify" {
             match value {
                 Some(value) => self.classify(unquoted(value), append),
-                None => self.missing("«classify» sin valor"),
+                None => self.missing("import-classify-empty"),
             }
             return;
         }
@@ -89,9 +83,9 @@ impl Reader<'_> {
             ("milleroptions", Some(value)) => self.miller(value),
             ("viewcolumns", Some(value)) => self.columns(value),
             ("trashdir", _) => {
-                self.missing("ferruxe usa la papelera del escritorio, la de XDG");
+                self.missing("import-trashdir");
             }
-            _ => self.missing("ferruxe no tiene esa opción"),
+            _ => self.missing("import-no-option"),
         }
     }
 
@@ -105,7 +99,7 @@ impl Reader<'_> {
             (Some(l), Some(c), Some(r)) if l > 0 && c > 0 && r > 0 => {
                 self.ui.insert("miller", format!("[{l}, {c}, {r}]"));
             }
-            _ => self.missing("faltan lsize, csize o rsize"),
+            _ => self.missing("import-miller"),
         }
     }
 
@@ -126,16 +120,13 @@ impl Reader<'_> {
             }
         }
         if columns.is_empty() {
-            self.missing("ninguna de esas columnas existe en ferruxe");
+            self.missing("import-no-columns");
             return;
         }
         let columns: Vec<String> = columns.iter().map(|c| quoted(c)).collect();
         self.ui
             .insert("columns", format!("[{}]", columns.join(", ")));
-        self.note(
-            Kind::Changed,
-            "las anchuras de las columnas las decide ferruxe",
-        );
+        self.note(Kind::Changed, "import-column-widths");
     }
 
     /// `prefix:type:suffix` and `prefix::globs::suffix`, separated by commas.
@@ -165,7 +156,7 @@ impl Reader<'_> {
             None => return,
         };
         let icon = prefix.trim().to_string();
-        let report = |reader: &mut Self, reason: &str| {
+        let report = |reader: &mut Self, reason: &'static str| {
             reader.notes.push(super::Note {
                 line: reader.line,
                 kind: Kind::Missing,
@@ -179,14 +170,14 @@ impl Reader<'_> {
         };
         let suffix = if let Some(globs) = rest.strip_prefix(':') {
             let Some((globs, suffix)) = globs.rsplit_once("::") else {
-                report(self, "no se entiende");
+                report(self, "import-icon-unclear");
                 return;
             };
             for glob in globs.split(',').filter(|g| !g.is_empty()) {
                 if glob.starts_with('/') && glob.len() > 1 && glob.ends_with('/') {
-                    report(self, "las expresiones regulares no sirven para iconos");
+                    report(self, "import-icon-regex");
                 } else if glob == "../" {
-                    report(self, "ferruxe no muestra la entrada «..»");
+                    report(self, "import-icon-parent");
                 } else {
                     // `**` also matches hidden names, as `*` does here.
                     rule.patterns.push(glob.replace("**", "*"));
@@ -198,7 +189,7 @@ impl Reader<'_> {
             suffix
         } else {
             let Some((class, suffix)) = rest.split_once(':') else {
-                report(self, "no se entiende");
+                report(self, "import-icon-unclear");
                 return;
             };
             rule.class = match class {
@@ -207,14 +198,14 @@ impl Reader<'_> {
                 "reg" => Some("reg"),
                 "link" => Some("link"),
                 _ => {
-                    report(self, "no hay iconos para ese tipo");
+                    report(self, "import-icon-type");
                     return;
                 }
             };
             suffix
         };
         if !matches!(suffix.trim(), "" | "/") {
-            report(self, "ferruxe no añade sufijos a los nombres");
+            report(self, "import-icon-suffix");
         }
         if !rule.icon.is_empty() {
             self.icons.push(rule);

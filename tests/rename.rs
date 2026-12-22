@@ -138,7 +138,7 @@ fn b03_a_wrong_list_touches_nothing_and_can_be_edited_again() {
         let (id, _) = asked(&mut h);
         answer(&mut h, id, Some(text));
         let question = match &h.state.mode {
-            Mode::Confirm(question) => h.state.question(question),
+            Mode::Confirm(question) => h.asked(question),
             _ => panic!("no question for {why}: {}", h.notice()),
         };
         assert!(question.contains(why), "{question}");
