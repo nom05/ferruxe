@@ -1,0 +1,521 @@
+//! `config.toml`, themes and the saved state.
+
+mod reader;
+pub mod state;
+mod theme;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use crate::input::Keymap;
+use reader::Reader;
+pub use theme::{Rgb, Theme};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Miller,
+    Dual,
+    /// Only the active pane; set with `Ctrl-w o`, not from the configuration.
+    Single,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Number {
+    Relative,
+    Absolute,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icons {
+    Nerd,
+    Ascii,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Column {
+    Name,
+    Size,
+    Perms,
+    Mtime,
+}
+
+/// `[[open]]` and `[[preview]]` rules. Read and checked now, used in phase 3.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub patterns: Vec<String>,
+    pub run: String,
+    pub background: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub view: View,
+    pub miller: [u16; 3],
+    pub number: Number,
+    pub scrolloff: usize,
+    pub theme: String,
+    pub icons: Icons,
+    pub columns: Vec<Column>,
+    pub time_format: String,
+    pub trash: bool,
+    pub undo_levels: usize,
+    pub timeoutlen: u64,
+    /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
+    pub editor: Option<String>,
+    pub marks: BTreeMap<char, PathBuf>,
+    pub normal: Keymap,
+    pub visual: Keymap,
+    pub commands: BTreeMap<String, String>,
+    pub open: Vec<Rule>,
+    pub preview: Vec<Rule>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            view: View::Miller,
+            miller: [2, 6, 4],
+            number: Number::Relative,
+            scrolloff: 4,
+            theme: Theme::DEFAULT_NAME.into(),
+            icons: Icons::Nerd,
+            columns: vec![Column::Name, Column::Size, Column::Perms, Column::Mtime],
+            time_format: "%Y/%m/%d %H:%M".into(),
+            trash: true,
+            undo_levels: 100,
+            timeoutlen: 500,
+            editor: None,
+            marks: BTreeMap::new(),
+            normal: Keymap::factory_normal(),
+            visual: Keymap::factory_visual(),
+            commands: BTreeMap::new(),
+            open: Vec::new(),
+            preview: Vec::new(),
+        }
+    }
+}
+
+/// A problem in a configuration file. The rest of the file still counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub file: PathBuf,
+    pub line: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.file.display())?;
+        if let Some(line) = self.line {
+            write!(f, ":{line}")?;
+        }
+        write!(f, ": {}", self.message)
+    }
+}
+
+/// Where things live, from the environment.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub home: PathBuf,
+    pub config: PathBuf,
+    pub state: PathBuf,
+}
+
+impl Paths {
+    pub fn from_env(config: Option<PathBuf>) -> Self {
+        // The base directory specification says to ignore relative values.
+        let var = |name: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        };
+        let home = var("HOME").unwrap_or_else(|| "/".into());
+        let base = |name: &str, default: &str| {
+            var(name)
+                .unwrap_or_else(|| home.join(default))
+                .join("ferruxe")
+        };
+        Self {
+            config: config
+                .unwrap_or_else(|| base("XDG_CONFIG_HOME", ".config").join("config.toml")),
+            state: base("XDG_STATE_HOME", ".local/state").join("state.toml"),
+            home,
+        }
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        self.config.parent().unwrap_or(Path::new("/"))
+    }
+
+    pub fn themes_dir(&self) -> PathBuf {
+        self.config_dir().join("themes")
+    }
+}
+
+/// Configuration, theme and what was wrong with them.
+#[derive(Debug, Clone, Default)]
+pub struct Loaded {
+    pub config: Config,
+    pub theme: Theme,
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Reads the files. Blocks: call it before drawing or from a worker.
+pub fn load(paths: &Paths) -> Loaded {
+    let mut diagnostics = Vec::new();
+    let config = match std::fs::read_to_string(&paths.config) {
+        Ok(text) => {
+            let (config, found) = parse(&text, &paths.config, &paths.home);
+            diagnostics = found;
+            config
+        }
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                diagnostics.push(Diagnostic {
+                    file: paths.config.clone(),
+                    line: None,
+                    message: e.to_string(),
+                });
+            }
+            Config::default()
+        }
+    };
+    let theme = load_theme(&config.theme, paths, &mut diagnostics);
+    Loaded {
+        config,
+        theme,
+        diagnostics,
+    }
+}
+
+fn load_theme(name: &str, paths: &Paths, diagnostics: &mut Vec<Diagnostic>) -> Theme {
+    let file = paths.themes_dir().join(format!("{name}.toml"));
+    match std::fs::read_to_string(&file) {
+        Ok(text) => {
+            let (theme, found) = Theme::parse(&text, &file);
+            diagnostics.extend(found);
+            theme
+        }
+        Err(_) if name == Theme::DEFAULT_NAME => Theme::default(),
+        Err(e) => {
+            diagnostics.push(Diagnostic {
+                file,
+                line: None,
+                message: format!("no se puede leer el tema: {e}"),
+            });
+            Theme::default()
+        }
+    }
+}
+
+pub fn expand_home(path: &str, home: &Path) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(path),
+    }
+}
+
+/// Every value that is wrong keeps its default and leaves a diagnostic.
+pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) {
+    let mut config = Config::default();
+    let mut r = Reader::new(text, file);
+    let root = r.parse();
+    for (key, value) in r.table(&root) {
+        match key.get_ref().as_ref() {
+            "ui" => {
+                for (key, value) in r.expect_table(key, value) {
+                    read_ui(&mut config, &mut r, key, value);
+                }
+            }
+            "behavior" => {
+                for (key, value) in r.expect_table(key, value) {
+                    read_behavior(&mut config, &mut r, key, value);
+                }
+            }
+            "marks" => {
+                for (key, value) in r.expect_table(key, value) {
+                    let mut name = key.get_ref().chars();
+                    match (name.next(), name.next()) {
+                        (Some(c), None) if c.is_ascii_alphabetic() => {
+                            if let Some(path) = r.string(key, value) {
+                                let path = expand_home(&path, home);
+                                if path.is_absolute() {
+                                    config.marks.insert(c, path);
+                                } else {
+                                    r.error(value.span(), "la marca necesita una ruta absoluta");
+                                }
+                            }
+                        }
+                        _ => r.error(key.span(), "una marca es una sola letra, a-z o A-Z"),
+                    }
+                }
+            }
+            "keys" => {
+                for (mode, table) in r.expect_table(key, value) {
+                    let map = match mode.get_ref().as_ref() {
+                        "normal" => &mut config.normal,
+                        "visual" => &mut config.visual,
+                        _ => {
+                            r.unknown(mode, &["normal", "visual"]);
+                            continue;
+                        }
+                    };
+                    for (lhs, rhs) in r.expect_table(mode, table) {
+                        if let Some(text) = r.string(lhs, rhs)
+                            && let Err(e) = map.bind_user(lhs.get_ref(), &text)
+                        {
+                            r.error(lhs.span(), format!("atajo «{}»: {e}", lhs.get_ref()));
+                        }
+                    }
+                }
+            }
+            "commands" => {
+                for (key, value) in r.expect_table(key, value) {
+                    if let Some(text) = r.string(key, value) {
+                        config.commands.insert(key.get_ref().to_string(), text);
+                    }
+                }
+            }
+            "open" => config.open = read_rules(&mut r, key, value),
+            "preview" => config.preview = read_rules(&mut r, key, value),
+            _ => r.unknown(
+                key,
+                &[
+                    "ui", "behavior", "marks", "keys", "commands", "open", "preview",
+                ],
+            ),
+        }
+    }
+    (config, r.finish())
+}
+
+fn read_ui<'a>(
+    config: &mut Config,
+    r: &mut Reader<'a>,
+    key: &reader::Key,
+    value: &reader::Value<'a>,
+) {
+    match key.get_ref().as_ref() {
+        "view" => r.choice(
+            &mut config.view,
+            key,
+            value,
+            &[("miller", View::Miller), ("dual", View::Dual)],
+        ),
+        "miller" => {
+            let parts: Vec<u16> = r
+                .array(key, value)
+                .iter()
+                .filter_map(|v| r.integer(key, v, 1, 1000))
+                .map(|n| n as u16)
+                .collect();
+            match <[u16; 3]>::try_from(parts) {
+                Ok(parts) => config.miller = parts,
+                Err(_) => r.error(value.span(), "«miller» necesita tres enteros positivos"),
+            }
+        }
+        "number" => r.choice(
+            &mut config.number,
+            key,
+            value,
+            &[
+                ("relative", Number::Relative),
+                ("absolute", Number::Absolute),
+                ("none", Number::None),
+            ],
+        ),
+        "scrolloff" => {
+            if let Some(n) = r.integer(key, value, 0, 1000) {
+                config.scrolloff = n as usize;
+            }
+        }
+        "theme" => {
+            if let Some(name) = r.string(key, value) {
+                if name.is_empty() || name.contains('/') {
+                    r.error(value.span(), "el tema es un nombre, no una ruta");
+                } else {
+                    config.theme = name;
+                }
+            }
+        }
+        "icons" => r.choice(
+            &mut config.icons,
+            key,
+            value,
+            &[
+                ("nerd", Icons::Nerd),
+                ("ascii", Icons::Ascii),
+                ("none", Icons::None),
+            ],
+        ),
+        "columns" => {
+            let mut columns = Vec::new();
+            for item in r.array(key, value) {
+                let mut column = Column::Name;
+                let before = r.errors();
+                r.choice(
+                    &mut column,
+                    key,
+                    item,
+                    &[
+                        ("name", Column::Name),
+                        ("size", Column::Size),
+                        ("perms", Column::Perms),
+                        ("mtime", Column::Mtime),
+                    ],
+                );
+                if r.errors() == before && !columns.contains(&column) {
+                    columns.push(column);
+                }
+            }
+            if !columns.contains(&Column::Name) {
+                columns.insert(0, Column::Name);
+            }
+            config.columns = columns;
+        }
+        "time_format" => {
+            if let Some(format) = r.string(key, value) {
+                match jiff::fmt::strtime::format(&format, &jiff::ZonedDateTime::default()) {
+                    Ok(_) => config.time_format = format,
+                    Err(e) => r.error(value.span(), format!("formato de fecha: {e}")),
+                }
+            }
+        }
+        _ => r.unknown(
+            key,
+            &[
+                "view",
+                "miller",
+                "number",
+                "scrolloff",
+                "theme",
+                "icons",
+                "columns",
+                "time_format",
+            ],
+        ),
+    }
+}
+
+fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &reader::Value) {
+    match key.get_ref().as_ref() {
+        "trash" => {
+            if let Some(b) = r.boolean(key, value) {
+                config.trash = b;
+            }
+        }
+        "undo_levels" => {
+            if let Some(n) = r.integer(key, value, 0, 100_000) {
+                config.undo_levels = n as usize;
+            }
+        }
+        "timeoutlen" => {
+            if let Some(n) = r.integer(key, value, 0, 60_000) {
+                config.timeoutlen = n as u64;
+            }
+        }
+        "editor" => {
+            if let Some(s) = r.string(key, value) {
+                config.editor = Some(s).filter(|s| !s.trim().is_empty());
+            }
+        }
+        _ => r.unknown(key, &["trash", "undo_levels", "timeoutlen", "editor"]),
+    }
+}
+
+fn read_rules<'a>(r: &mut Reader<'a>, key: &reader::Key, value: &reader::Value<'a>) -> Vec<Rule> {
+    let mut rules = Vec::new();
+    for item in r.array(key, value) {
+        let mut rule = Rule {
+            patterns: Vec::new(),
+            run: String::new(),
+            background: false,
+        };
+        for (key, value) in r.expect_table(key, item) {
+            match key.get_ref().as_ref() {
+                "match" => {
+                    rule.patterns = r
+                        .array(key, value)
+                        .iter()
+                        .filter_map(|v| r.string(key, v))
+                        .collect();
+                }
+                "run" => rule.run = r.string(key, value).unwrap_or_default(),
+                "background" => rule.background = r.boolean(key, value).unwrap_or(false),
+                _ => r.unknown(key, &["match", "run", "background"]),
+            }
+        }
+        if rule.patterns.is_empty() || rule.run.is_empty() {
+            r.error(item.span(), "la regla necesita «match» y «run»");
+        } else {
+            rules.push(rule);
+        }
+    }
+    rules
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::{BindingKind, parse_keys};
+
+    fn read(text: &str) -> (Config, Vec<String>) {
+        let (config, errors) = parse(text, Path::new("c.toml"), Path::new("/home/u"));
+        (config, errors.iter().map(ToString::to_string).collect())
+    }
+
+    #[test]
+    fn the_example_of_the_specification_loads() {
+        let spec = include_str!("../../docs/SPEC.md");
+        let start = spec.find("```toml\n").unwrap() + 8;
+        let end = start + spec[start..].find("```").unwrap();
+        let (config, errors) = read(&spec[start..end]);
+        assert_eq!(errors, Vec::<String>::new());
+        assert_eq!(config.marks[&'D'], Path::new("/home/u/Documentos/"));
+        assert_eq!(config.editor.as_deref(), Some("nvim"));
+        assert!(config.open[0].background);
+        assert!(matches!(
+            config.normal.get(&parse_keys(",o").unwrap()).unwrap().kind,
+            BindingKind::Ex(_)
+        ));
+    }
+
+    #[test]
+    fn errors_have_a_line_and_the_rest_still_counts() {
+        let (config, errors) = read(
+            "[ui]\nscrolloff = 'dos'\nview = \"dual\"\nnumbre = 1\n\n[marks]\nab = \"/\"\n\n[keys.normal]\n\"5x\" = \"j\"\n",
+        );
+        assert_eq!(config.view, View::Dual);
+        assert_eq!(config.scrolloff, 4);
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        for (error, start) in
+            errors
+                .iter()
+                .zip(["c.toml:2:", "c.toml:4:", "c.toml:7:", "c.toml:10:"])
+        {
+            assert!(error.starts_with(start), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_syntax_error_does_not_lose_the_rest() {
+        let (config, errors) = read(
+            "[ui]\nview = \"dual\"\nmiller = [1, 2\nscrolloff = = 3\n\n[behavior]\ntrash = false\n",
+        );
+        assert_eq!(config.view, View::Dual);
+        assert!(!errors.is_empty());
+        assert!(errors[0].starts_with("c.toml:"), "{errors:?}");
+    }
+
+    #[test]
+    fn themes_fall_back_color_by_color() {
+        let (theme, errors) = Theme::parse("text = \"#010203\"\nlink = \"azul\"\n", Path::new("t"));
+        assert_eq!(theme.text, Rgb(1, 2, 3));
+        assert_eq!(theme.link, Theme::default().link);
+        assert_eq!(errors[0].line, Some(2));
+    }
+}

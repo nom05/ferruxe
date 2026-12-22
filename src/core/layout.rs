@@ -1,0 +1,131 @@
+use crate::config::View;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rect {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub height: u16,
+}
+
+/// Where each part of the screen goes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Layout {
+    pub too_small: bool,
+    pub parent: Option<Rect>,
+    /// Index of each pane shown and its place.
+    pub panes: Vec<(usize, Rect)>,
+    pub preview: Option<Rect>,
+    /// Rows inside the frame of a list.
+    pub rows: usize,
+}
+
+pub const MIN_WIDTH: u16 = 40;
+pub const MIN_HEIGHT: u16 = 10;
+/// Below these widths the parent and then the preview give up their place.
+const PARENT_FROM: u16 = 100;
+const PREVIEW_FROM: u16 = 70;
+/// Narrowest column that the split can leave.
+const MIN_COLUMN: u16 = 16;
+
+pub struct Input {
+    pub size: (u16, u16),
+    pub view: View,
+    pub active: usize,
+    pub preview: bool,
+    pub ratio: [u16; 3],
+    /// Columns that the user moved the split, to the right.
+    pub split: i32,
+}
+
+/// Moves a boundary, keeping both sides usable.
+fn shift(at: u16, split: i32, total: u16) -> u16 {
+    let max = i32::from(total.saturating_sub(MIN_COLUMN).max(MIN_COLUMN));
+    (i32::from(at) + split).clamp(i32::from(MIN_COLUMN), max) as u16
+}
+
+pub fn compute(input: &Input) -> Layout {
+    let (width, height) = input.size;
+    if width < MIN_WIDTH || height < MIN_HEIGHT {
+        return Layout {
+            too_small: true,
+            rows: 1,
+            ..Layout::default()
+        };
+    }
+    // Tab bar above; status and message lines below.
+    let body = height - 3;
+    let column = |x: u16, width: u16| Rect {
+        x,
+        y: 1,
+        width,
+        height: body,
+    };
+    let mut layout = Layout {
+        rows: usize::from(body - 2),
+        ..Layout::default()
+    };
+    let other = 1 - input.active;
+    match input.view {
+        View::Miller => {
+            let preview = input.preview && width >= PREVIEW_FROM;
+            let [a, b, c] = input.ratio.map(u32::from);
+            let parts = |n: u32, of: u32| (u32::from(width) * n / of.max(1)) as u16;
+            let left = match (width >= PARENT_FROM, preview) {
+                (true, true) => parts(a, a + b + c),
+                (true, false) => parts(a, a + b + c).min(width / 3),
+                _ => 0,
+            };
+            if left > 0 {
+                layout.parent = Some(column(0, left));
+            }
+            let rest = width - left;
+            if preview {
+                let list = (u32::from(rest) * b / (b + c).max(1)) as u16;
+                let list = shift(list, input.split, rest);
+                layout.panes.push((input.active, column(left, list)));
+                layout.preview = Some(column(left + list, rest - list));
+            } else {
+                layout.panes.push((input.active, column(left, rest)));
+            }
+        }
+        View::Dual | View::Single => {
+            let two = input.view == View::Dual || input.preview;
+            if !two {
+                layout.panes.push((input.active, column(0, width)));
+                return layout;
+            }
+            let first = shift(width / 2, input.split, width);
+            let halves = [column(0, first), column(first, width - first)];
+            if input.view == View::Single {
+                layout.panes.push((input.active, halves[0]));
+                layout.preview = Some(halves[1]);
+                return layout;
+            }
+            layout.panes.push((input.active, halves[input.active]));
+            if input.preview {
+                layout.preview = Some(halves[other]);
+            } else {
+                layout.panes.push((other, halves[other]));
+            }
+            layout.panes.sort_by_key(|(i, _)| *i);
+        }
+    }
+    layout
+}
+
+/// How far the split can move from its place, so that it does not wind up
+/// beyond the edge.
+pub fn clamp_split(input: &Input) -> i32 {
+    let edge = |split: i32| {
+        let layout = compute(&Input { split, ..*input });
+        layout.panes.first().map(|(_, r)| {
+            let right = input.view != View::Miller && r.x > 0;
+            i32::from(if right { r.x } else { r.x + r.width })
+        })
+    };
+    match (edge(0), edge(input.split)) {
+        (Some(from), Some(to)) => to - from,
+        _ => 0,
+    }
+}

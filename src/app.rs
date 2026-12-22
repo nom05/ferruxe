@@ -1,0 +1,569 @@
+//! The event loop and everything that touches the system on its behalf.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
+use std::panic::catch_unwind;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use crossterm::event::{self, Event, KeyCode as TermCode, KeyEventKind, KeyModifiers};
+use jiff::tz::TimeZone;
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
+use signal_hook::low_level::{emulate_default_handler, pipe};
+
+use crate::cli::{Options, absolute};
+use crate::config::{self, Paths, state as saved};
+use crate::core::{Effect, Message, Mode, Severity, State};
+use crate::fs::{Users, Watcher, directory_size, fs_info, list};
+use crate::input::{Key, KeyCode};
+use crate::preview;
+use crate::term::{self, Term};
+use crate::ui::{Depth, Screen};
+
+const HINTS_AFTER: Duration = Duration::from_millis(300);
+/// How long keys wait for the directory they were typed for. Beyond this the
+/// disk is slow and the interface must answer.
+const PATIENCE: Duration = Duration::from_millis(250);
+
+/// Sends messages to the main loop and wakes it.
+#[derive(Clone)]
+struct Mailbox {
+    messages: Sender<Message>,
+    wake: Arc<UnixStream>,
+}
+
+impl Mailbox {
+    fn send(&self, message: Message) {
+        if self.messages.send(message).is_ok() {
+            // A full pipe already wakes the loop.
+            let _ = (&*self.wake).write(&[0]);
+        }
+    }
+
+    fn spawn(&self, name: &str, work: impl FnOnce(&Mailbox) + Send + 'static) {
+        let mailbox = self.clone();
+        let started = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || work(&mailbox));
+        if let Err(e) = started {
+            let text = format!("no se puede crear un hilo: {e}");
+            self.send(Message::Notice(Severity::Error, text));
+        }
+    }
+}
+
+type Stamp = Option<(SystemTime, u64)>;
+
+/// Follows the configuration files, and reads them again when they change.
+struct ConfigWatch {
+    paths: Paths,
+    dirs: Vec<PathBuf>,
+    stamps: Arc<Mutex<Vec<Stamp>>>,
+}
+
+fn stamps(paths: &Paths, theme: &str) -> Vec<Stamp> {
+    [
+        paths.config.clone(),
+        paths.themes_dir().join(format!("{theme}.toml")),
+    ]
+    .iter()
+    .map(|p| {
+        let meta = fs::metadata(p).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    })
+    .collect()
+}
+
+impl ConfigWatch {
+    fn new(paths: Paths, theme: &str) -> Self {
+        let mut dirs = vec![paths.config_dir().to_path_buf(), paths.themes_dir()];
+        // The configuration may be a link into a repository of dotfiles.
+        if let Some(real) = fs::canonicalize(&paths.config)
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        {
+            dirs.push(real);
+        }
+        Self {
+            stamps: Arc::new(Mutex::new(stamps(&paths, theme))),
+            paths,
+            dirs,
+        }
+    }
+
+    fn check(&self, mailbox: &Mailbox, theme: String) {
+        let paths = self.paths.clone();
+        let known = self.stamps.clone();
+        mailbox.spawn("config", move |mailbox| {
+            let mut known = known.lock().unwrap_or_else(|e| e.into_inner());
+            if *known == stamps(&paths, &theme) {
+                return;
+            }
+            let loaded = config::load(&paths);
+            *known = stamps(&paths, &loaded.config.theme);
+            mailbox.send(Message::Config(Box::new(loaded)));
+        });
+    }
+}
+
+struct App {
+    state: State,
+    term: Term,
+    screen: Screen,
+    mailbox: Mailbox,
+    preview: preview::Worker,
+    watcher: Watcher,
+    config: ConfigWatch,
+    choose_file: Option<PathBuf>,
+    quit: Option<Quit>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Quit {
+    Save,
+    Discard,
+    Signal,
+}
+
+/// The directory of the shell, through links if `$PWD` says so.
+fn current_dir() -> io::Result<PathBuf> {
+    let real = std::env::current_dir()?;
+    let logical = std::env::var_os("PWD").map(PathBuf::from);
+    Ok(logical
+        .filter(|p| p.is_absolute() && fs::canonicalize(p).is_ok_and(|c| c == real))
+        .unwrap_or(real))
+}
+
+pub fn run(options: Options) -> Result<u8, String> {
+    let cwd = current_dir().map_err(|e| format!("directorio actual: {e}"))?;
+    let mut dirs = Vec::new();
+    for dir in &options.dirs {
+        let path = absolute(Path::new(dir), &cwd);
+        let meta = fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !meta.is_dir() {
+            return Err(format!("{}: no es un directorio", path.display()));
+        }
+        dirs.push(path);
+    }
+    let in_cwd = |p: &PathBuf| absolute(p, &cwd);
+    let paths = Paths::from_env(options.config.as_ref().map(in_cwd));
+    let loaded = config::load(&paths);
+    let session = saved::load(&paths.state);
+
+    let io_error = |e: io::Error| format!("terminal: {e}");
+    let tty = term::input().map_err(io_error)?;
+    let (reader, wake) = UnixStream::pair().map_err(io_error)?;
+    reader.set_nonblocking(true).map_err(io_error)?;
+    wake.set_nonblocking(true).map_err(io_error)?;
+    let terminate = Arc::new(AtomicBool::new(false));
+    for signal in [SIGTERM, SIGHUP] {
+        signal_hook::flag::register(signal, terminate.clone()).map_err(io_error)?;
+    }
+    for signal in [SIGTERM, SIGHUP, SIGWINCH] {
+        pipe::register(signal, wake.try_clone().map_err(io_error)?).map_err(io_error)?;
+    }
+    // Caught and forgotten: they are for the program in the foreground.
+    for signal in [SIGINT, SIGQUIT] {
+        signal_hook::flag::register(signal, Arc::new(AtomicBool::new(false))).map_err(io_error)?;
+    }
+
+    let (sender, messages) = mpsc::channel();
+    let mailbox = Mailbox {
+        messages: sender,
+        wake: Arc::new(wake),
+    };
+    let size = crossterm::terminal::size().map_err(io_error)?;
+    let config_watch = ConfigWatch::new(paths.clone(), &loaded.config.theme);
+    let mut state = State::new(loaded, paths.home.clone(), size);
+    let (session, damaged) = match session {
+        Ok(session) => (session, None),
+        Err(e) => (saved::State::default(), Some(e)),
+    };
+    let effects = state.start(&dirs, &session, &cwd);
+
+    term::install_panic_hook();
+    let previews = mailbox.clone();
+    let changes = mailbox.clone();
+    let mut app = App {
+        state,
+        term: Term::new().map_err(io_error)?,
+        screen: Screen {
+            depth: Depth::from_env(),
+            zone: TimeZone::system(),
+        },
+        preview: preview::Worker::start(move |p| previews.send(Message::Previewed(p))),
+        watcher: Watcher::start(move |dir| changes.send(Message::DirChanged(dir))),
+        config: config_watch,
+        mailbox,
+        choose_file: options.choose_file.as_ref().map(in_cwd),
+        quit: None,
+    };
+    app.mailbox.spawn("users", |mailbox| {
+        mailbox.send(Message::Users(Users::load()));
+    });
+    if let Some(e) = damaged {
+        let text = format!("estado guardado ilegible, se aparta al salir: {e}");
+        app.mailbox.send(Message::Notice(Severity::Error, text));
+    }
+    app.execute(effects);
+    let quit = app
+        .main_loop(&tty, &reader, &messages, &terminate)
+        .map_err(io_error)?;
+
+    let App { state, term, .. } = app;
+    drop(term);
+    if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
+        fs::write(&file, state.pane().dir.as_os_str().as_bytes())
+            .map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    if matches!(quit, Quit::Save) {
+        saved::save(&paths.state, &state.snapshot())
+            .map_err(|e| format!("no se pudo guardar el estado: {e}"))?;
+    }
+    Ok(match quit {
+        Quit::Signal => 128 + SIGTERM as u8,
+        Quit::Save | Quit::Discard => 0,
+    })
+}
+
+impl App {
+    fn main_loop(
+        &mut self,
+        tty: &impl std::os::fd::AsFd,
+        reader: &UnixStream,
+        messages: &Receiver<Message>,
+        terminate: &AtomicBool,
+    ) -> io::Result<Quit> {
+        let mut last_key = Instant::now();
+        let mut waiting_since: Option<Instant> = None;
+        let mut dirty = true;
+        loop {
+            if dirty {
+                self.term.draw(&self.state, &self.screen)?;
+                dirty = false;
+            }
+
+            let timeoutlen = Duration::from_millis(self.state.config.timeoutlen);
+            let deadlines = [
+                self.state
+                    .parser
+                    .is_ambiguous()
+                    .then_some(last_key + timeoutlen),
+                (self.state.parser.wants_hints() && !self.state.show_hints)
+                    .then_some(last_key + HINTS_AFTER),
+                waiting_since.map(|t| t + PATIENCE),
+            ];
+            let timeout = deadlines
+                .iter()
+                .flatten()
+                .min()
+                .map(|at| at.saturating_duration_since(Instant::now()));
+            let mut fds = [
+                PollFd::new(tty, PollFlags::IN),
+                PollFd::new(reader, PollFlags::IN),
+            ];
+            let spec = timeout.map(|t| Timespec {
+                tv_sec: t.as_secs() as i64,
+                tv_nsec: i64::from(t.subsec_nanos()),
+            });
+            match poll(&mut fds, spec.as_ref()) {
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                Err(e) => return Err(e.into()),
+            }
+            let lost = fds[0]
+                .revents()
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL);
+            if terminate.load(Ordering::Relaxed) || lost {
+                return Ok(Quit::Signal);
+            }
+            let mut drain = [0; 256];
+            while matches!((&*reader).read(&mut drain), Ok(n) if n > 0) {}
+
+            // Reading events also notices a change of size.
+            while event::poll(Duration::ZERO)? {
+                match event::read()? {
+                    Event::Key(key) if key.kind != KeyEventKind::Release => {
+                        if let Some(key) = translate(key) {
+                            self.state.push_key(key);
+                            last_key = Instant::now();
+                        }
+                    }
+                    Event::Resize(..) => {
+                        let effects = self.state.resize(crossterm::terminal::size()?);
+                        self.execute(effects);
+                        dirty = true;
+                    }
+                    Event::Paste(text) => {
+                        self.paste(&text);
+                        dirty = true;
+                    }
+                    _ => {}
+                }
+            }
+            for message in messages.try_iter() {
+                if let Message::DirChanged(dir) = &message
+                    && self.config.dirs.contains(dir)
+                {
+                    let theme = self.state.config.theme.clone();
+                    self.config.check(&self.mailbox, theme);
+                }
+                let effects = self.state.message(message);
+                self.execute(effects);
+                dirty = true;
+            }
+
+            loop {
+                let patient = waiting_since.is_none_or(|t| t.elapsed() < PATIENCE);
+                let Some(effects) = self.state.step(patient) else {
+                    break;
+                };
+                waiting_since = None;
+                self.execute(effects);
+                dirty = true;
+                if let Some(quit) = self.quit {
+                    return Ok(quit);
+                }
+            }
+            waiting_since = match (self.state.is_waiting(), waiting_since) {
+                (true, None) => Some(Instant::now()),
+                (true, since) => since,
+                (false, _) => None,
+            };
+
+            let idle = last_key.elapsed();
+            if self.state.parser.is_ambiguous() && idle >= timeoutlen {
+                let effects = self.state.timeout();
+                self.execute(effects);
+                dirty = true;
+            }
+            if self.state.parser.wants_hints() && !self.state.show_hints && idle >= HINTS_AFTER {
+                self.state.show_hints = true;
+                dirty = true;
+            }
+            if let Some(quit) = self.quit {
+                return Ok(quit);
+            }
+        }
+    }
+
+    /// Pasted text is text: it is never run as commands.
+    fn paste(&mut self, text: &str) {
+        if matches!(self.state.mode, Mode::Filter { .. }) {
+            for c in text.chars().filter(|c| !c.is_control()) {
+                self.state.push_key(Key::char(c));
+            }
+        } else {
+            self.notice(Severity::Warning, "lo pegado se ignora fuera de un texto");
+        }
+    }
+
+    fn notice(&mut self, severity: Severity, text: impl Into<String>) {
+        self.state.notice = Some((severity, text.into()));
+    }
+
+    fn execute(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            self.execute_one(effect);
+        }
+    }
+
+    fn execute_one(&mut self, effect: Effect) {
+        match effect {
+            Effect::List { id, dir, sort } => self.mailbox.spawn("list", move |mailbox| {
+                let result = catch_unwind(|| list(&dir, sort))
+                    .map_err(|_| "error interno al leer".to_string())
+                    .and_then(|r| r.map(Arc::new).map_err(|e| e.to_string()));
+                mailbox.send(Message::Listed { id, result });
+            }),
+            Effect::FsInfo(dir) => self.mailbox.spawn("fsinfo", move |mailbox| {
+                if let Some(info) = fs_info(&dir) {
+                    mailbox.send(Message::FsInfo { dir, info });
+                }
+            }),
+            Effect::DirSize(dir) => self.mailbox.spawn("size", move |mailbox| {
+                let result = directory_size(&dir).map_err(|e| e.to_string());
+                mailbox.send(Message::DirSize { dir, result });
+            }),
+            Effect::Preview(request) => self.preview.request(request),
+            Effect::CancelPreview => self.preview.cancel(),
+            Effect::Watch(mut dirs) => {
+                dirs.extend(self.config.dirs.iter().cloned());
+                self.watcher.watch(dirs);
+            }
+            Effect::Open(path) => {
+                if let Some(file) = &self.choose_file {
+                    match fs::write(file, path.as_os_str().as_bytes()) {
+                        Ok(()) => self.quit = Some(Quit::Save),
+                        Err(e) => {
+                            let text = format!("{}: {e}", file.display());
+                            self.notice(Severity::Error, text);
+                        }
+                    }
+                } else {
+                    self.edit(&path);
+                }
+            }
+            Effect::Edit(path) => self.edit(&path),
+            Effect::Page(path) => {
+                let pager = environment("PAGER").unwrap_or_else(|| "less".into());
+                self.with_file(&pager, &path);
+            }
+            Effect::Shell(dir) => {
+                let shell = environment("SHELL").unwrap_or_else(|| "/bin/sh".into());
+                let mut command = Command::new(shell);
+                command.current_dir(&dir).env("PWD", &dir);
+                self.foreground(command, false);
+            }
+            Effect::Terminal(dir) => self.terminal(&dir),
+            Effect::EditConfig => {
+                let path = self.config.paths.config.clone();
+                if let Err(e) = fs::create_dir_all(self.config.paths.config_dir()) {
+                    return self.notice(Severity::Error, e.to_string());
+                }
+                self.edit(&path);
+                let theme = self.state.config.theme.clone();
+                self.config.check(&self.mailbox, theme);
+            }
+            Effect::Suspend => {
+                let result = self.term.lend(|| emulate_default_handler(SIGTSTP));
+                self.resume(result);
+            }
+            Effect::Quit { save } => {
+                self.quit = Some(if save { Quit::Save } else { Quit::Discard });
+            }
+        }
+    }
+
+    fn edit(&mut self, path: &Path) {
+        let editor = self
+            .state
+            .config
+            .editor
+            .clone()
+            .map(OsString::from)
+            .or_else(|| environment("VISUAL"))
+            .or_else(|| environment("EDITOR"))
+            .unwrap_or_else(|| "vi".into());
+        self.with_file(&editor, path);
+    }
+
+    /// `program` may carry arguments, as `$EDITOR` does, so a shell splits
+    /// it. The path travels apart and is never read by that shell; being
+    /// absolute, it cannot pass for an option either.
+    fn with_file(&mut self, program: &OsString, path: &Path) {
+        let mut script = OsString::from("exec ");
+        script.push(program);
+        script.push(" \"$@\"");
+        let mut command = Command::new("/bin/sh");
+        command.arg("-c").arg(script).arg("ferruxe").arg(path);
+        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
+            command.current_dir(dir).env("PWD", dir);
+        }
+        self.foreground(command, true);
+    }
+
+    fn foreground(&mut self, mut command: Command, report: bool) {
+        let result = self.term.lend(|| command.status());
+        let status = self.resume(result);
+        if let Some(status) = status.filter(|s| report && !s.success()) {
+            self.notice(
+                Severity::Warning,
+                format!("el programa terminó con {status}"),
+            );
+        }
+    }
+
+    /// Back from lending the terminal: its size and the files may be others.
+    fn resume<T, E: std::fmt::Display>(&mut self, result: io::Result<Result<T, E>>) -> Option<T> {
+        if let Ok(size) = crossterm::terminal::size() {
+            let effects = self.state.resize(size);
+            self.execute(effects);
+        }
+        let effects = self.state.returned();
+        self.execute(effects);
+        match result {
+            Ok(Ok(value)) => Some(value),
+            Ok(Err(e)) => {
+                self.notice(Severity::Error, e.to_string());
+                None
+            }
+            Err(e) => {
+                self.notice(Severity::Error, format!("terminal: {e}"));
+                None
+            }
+        }
+    }
+
+    fn terminal(&mut self, dir: &Path) {
+        let Some(terminal) = environment("TERMINAL") else {
+            return self.notice(Severity::Warning, "define $TERMINAL para usar ,t");
+        };
+        let mut script = OsString::from("exec ");
+        script.push(&terminal);
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(script)
+            .current_dir(dir)
+            .env("PWD", dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        self.mailbox.spawn("terminal", move |mailbox| {
+            let status: io::Result<ExitStatus> = command.status();
+            let text = match status {
+                Ok(status) if status.code() == Some(127) => {
+                    format!("no se encuentra {}", terminal.to_string_lossy())
+                }
+                Err(e) => e.to_string(),
+                Ok(_) => return,
+            };
+            mailbox.send(Message::Notice(Severity::Error, text));
+        });
+    }
+}
+
+fn environment(name: &str) -> Option<OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
+fn translate(event: event::KeyEvent) -> Option<Key> {
+    let code = match event.code {
+        TermCode::Char(c) => KeyCode::Char(c),
+        TermCode::Enter => KeyCode::Enter,
+        TermCode::Esc => KeyCode::Esc,
+        TermCode::Tab | TermCode::BackTab => KeyCode::Tab,
+        TermCode::Backspace => KeyCode::Backspace,
+        TermCode::Delete => KeyCode::Delete,
+        TermCode::Up => KeyCode::Up,
+        TermCode::Down => KeyCode::Down,
+        TermCode::Left => KeyCode::Left,
+        TermCode::Right => KeyCode::Right,
+        TermCode::PageUp => KeyCode::PageUp,
+        TermCode::PageDown => KeyCode::PageDown,
+        TermCode::Home => KeyCode::Home,
+        TermCode::End => KeyCode::End,
+        TermCode::F(n) => KeyCode::F(n),
+        _ => return None,
+    };
+    let has = |m| event.modifiers.contains(m);
+    Some(
+        Key {
+            code,
+            ctrl: has(KeyModifiers::CONTROL),
+            alt: has(KeyModifiers::ALT),
+            shift: has(KeyModifiers::SHIFT) || event.code == TermCode::BackTab,
+        }
+        .normalized(),
+    )
+}

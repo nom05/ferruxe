@@ -1,0 +1,204 @@
+//! What survives between sessions: tabs, histories and marks.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub active_tab: usize,
+    pub marks: BTreeMap<char, Mark>,
+    pub tabs: Vec<TabState>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    #[serde(with = "path")]
+    pub dir: PathBuf,
+    #[serde(with = "path")]
+    pub file: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TabState {
+    pub view: String,
+    pub active_pane: usize,
+    pub miller_preview: bool,
+    pub quick_preview: bool,
+    pub panes: Vec<PaneState>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaneState {
+    #[serde(with = "path")]
+    pub dir: PathBuf,
+    /// Name of the file under the cursor.
+    #[serde(with = "path")]
+    pub cursor: PathBuf,
+    pub sort: String,
+    pub reverse: bool,
+    pub hidden: bool,
+    pub history_at: usize,
+    #[serde(with = "paths")]
+    pub history: Vec<PathBuf>,
+}
+
+/// TOML text is UTF-8 and paths are bytes: what is not UTF-8, and `%`, is
+/// written as `%XX`.
+fn encode(path: &Path) -> String {
+    let mut out = String::new();
+    for chunk in path.as_os_str().as_bytes().utf8_chunks() {
+        out.push_str(&chunk.valid().replace('%', "%25"));
+        for byte in chunk.invalid() {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn decode(text: &str) -> PathBuf {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(escaped.unwrap_or(bytes[i]));
+        i += if escaped.is_some() { 3 } else { 1 };
+    }
+    PathBuf::from(OsString::from_vec(out))
+}
+
+mod path {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(path: &Path, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&encode(path))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PathBuf, D::Error> {
+        Ok(decode(&String::deserialize(d)?))
+    }
+}
+
+mod paths {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(paths: &[PathBuf], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(paths.iter().map(|p| encode(p)))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PathBuf>, D::Error> {
+        Ok(Vec::<String>::deserialize(d)?
+            .iter()
+            .map(|s| decode(s))
+            .collect())
+    }
+}
+
+/// A missing file is an empty state. A damaged one is an error, and is kept
+/// aside when a new state is saved.
+pub fn load(file: &Path) -> io::Result<State> {
+    match fs::read_to_string(file) {
+        Ok(text) => toml::from_str(&text).map_err(|e| io::Error::other(e.message().to_string())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(State::default()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Writes a temporary file and renames it, so that a reader or another
+/// instance only ever sees a whole file. Marks that another instance saved
+/// are kept unless this session set the same letter.
+pub fn save(file: &Path, state: &State) -> io::Result<()> {
+    let dir = file
+        .parent()
+        .ok_or_else(|| io::Error::other("ruta de estado sin directorio"))?;
+    fs::create_dir_all(dir)?;
+    let mut merged = state.clone();
+    match load(file) {
+        Ok(old) => {
+            for (name, mark) in old.marks {
+                merged.marks.entry(name).or_insert(mark);
+            }
+        }
+        Err(_) => {
+            let _ = fs::rename(file, file.with_extension("toml.bad"));
+        }
+    }
+    let text = toml::to_string(&merged).map_err(io::Error::other)?;
+    let temporary = dir.join(format!(".state.{}.tmp", std::process::id()));
+    let write = || -> io::Result<()> {
+        let mut out = File::create(&temporary)?;
+        out.write_all(text.as_bytes())?;
+        out.sync_all()?;
+        fs::rename(&temporary, file)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&temporary);
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn state_round_trips_with_any_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a/state.toml");
+        assert_eq!(load(&file).unwrap(), State::default());
+        let odd = PathBuf::from(OsStr::from_bytes(b"/x/%41\xff\n\"ni\xc3\xb1o"));
+        let mut state = State {
+            active_tab: 1,
+            tabs: vec![TabState {
+                panes: vec![PaneState {
+                    dir: odd.clone(),
+                    history: vec![odd.clone()],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        state.marks.insert(
+            'a',
+            Mark {
+                dir: odd,
+                file: "f".into(),
+            },
+        );
+        save(&file, &state).unwrap();
+        assert_eq!(load(&file).unwrap(), state);
+
+        // Another instance keeps our mark and leaves no temporary behind.
+        save(&file, &State::default()).unwrap();
+        assert!(load(&file).unwrap().marks.contains_key(&'a'));
+        assert_eq!(fs::read_dir(tmp.path().join("a")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_damaged_state_is_set_aside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("state.toml");
+        fs::write(&file, "tabs = 3 =").unwrap();
+        assert!(load(&file).is_err());
+        save(&file, &State::default()).unwrap();
+        assert!(load(&file).is_ok());
+        assert!(tmp.path().join("state.toml.bad").exists());
+    }
+}

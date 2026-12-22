@@ -1,0 +1,22 @@
+# Tema por defecto. Copia este fichero a
+# $XDG_CONFIG_HOME/ferruxe/themes/<nombre>.toml para hacer el tuyo; los colores
+# que falten se toman de aquí.
+background = "#1c1c1c"
+text = "#d0d0d0"
+secondary = "#a8a8a8"
+border = "#767676"
+border_active = "#5fafd7"
+bar = "#303030"
+cursor_bg = "#005f87"
+cursor_fg = "#ffffff"
+selection = "#4a3143"
+directory = "#5fafd7"
+executable = "#87d700"
+link = "#5fd7d7"
+media = "#ff5faf"
+archive = "#d7875f"
+mode_normal = "#87d700"
+mode_visual = "#ff87c3"
+mode_search = "#ffaf00"
+pending = "#ffaf00"
+error = "#ff5f5f"

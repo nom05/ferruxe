@@ -1,0 +1,404 @@
+# ferruxe: gestor de ficheros TUI con la gramática de vifm
+
+Eres un experto en aplicaciones TUI en Rust, amante de Vim y de vifm. Vas a construir **ferruxe** siguiendo Spec-Driven Development: este documento es la especificación y manda sobre tus preferencias. Responde y documenta en español; el código y sus identificadores van en inglés.
+
+## 0. Cómo trabajar
+
+1. Lee este documento entero y `docs/reference/vifmrc`, la configuración real del usuario. Si ese fichero no existe, pídelo antes de la fase 3; no lo inventes.
+2. Guarda este documento como `docs/SPEC.md`. Crea un `CLAUDE.md` breve con los comandos de compilar, probar y medir, y las reglas de esta sección.
+3. Trabaja **por fases** (sección 11). Al empezar cada fase escribe `docs/plan/fase-N.md` con las tareas, y al terminarla marca en él qué criterio cubre cada prueba.
+4. Escribe primero la prueba y después el código en todo lo que tenga un criterio de aceptación con identificador (G-01, C-03…). Pon el identificador en el nombre de la prueba.
+5. Una fase termina cuando pasan `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` y `cargo test`. Entonces **para**, resume qué funciona, qué no y cómo probarlo a mano, y espera el visto bueno.
+6. Si la especificación es ambigua, elige lo que haría vifm, o Vim si vifm no lo cubre, y apúntalo en `docs/DECISIONS.md`. Si una decisión puede causar pérdida de datos, pregunta.
+7. Comprueba en crates.io y docs.rs la versión estable y la API actual de cada dependencia antes de usarla. No confíes en tu memoria.
+8. Las pruebas trabajan solo en directorios temporales. Nunca operes sobre ficheros del usuario ni sobre su papelera real.
+9. No des por cumplido un objetivo que no hayas medido. Si no puedes medirlo en esta máquina, dilo.
+
+## 1. Qué problema resuelve
+
+**Nombre.** «Ferruxe» es herrumbre en galego, y también la roya, el hongo del cereal: un guiño doble a Rust. El paquete, el binario y las rutas se llaman `ferruxe`, en minúsculas. El comando corto es `fe`, el símbolo del hierro.
+
+El usuario usa vifm a diario. Le gustan sus atajos y su configuración, pero lo encuentra lento copiando y mejorable a la vista. Ha probado yazi y superfile: son bonitos, pero pobres en gramática de Vim. En particular, **odia que `5j` no baje cinco posiciones**.
+
+Principios, en orden de prioridad:
+
+1. **No perder datos.** `dd` va a la papelera, `u` deshace, nada se sobrescribe sin preguntar.
+2. **La gramática manda.** Todo movimiento acepta contador y todo operador acepta movimiento. Ningún atajo de fábrica empieza por un dígito del 1 al 9.
+3. **La interfaz nunca espera al disco.** Ninguna operación de ficheros ocurre en el hilo que dibuja y lee teclas.
+4. **Copiar no pierde contra `cp`**, y se demuestra midiendo.
+5. **Bonito sin configurar nada**, y configurable por completo.
+
+**Plataforma:** Linux. No añadas código para Windows ni macOS, pero aísla lo específico de Linux en `ops` y `fs`.
+
+**Fuera de alcance:** extensiones de terceros, Lua, sincronización con la nube, cliente SSH propio y montaje FUSE propio.
+
+## 2. Arquitectura
+
+Un solo paquete con biblioteca y binario. Módulos:
+
+| Módulo | Responsabilidad | Restricción |
+| --- | --- | --- |
+| `input` | Convierte teclas en acciones | Puro: sin E/S, sin terminal, sin conocer la lista de ficheros |
+| `core` | Estado, pestañas, paneles, registros, marcas, deshacer | Puro: recibe acciones y mensajes, devuelve efectos |
+| `fs` | Listar, ordenar, filtrar, vigilar cambios | En hilos de trabajo |
+| `ops` | Copiar, mover, papelera, cola, conflictos | En hilos de trabajo; no conoce la interfaz |
+| `preview` | Texto con colores, imágenes, visores externos | Cancelable |
+| `ui` | Dibuja el estado | No modifica el estado |
+| `config` | TOML, temas, importador de vifmrc | Los errores llevan fichero y línea |
+
+El hilo principal repite: recibir evento (tecla, mensaje o reloj), actualizar `core`, lanzar efectos y dibujar solo si algo cambió. Los trabajadores se comunican por canales. Usa hilos normales, sin runtime asíncrono, salvo que justifiques lo contrario en `docs/DECISIONS.md`.
+
+Dependencias sugeridas: `ratatui`, `crossterm`, `rustix`, `notify`, `syntect`, `ratatui-image`, `nucleo`, `serde`, `toml`. Para pruebas: `insta` y `tempfile`.
+
+**No uses `libxcp`:** su licencia es GPL-3.0 y condicionaría la del proyecto. No elijas licencia por tu cuenta; deja `publish = false`.
+
+Requisitos transversales:
+
+- Los nombres de fichero son bytes. Usa `OsStr`/`Path` siempre; un nombre que no sea UTF-8 se muestra con sustitutos y se opera sin alterarlo.
+- Neutraliza los caracteres de control de los nombres, las previews y la salida de programas antes de dibujarlos: un nombre no puede inyectar secuencias de terminal.
+- El ancho de texto se calcula en celdas Unicode, no en bytes ni en `char`.
+- Restaura la terminal al salir, ante un `panic` y al recibir SIGTERM. Soporta `Ctrl-z` y el cambio de tamaño.
+
+## 3. Gramática modal
+
+```
+["registro] [contador] operador [contador] movimiento
+["registro] [contador] operador-duplicado        (dd, yy, DD)
+[contador] movimiento
+```
+
+- Los dos contadores se multiplican: `2d3j` equivale a `d6j`.
+- `0` solo es dígito si ya hay un contador empezado.
+- Los movimientos verticales son por líneas e incluyen ambos extremos: `d4j` afecta a 5 ficheros.
+- Un movimiento que se pasa del límite se queda en el primer o último fichero, sin error.
+- `Esc` cancela contador, registro y operador pendientes.
+- La orden a medias se muestra siempre abajo a la derecha (como `showcmd`).
+- Si una secuencia es a la vez completa y prefijo de otra, se espera `timeoutlen` (500 ms) y se ejecuta la corta. Los prefijos sin acción propia esperan sin límite.
+- Tras 300 ms con un prefijo pendiente aparece una ventana con las continuaciones y su descripción, generada desde el mapa de teclas real, incluidos los atajos del usuario.
+- Los atajos del usuario son no recursivos por defecto (`noremap`).
+
+Modos: **Normal**, **Visual**, **Línea de órdenes**, **Inserción** (renombrar en la fila) y **Buscar**.
+
+### Atajos de fábrica
+
+La lista incorpora los atajos personales del usuario. `[n]` indica que acepta contador.
+
+| Teclas | Acción |
+| --- | --- |
+| `[n]j` `[n]k`, flechas | Bajar, subir |
+| `[n]h` | Subir n directorios |
+| `l`, `Enter` | Entrar en el directorio o abrir el fichero. En un enlace a directorio, entra conservando la ruta del enlace |
+| `gg` `G`, `[n]gg` `[n]G` | Principio, final, posición n |
+| `Ctrl-d` | Media página abajo |
+| `Ctrl-f` `Ctrl-b` | Página abajo, arriba |
+| `zt` `zz` `zb` | Colocar el cursor arriba, en medio, abajo |
+| `[n]f{c}` `[n]F{c}` | Siguiente o anterior fichero cuyo nombre empieza por `c` |
+| `[n];` | Repetir `f`/`F`. `,` lo repite en sentido contrario, tras `timeoutlen`, porque también es prefijo |
+| `[n]n` `[n]N` | Siguiente o anterior coincidencia de `:search` |
+| `m{a-zA-Z}` `'{a-zA-Z}` | Poner marca, ir a la marca |
+| `Ctrl-o`, `Ctrl-i` | Atrás y adelante en el historial de directorios |
+| `d{mov}` `[n]dd` | Cortar: a la papelera y al registro |
+| `y{mov}` `[n]yy` | Copiar al registro |
+| `D{mov}` `[n]DD` | Borrar para siempre, con confirmación |
+| `p` | Pegar: copia lo copiado, recupera de la papelera lo cortado |
+| `P` | Mover lo que haya en el registro |
+| `al` `rl` | Pegar como enlace absoluto, relativo |
+| `"{a-z}` | Elegir registro; en mayúscula, añade |
+| `v` `V` `gv` | Visual, repetir la última selección |
+| `t` | Marcar o desmarcar el fichero |
+| `u` `Ctrl-r` | Deshacer, rehacer |
+| `[n].` | Repetir la última operación |
+| `cw` | Renombrar con el cursor al final |
+| `I` `A` `cc` | Renombrar con el cursor al inicio, al final, o con el nombre vacío |
+| `cW` | Renombrar sin tocar la extensión |
+| `za` | Mostrar u ocultar ficheros ocultos |
+| `=` | Filtrar la lista mientras se escribe; `Enter` conserva el filtro, `Esc` lo quita |
+| `/` | Buscador difuso (sección 7) |
+| `:` | Línea de órdenes |
+| `Tab`, `Espacio` | Cambiar de panel |
+| `Ctrl-w h/l/w/x/o/v` | Ir a un panel, intercambiarlos, uno solo, dos |
+| `Ctrl-u` | Intercambiar paneles (elección del usuario; sustituye a la media página de Vim) |
+| `[n]-` `[n]_` | Mover el separador 5·n columnas a la izquierda, a la derecha |
+| `T` `Q` `[n]H` `[n]L` | Pestaña nueva, cerrar, anterior, siguiente |
+| `M` `,M` | Vista de dos paneles, vista Miller |
+| `w` | Mostrar u ocultar la preview |
+| `Alt-i` `Alt-o` `,o` | Llevar este directorio al otro panel; llevar allí el que está bajo el cursor; esto último y saltar a él |
+| `yf` `yd` | Ruta del fichero o del directorio al portapapeles |
+| `s` `,t` | Shell en este directorio; terminal nueva |
+| `S` | Menú de orden |
+| `gb` | Abrir en segundo plano |
+| `ga` | Calcular el tamaño del directorio |
+| `,c` `,w` | Editar la configuración; alternar ajuste de línea en la preview |
+| `F3` `F4` `F5` `F6` `F7` `F8` | Ver, editar, copiar al otro panel, mover al otro panel, crear directorio, borrar a la papelera |
+| `ZZ`, `ZQ` | Salir guardando el estado, sin guardarlo |
+
+Notas:
+
+- `Tab` y `Ctrl-i` envían el mismo byte en muchas terminales. `Ctrl-i` solo es distinto con el protocolo de teclado de kitty; si no está disponible, manda `Tab` y queda la orden `:forward`.
+- `yf` y `yd` no son `y` con un movimiento: `f` tras un operador no actúa como movimiento.
+- El portapapeles usa OSC 52, para que funcione por SSH, y `wl-copy`, `xclip` o `xsel` si existen.
+- En Visual, los movimientos extienden la selección y `d` `y` `D` `cw` actúan sobre ella. Si hay ficheros marcados con `t`, los operadores duplicados y las órdenes actúan sobre ellos.
+
+### Criterios de aceptación
+
+Se parte de 20 ficheros, `f01` a `f20`, con el cursor en `f01`.
+
+| Id | Teclas | Resultado |
+| --- | --- | --- |
+| G-01 | `5j` | Cursor en `f06` |
+| G-02 | `5j3k` | Cursor en `f03` |
+| G-03 | `50j` | Cursor en `f20`, sin error |
+| G-04 | `12G` y `12gg` | Cursor en `f12` |
+| G-05 | `10j` | Cursor en `f11` (el 0 continúa el contador) |
+| G-06 | `3dd` | `f01`–`f03` en la papelera y en el registro; quedan 17 |
+| G-07 | `d4j` | `f01`–`f05` cortados |
+| G-08 | `2d3j` | `f01`–`f07` cortados |
+| G-09 | `5jd2k` | `f04`–`f06` cortados |
+| G-10 | `18GdG` | `f18`–`f20` cortados |
+| G-11 | `V3jd` y luego `u` | Los 4 ficheros vuelven con su contenido y sus metadatos |
+| G-12 | `"ayy`, `jyy`, otro directorio, `"ap` | Se copia `f01`, no `f02` |
+| G-13 | `5` `Esc` `j` | Cursor en `f02` |
+| G-14 | `dd` y luego `.` | `f01` y `f02` cortados |
+| G-15 | `2dd` y luego `3.` | Se cortan 2 y después 3 ficheros |
+| G-16 | `3H` con 5 pestañas, desde la quinta | Pestaña 2 |
+| G-17 | `yf` | La ruta de `f01` va al portapapeles; el registro no cambia |
+| G-18 | `d` y luego una tecla no válida | Nada cambia y no queda orden pendiente |
+
+Prueba también, con entradas aleatorias, que ninguna secuencia de teclas provoca un `panic`.
+
+## 4. Interfaz
+
+Aspecto inspirado en Superfile: marcos redondeados con el título en el borde, iconos por tipo y color con intención. Sin sus paneles fijos de barra lateral, metadatos y portapapeles, que restan sitio a la lista.
+
+**Vista Miller (al arrancar)**, proporción 2:6:4:
+
+```
+ [1 ferruxe]  2 Documentos  3 backup                                btrfs · 412 GB libres 
+╭ ~/proyectos ─╮╭ ~/proyectos/ferruxe ───────────────────────────╮╭ Cargo.toml ──────────╮
+│  dotfiles    ││  2  src           4 K drwxr-xr-x 2026/12/21    ││ [package]            │
+│  notas       ││  1  Cargo.lock   61 K -rw-r--r-- 2026/12/21    ││ name = "ferruxe"     │
+│▌ ferruxe     ││▌ 8  Cargo.toml  1.3 K -rw-r--r-- 2026/12/21    ││ edition = "2024"     │
+│  scripts     ││  1  LICENSE     1.1 K -rw-r--r-- 2026/12/15    ││                      │
+╰──────────────╯╰────────────────────────────────────────────────╯╰──────────────────────╯
+ NORMAL  Cargo.toml  -rw-r--r--  nom05:nom05  1.3 K                        8/17  nombre ↑ 
+ 3 ficheros a la papelera · p pega, u deshace                                           5 
+```
+
+**Vista de dos paneles**, con el panel de operaciones visible mientras haya trabajo:
+
+```
+╭ ~/Vídeos/2026 ────────────────────────────╮╭ /run/media/nom05/backup ──────────────────╮
+│  1  boda-baile.mkv    4.2 G  2026/11/28   ││  1  fotos               4 K  2026/10/12   │
+│▌ 6  boda-extras.mkv   914 M  2026/11/28   ││▌ 4  indice.md         9.7 K  2026/10/12   │
+╰───────────────────────────────────────────╯╰───────────────────────────────────────────╯
+╭ Operaciones ───────────────────────────────────────────────────────────────────────────╮
+│ Copiando  4 ficheros a /run/media/…  ━━━━━━━━───────────  6.2/14.8 GB  412 MB/s  0:21  │
+│ En cola   Mover 2 ficheros a ~/Documentos                                              │
+╰────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+Reglas:
+
+- **Columnas:** número relativo (absoluto en la fila del cursor), icono, nombre, tamaño, permisos y fecha `%Y/%m/%d %H:%M`. Si falta sitio se ocultan, por este orden, permisos, fecha y tamaño. El nombre se recorta con `…` conservando la extensión.
+- **Ancho de terminal:** por debajo de 100 columnas desaparece el panel padre; por debajo de 70, también la preview. Por debajo de 40×10 se muestra un aviso, sin fallar.
+- **Orden natural** (`v2` antes que `v10`), directorios primero y `scrolloff` de 4.
+- **Cursor estable:** si la lista cambia por fuera, el cursor sigue al mismo fichero o, si ya no existe, a su posición.
+- **Panel activo:** borde azul; el resto, gris. La información nunca depende solo del color: el modo se escribe siempre.
+- **Panel de operaciones:** se enfoca con `Ctrl-w j`. Allí `p` pausa o sigue, `dd` cancela, `J`/`K` reordenan la cola y `Enter` muestra errores y conflictos. Se oculta 3 s después de acabar todo, salvo que haya errores.
+- **Iconos** de Nerd Font, con `icons = "nerd" | "ascii" | "none"`.
+
+Tema por defecto, `papercolor-dark`:
+
+| Uso | Color | Uso | Color |
+| --- | --- | --- | --- |
+| Fondo | `#1c1c1c` | Directorio, borde activo | `#5fafd7` |
+| Texto | `#d0d0d0` | Ejecutable, modo Normal | `#87d700` |
+| Texto secundario | `#a8a8a8` | Enlace | `#5fd7d7` |
+| Borde inactivo | `#767676` | Imagen y vídeo | `#ff5faf` |
+| Barra de estado | `#303030` | Archivo comprimido | `#d7875f` |
+| Cursor (fondo / texto) | `#005f87` / `#ffffff` | Orden pendiente, operaciones, Buscar | `#ffaf00` |
+| Selección visual | `#4a3143` | Modo Visual | `#ff87c3` |
+
+Si la terminal no admite color verdadero, aproxima a 256 colores. Los temas son ficheros TOML que se recargan en caliente. Respeta `NO_COLOR`.
+
+Prueba las pantallas con el `TestBackend` de ratatui y capturas de `insta` en 160×45, 90×30 y 60×20.
+
+## 5. Motor de copia
+
+vifm copia con `fread`/`fwrite` en bloques de 32 KB, fichero a fichero, y sincroniza con el disco cada 256 MB por defecto. ferruxe debe evitar ambas cosas.
+
+### Estrategia por fichero
+
+Prueba en orden y baja al siguiente paso si el sistema de ficheros no lo admite:
+
+1. **Mover en el mismo sistema de ficheros:** `renameat2` con `RENAME_NOREPLACE`.
+2. **Reflink:** `ioctl` `FICLONE`.
+3. **`copy_file_range`** en tramos de tamaño acotado, para poder informar del progreso, pausar y cancelar.
+4. **Lectura y escritura** con un búfer grande; mide para elegir su tamaño.
+
+Trata `EXDEV`, `EINVAL`, `ENOSYS`, `EOPNOTSUPP` y `EPERM` como «no admitido, prueba el siguiente» en los pasos 2 y 3. Un `copy_file_range` que devuelve 0 antes de lo esperado también obliga a pasar al paso 4: algunos sistemas de ficheros virtuales lo hacen. Otros errores, como `ENOSPC` y `EIO`, son errores reales y se muestran.
+
+### Paralelismo
+
+- Los ficheros pequeños de un mismo trabajo se copian en paralelo; los grandes, de uno en uno. Mide para fijar el umbral y el número de hilos.
+- Un solo hilo si el origen o el destino es un disco mecánico (`queue/rotational`), un USB, una red o un FUSE.
+- Los trabajos que comparten disco de destino esperan en cola; los demás corren a la vez.
+- Recorrer el árbol y copiar se solapan: no se espera a contar todo para empezar. El total aparece como «calculando» hasta saberse.
+
+### Seguridad de los datos
+
+- Escribe en un temporal del mismo directorio de destino, con nombre reconocible, y renómbralo al terminar. Un corte nunca deja contenido parcial con el nombre definitivo.
+- Al cancelar o fallar, borra el temporal.
+- **Mover entre sistemas de ficheros:** copiar, `fsync` del fichero y del directorio de destino, y solo entonces borrar el original.
+- Si el original cambia de tamaño o de fecha durante la copia, avisa y no lo borres al mover.
+- Conserva permisos, fechas con nanosegundos, atributos extendidos, ACL, enlaces simbólicos como enlaces, enlaces duros dentro del mismo trabajo y huecos de ficheros dispersos (`SEEK_DATA`/`SEEK_HOLE`). Conserva propietario y grupo si hay permiso. Si un metadato no se puede conservar, es un aviso, no un fallo.
+- Impide copiar o mover un directorio dentro de sí mismo, también a través de enlaces, y copiar un fichero sobre sí mismo.
+- La interfaz distingue «copiado» de «escrito en disco». Al terminar una copia hacia un dispositivo extraíble, sincroniza ese sistema de ficheros en segundo plano y avisa cuando sea seguro desmontar.
+
+### Conflictos
+
+Opciones: sobrescribir, saltar, renombrar, mantener el más reciente, fusionar (directorios) y comparar. En mayúscula, la opción vale para todos los conflictos del trabajo. Un conflicto sin resolver no detiene el resto. Lo sobrescrito va a la papelera, para poder deshacer.
+
+### Papelera y deshacer
+
+- Sigue la especificación Trash de freedesktop.org: la del usuario para su sistema de ficheros y `.Trash/$uid` o `.Trash-$uid` en los demás montajes. Así `dd` es siempre un `rename` y no una copia entre discos.
+- Si no se puede crear la papelera en un montaje, **no borres**: pregunta entre borrar para siempre y cancelar.
+- Se deshacen, hasta 100 pasos, copiar, mover, renombrar, crear y enviar a la papelera. Deshacer una copia envía lo copiado a la papelera.
+- Antes de deshacer, comprueba que el estado sigue siendo el esperado. Si algo ha cambiado, avisa y no toques nada.
+- `D` y `:trash empty` no se deshacen, y su confirmación lo dice.
+
+### Criterios de aceptación
+
+| Id | Caso | Resultado |
+| --- | --- | --- |
+| C-01 | Árbol con permisos, fechas, xattr, enlaces duros y simbólicos, FIFO y ficheros dispersos | La copia es idéntica, y los dispersos siguen siéndolo |
+| C-02 | Matar el proceso (SIGKILL) a mitad de una copia | No hay fichero parcial con el nombre final y el original está intacto |
+| C-03 | Mover entre sistemas de ficheros y fallar antes del `fsync` | El original sigue existiendo |
+| C-04 | Disco de destino lleno | Error claro, temporal borrado, el resto de la cola continúa |
+| C-05 | Copiar un directorio dentro de sí mismo | Se rechaza sin escribir nada |
+| C-06 | Un fichero ilegible entre 1000 | Se copian 999 y se informa de 1 |
+| C-07 | Conflicto y «sobrescribir», luego `u` | Vuelve el fichero que había |
+| C-08 | Pausar, seguir y cancelar | Responde en menos de 200 ms en un disco local |
+| C-09 | Nombres con salto de línea, espacios, `%`, `-rf` y bytes no UTF-8 | Se copian, renombran y borran bien |
+| C-10 | `dd` en un montaje distinto de `$HOME` | Va a la papelera de ese montaje, sin copiar datos |
+
+Las pruebas que necesiten otro sistema de ficheros pueden usar `/dev/shm`. Las que exijan privilegios o btrfs se marcan con `#[ignore]` y se documenta cómo ejecutarlas. Para simular fallos, pon las llamadas al sistema detrás de una interfaz sustituible.
+
+### Rendimiento
+
+Crea `scripts/bench.sh`, que compara con `cp` y, si está instalado, con vifm. Mide con caché caliente y, si hay permisos, fría. Compara **con la misma sincronización** a ambos lados, repite al menos 5 veces y da la mediana. Guarda los resultados y la descripción de la máquina en `docs/BENCH.md`.
+
+| Id | Caso | Objetivo |
+| --- | --- | --- |
+| R-01 | Un fichero de 10 GB en NVMe | Como máximo 5 % más lento que `cp` |
+| R-02 | 50 000 ficheros de 4 KB | Igual o más rápido que `cp -r` |
+| R-03 | Un fichero de 40 GB en btrfs, mismo volumen | Menos de 100 ms |
+| R-04 | Abrir un directorio con 100 000 entradas | Primera pantalla en menos de 100 ms, con caché caliente |
+| R-05 | Respuesta a una tecla durante una copia | Menos de 16 ms (percentil 99) |
+| R-06 | Arranque | Menos de 50 ms |
+
+Son metas, no hechos. Si no hay espacio o hardware, usa un tamaño menor y dilo.
+
+## 6. Previews y apertura de ficheros
+
+- Se calculan aparte, con 50 ms de espera tras mover el cursor, y se cancelan al dejar de interesar. Mantener `j` pulsada no debe lanzar un proceso por fichero.
+- **Texto:** colores con `syntect`, leyendo solo lo necesario para la pantalla. **Directorios:** árbol de dos niveles. **Imágenes:** protocolo kitty, iTerm2 o sixel según la terminal, y medios bloques si no hay ninguno. **Binarios:** tipo, tamaño y fechas.
+- Los visores externos tienen límite de tiempo (3 s) y de salida (1 MB), y se interpretan sus colores ANSI.
+- La apertura usa las reglas `[[open]]` y se queda con la primera cuyo programa exista. Si no hay ninguna, texto con `$EDITOR` y lo demás con `xdg-open`.
+- Un programa en primer plano recibe la terminal completa, que se recupera al volver.
+
+## 7. Buscador difuso
+
+Se abre con `/`, sin depender de `fzf`. Recorre el árbol en segundo plano desde el directorio actual, muestra resultados desde el primer instante y resalta los caracteres coincidentes, con la preview a la derecha.
+
+`Enter` va al fichero, `Ctrl-v` lo marca, `Ctrl-q` convierte los resultados en una lista navegable y `Esc` cierra y deja el cursor donde estaba. Respeta `.gitignore` por defecto; `Ctrl-h` alterna ocultos e ignorados. Usa `smartcase`.
+
+## 8. Línea de órdenes
+
+Edición con las teclas habituales de Vim, historial persistente y autocompletado con descripciones en una ventana.
+
+- **Rangos:** `:3,7d`, `:.,$y`, `:%`, `:'<,'>`.
+- **Órdenes:** `cd` `pwd` `mkdir` (con `-p`) `touch` `copy` `move` `delete` `rename` `chmod` `sort` `filter` `search` `select` `unselect` `sync` `mark` `marks` `registers` `tabnew` `tabclose` `view` `shell` `edit` `file` `trash` `jobs` `undolist` `messages` `back` `forward` `set` `help` `reload` `q` `qa` `wq`.
+- **Shell:** `:!orden`, `:!!orden` (espera una tecla al acabar) y `:!orden &` (segundo plano).
+- **Macros:** `%c` fichero bajo el cursor, `%C` el del otro panel, `%f` selección, `%F` la del otro panel, `%d` directorio, `%D` el del otro panel, `%a` argumentos, `%m` salida en un menú, `%u` salida como lista de ficheros, `%i` ignorar la salida, `%%` un `%`. Admite los modificadores `:p :h :t :r :e`.
+- **Seguridad:** toda macro se expande entrecomillada para el shell. Un fichero llamado `; rm -rf ~` es solo un nombre. Pruébalo, también con nombres que empiezan por `-`.
+- Órdenes de usuario en la configuración.
+
+## 9. Configuración
+
+`$XDG_CONFIG_HOME/ferruxe/config.toml`. Todo tiene valor por defecto: sin fichero, ferruxe funciona completo. Un error muestra fichero, línea y motivo, y se arranca con lo demás. Los cambios se aplican al guardar.
+
+```toml
+[ui]
+view = "miller"            # miller | dual
+miller = [2, 6, 4]
+number = "relative"        # relative | absolute | none
+scrolloff = 4
+theme = "papercolor-dark"
+icons = "nerd"
+columns = ["name", "size", "perms", "mtime"]
+time_format = "%Y/%m/%d %H:%M"
+
+[behavior]
+trash = true
+undo_levels = 100
+timeoutlen = 500
+editor = "nvim"
+
+[marks]
+h = "~/"
+D = "~/Documentos/"
+
+[keys.normal]
+",o" = ":sync %c | focus other"
+
+[commands]
+mkcd = "mkdir %a | cd %a"
+
+[[open]]
+match = ["*.pdf", "application/pdf"]
+run = "zathura %f"
+background = true
+
+[[preview]]
+match = ["*.pdf", "application/pdf"]
+run = "pdftotext -nopgbrk %c -"
+```
+
+El estado (pestañas, historiales, registros, marcas puestas con `m`) se guarda aparte, en `$XDG_STATE_HOME/ferruxe/`, con escritura atómica. Dos instancias abiertas no pueden corromperlo.
+
+Opciones de arranque: `ferruxe [dir] [dir2]`, `--config`, `--cwd-file <fichero>` (escribe al salir el directorio final, para que el shell pueda seguirlo), `--choose-file <fichero>` y `--version`.
+
+El comando corto `fe` es una función de shell que llama a `ferruxe` con `--cwd-file` y, al salir, cambia al directorio final. Documéntala para bash, zsh y fish. No instales un segundo binario `fe`: el compilador del lenguaje Fe usa ese nombre, y como función cada cual puede renombrarla.
+
+## 10. Importador de vifmrc
+
+`ferruxe import-vifmrc [ruta] [--write]` traduce una configuración de vifm. Sin `--write` solo muestra el resultado, y nunca sobrescribe un `config.toml` sin confirmación.
+
+- Une las líneas de continuación (`\`), también con comentarios intercalados.
+- Traduce `set` conocidos, `mark`, `command`, `nnoremap`/`vnoremap`, `filetype`, `filextype` y `fileviewer`, con sus descripciones y tipos MIME.
+- Convierte `set classify` en reglas de iconos.
+- **No ejecuta nada del vifmrc:** ni `system()`, ni `term()`, ni órdenes. De los `if` evalúa solo `has('win')`, `executable()`, variables de entorno, comparaciones con cadena vacía, `!` y `&&`. El resto va al informe.
+- Si un atajo equivale a uno de fábrica con la misma tecla, no se duplica.
+- El informe lista cada construcción sin traducir con su número de línea y el motivo. Nada se descarta en silencio.
+
+| Id | Criterio con `docs/reference/vifmrc` |
+| --- | --- |
+| I-01 | Las 5 marcas (`b h t m D`) se importan |
+| I-02 | Cada una de las 10 órdenes de usuario se importa o aparece en el informe |
+| I-03 | `FZFfind` y el atajo `/` se resuelven como el buscador difuso propio |
+| I-04 | Los atajos `T H L Q M ,M ,o - _ I A cc s S w gb` y `<c-u>` se reconocen como equivalentes a los de fábrica |
+| I-05 | Las asociaciones cuyo programa no está instalado se conservan y quedan inactivas |
+| I-06 | El TOML generado se carga sin errores |
+| I-07 | No se lanza ningún proceso durante la importación |
+
+## 11. Fases
+
+Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterior.
+
+1. **Moverse.** Estructura, `input` completo, listado, vista Miller y dos paneles, pestañas, marcas, `f`/`F`, filtro `=`, `config.toml`, tema, preview de texto y abrir con el editor. *Hecha cuando* pasan G-01 a G-05, G-13, G-16 y G-18 y las capturas de pantalla, y se ha medido R-04 y R-06. Los operadores ya se interpretan, pero avisan de que llegan en la fase 2.
+2. **Operar.** Registros, `d y D p P`, papelera, deshacer, renombrar en la fila, `.`, cola, conflictos, portapapeles y `scripts/bench.sh`. *Hecha cuando* pasan todas las G y C, y `docs/BENCH.md` tiene R-01, R-02, R-03 y R-05, o el motivo por el que no se pudo medir alguna.
+3. **Sustituir a vifm.** Línea de órdenes, buscador difuso, reglas de apertura y preview, imágenes e importador. *Hecha cuando* pasan todas las I y las pruebas de seguridad de macros.
+4. **Ir más allá.** Renombrado en bloque con `$EDITOR` (detectando ciclos y colisiones antes de tocar nada), archivos comprimidos como carpetas de solo lectura y comparación de directorios.
+
+Empieza ahora por la fase 1: lee la referencia, escribe `docs/plan/fase-1.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.

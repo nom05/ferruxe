@@ -1,0 +1,1377 @@
+//! The state and how it changes. Pure: it takes keys and messages and gives
+//! back effects for others to carry out.
+
+pub mod layout;
+mod pane;
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::config::state::{self, PaneState, TabState};
+use crate::config::{Config, Diagnostic, Loaded, Theme, View};
+use crate::fs::{Filter, FsInfo, Kind, Listing, Sort, SortKey, Users};
+use crate::input::{
+    Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
+    Outcome, Parser, Target,
+};
+use crate::preview::{Preview, Request};
+use layout::Layout;
+pub use pane::{Goal, History, Pane, Pending};
+
+/// Work for the rest of the program.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effect {
+    List {
+        id: u64,
+        dir: PathBuf,
+        sort: Sort,
+    },
+    FsInfo(PathBuf),
+    Preview(Request),
+    CancelPreview,
+    DirSize(PathBuf),
+    /// The whole set of directories to watch.
+    Watch(Vec<PathBuf>),
+    /// Open with the editor, or hand over to `--choose-file`.
+    Open(PathBuf),
+    Edit(PathBuf),
+    Page(PathBuf),
+    Shell(PathBuf),
+    Terminal(PathBuf),
+    EditConfig,
+    Suspend,
+    Quit {
+        save: bool,
+    },
+}
+
+/// News from the workers.
+#[derive(Debug, Clone)]
+pub enum Message {
+    Listed {
+        id: u64,
+        result: Result<Arc<Listing>, String>,
+    },
+    FsInfo {
+        dir: PathBuf,
+        info: FsInfo,
+    },
+    Previewed(Preview),
+    DirSize {
+        dir: PathBuf,
+        result: Result<u64, String>,
+    },
+    DirChanged(PathBuf),
+    Users(Users),
+    Config(Box<Loaded>),
+    Notice(Severity, String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct Tab {
+    pub panes: [Pane; 2],
+    pub active: usize,
+    pub view: View,
+    pub miller_preview: bool,
+    /// Preview in place of the other pane, outside the Miller view.
+    pub quick_preview: bool,
+    pub miller_split: i32,
+    pub dual_split: i32,
+}
+
+impl Tab {
+    fn new(panes: [Pane; 2], view: View) -> Self {
+        Self {
+            panes,
+            active: 0,
+            view,
+            miller_preview: true,
+            quick_preview: false,
+            miller_split: 0,
+            dual_split: 0,
+        }
+    }
+
+    fn preview(&self) -> bool {
+        match self.view {
+            View::Miller => self.miller_preview,
+            View::Dual | View::Single => self.quick_preview,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Mark {
+    pub dir: PathBuf,
+    pub file: Option<OsString>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SortMenu {
+    pub cursor: usize,
+    pub sort: Sort,
+}
+
+#[derive(Debug, Clone)]
+pub enum Mode {
+    Normal,
+    Visual,
+    Filter { line: LineEdit },
+    Menu(SortMenu),
+}
+
+pub struct State {
+    pub tabs: Vec<Tab>,
+    pub tab: usize,
+    pub mode: Mode,
+    pub parser: Parser,
+    pub config: Config,
+    pub theme: Theme,
+    pub size: (u16, u16),
+    pub home: PathBuf,
+    pub users: Users,
+    pub notice: Option<(Severity, String)>,
+    pub show_hints: bool,
+    pub wrap: bool,
+    pub preview: Option<Preview>,
+    pub dir_sizes: HashMap<PathBuf, u64>,
+    config_marks: BTreeMap<char, Mark>,
+    /// Marks from the saved state and from this session.
+    marks: BTreeMap<char, Mark>,
+    last_find: Option<(char, bool)>,
+    typeahead: VecDeque<(Key, bool)>,
+    previewed: Option<Request>,
+    watched: Vec<PathBuf>,
+    /// Panes on the screen, as tab and side.
+    shown: Vec<(usize, usize)>,
+    next_id: u64,
+    effects: Vec<Effect>,
+}
+
+impl State {
+    pub fn new(loaded: Loaded, home: PathBuf, size: (u16, u16)) -> Self {
+        let mut state = Self {
+            tabs: Vec::new(),
+            tab: 0,
+            mode: Mode::Normal,
+            parser: Parser::default(),
+            config: Config::default(),
+            theme: Theme::default(),
+            size,
+            home,
+            users: Users::default(),
+            notice: None,
+            show_hints: false,
+            wrap: false,
+            preview: None,
+            dir_sizes: HashMap::new(),
+            config_marks: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            last_find: None,
+            typeahead: VecDeque::new(),
+            previewed: None,
+            watched: Vec::new(),
+            shown: Vec::new(),
+            next_id: 0,
+            effects: Vec::new(),
+        };
+        state.configure(loaded);
+        state
+    }
+
+    /// Opens the directories given, or what was saved, or `cwd`.
+    pub fn start(&mut self, dirs: &[PathBuf], saved: &state::State, cwd: &Path) -> Vec<Effect> {
+        for (name, mark) in &saved.marks {
+            self.marks.insert(
+                *name,
+                Mark {
+                    dir: mark.dir.clone(),
+                    file: Some(mark.file.clone().into_os_string()).filter(|f| !f.is_empty()),
+                },
+            );
+        }
+        if dirs.is_empty() {
+            self.tabs = saved.tabs.iter().filter_map(restore_tab).collect();
+            self.tab = saved.active_tab.min(self.tabs.len().saturating_sub(1));
+        }
+        if self.tabs.is_empty() {
+            let first = dirs.first().map_or(cwd, PathBuf::as_path);
+            let second = dirs.get(1).map_or(first, PathBuf::as_path);
+            let panes = [first, second].map(|d| Pane::new(d.to_path_buf()));
+            let mut tab = Tab::new(panes, self.config.view);
+            if dirs.len() > 1 {
+                tab.view = View::Dual;
+            }
+            self.tabs.push(tab);
+        }
+        self.finish();
+        std::mem::take(&mut self.effects)
+    }
+
+    /// What to save for the next session.
+    pub fn snapshot(&self) -> state::State {
+        state::State {
+            active_tab: self.tab,
+            marks: self
+                .marks
+                .iter()
+                .map(|(name, mark)| {
+                    let mark = state::Mark {
+                        dir: mark.dir.clone(),
+                        file: mark.file.clone().unwrap_or_default().into(),
+                    };
+                    (*name, mark)
+                })
+                .collect(),
+            tabs: self.tabs.iter().map(save_tab).collect(),
+        }
+    }
+
+    // --- What the screen needs -------------------------------------------
+
+    pub fn current_tab(&self) -> &Tab {
+        &self.tabs[self.tab]
+    }
+
+    pub fn pane(&self) -> &Pane {
+        let tab = self.current_tab();
+        &tab.panes[tab.active]
+    }
+
+    fn tab_mut(&mut self) -> &mut Tab {
+        &mut self.tabs[self.tab]
+    }
+
+    fn pane_mut(&mut self) -> &mut Pane {
+        let tab = self.tab_mut();
+        &mut tab.panes[tab.active]
+    }
+
+    pub fn layout(&self) -> Layout {
+        layout::compute(&self.layout_input())
+    }
+
+    fn layout_input(&self) -> layout::Input {
+        let tab = self.current_tab();
+        layout::Input {
+            size: self.size,
+            view: tab.view,
+            active: tab.active,
+            preview: tab.preview(),
+            ratio: self.config.miller,
+            split: match tab.view {
+                View::Miller => tab.miller_split,
+                View::Dual | View::Single => tab.dual_split,
+            },
+        }
+    }
+
+    pub fn mark(&self, name: char) -> Option<&Mark> {
+        self.marks
+            .get(&name)
+            .or_else(|| self.config_marks.get(&name))
+    }
+
+    /// Every mark, for the window that `'` opens.
+    pub fn marks(&self) -> BTreeMap<char, &Mark> {
+        self.config_marks
+            .iter()
+            .chain(&self.marks)
+            .map(|(name, mark)| (*name, mark))
+            .collect()
+    }
+
+    /// A path for people: with `~`, and without control characters.
+    pub fn display_path(&self, path: &Path) -> String {
+        let shown = match path.strip_prefix(&self.home) {
+            Ok(rest) if self.home != Path::new("/") => {
+                if rest.as_os_str().is_empty() {
+                    "~".into()
+                } else {
+                    format!("~/{}", rest.to_string_lossy())
+                }
+            }
+            _ => path.to_string_lossy().into_owned(),
+        };
+        crate::text::sanitize(&shown).into_owned()
+    }
+
+    // --- Input -----------------------------------------------------------
+
+    pub fn push_key(&mut self, key: Key) {
+        self.typeahead.push_back((key, false));
+    }
+
+    /// Keys typed after `l` belong to the directory being opened: they wait
+    /// for it, for as long as the caller is patient.
+    pub fn is_waiting(&self) -> bool {
+        !self.typeahead.is_empty() && self.pane().is_navigating()
+    }
+
+    /// Handles the next key. `None` when there is none, or when it must wait.
+    pub fn step(&mut self, patient: bool) -> Option<Vec<Effect>> {
+        if patient && self.is_waiting() {
+            return None;
+        }
+        let (key, noremap) = self.typeahead.pop_front()?;
+        self.show_hints = false;
+        self.notice = None;
+        match self.mode {
+            Mode::Normal | Mode::Visual => {
+                let mut outcomes = self.parser.feed(key, noremap);
+                // A binding ends where its keys end: nothing more is coming.
+                if noremap && !matches!(self.typeahead.front(), Some((_, true))) {
+                    outcomes.extend(self.parser.timeout());
+                }
+                self.run(outcomes);
+            }
+            Mode::Filter { .. } => self.filter_key(key),
+            Mode::Menu(_) => self.menu_key(key),
+        }
+        self.finish();
+        Some(std::mem::take(&mut self.effects))
+    }
+
+    /// `timeoutlen` passed without another key.
+    pub fn timeout(&mut self) -> Vec<Effect> {
+        self.show_hints = false;
+        let outcomes = self.parser.timeout();
+        self.run(outcomes);
+        self.finish();
+        std::mem::take(&mut self.effects)
+    }
+
+    pub fn resize(&mut self, size: (u16, u16)) -> Vec<Effect> {
+        self.size = size;
+        self.finish();
+        std::mem::take(&mut self.effects)
+    }
+
+    fn run(&mut self, outcomes: Vec<Outcome>) {
+        for outcome in outcomes {
+            match outcome {
+                Outcome::Action(action) => self.action(action),
+                Outcome::Expand(keys) => {
+                    for key in keys.into_iter().rev() {
+                        self.typeahead.push_front((key, true));
+                    }
+                }
+                Outcome::Ex { command, .. } => {
+                    self.later(3, &format!(":{command}"));
+                }
+                Outcome::Invalid(keys) => {
+                    self.warn(format!("«{keys}» no es una orden"));
+                }
+            }
+        }
+        // Actions may have changed the mode.
+        self.parser.set_mode(match self.mode {
+            Mode::Visual => MapMode::Visual,
+            _ => MapMode::Normal,
+        });
+    }
+
+    fn info(&mut self, text: impl Into<String>) {
+        self.notice = Some((Severity::Info, text.into()));
+    }
+
+    fn warn(&mut self, text: impl Into<String>) {
+        self.notice = Some((Severity::Warning, text.into()));
+    }
+
+    fn later(&mut self, phase: u8, what: &str) {
+        self.warn(format!("«{what}» llega en la fase {phase}"));
+    }
+
+    fn action(&mut self, action: Action) {
+        match action {
+            Action::Escape => {
+                if matches!(self.mode, Mode::Visual) {
+                    self.leave_visual();
+                } else {
+                    self.pane_mut().marked.clear();
+                }
+            }
+            Action::Move { motion, count } => self.move_cursor(motion, count),
+            Action::SetMark(name) => {
+                let pane = self.pane();
+                let mark = Mark {
+                    dir: pane.dir.clone(),
+                    file: pane.current().map(|e| e.name.clone()),
+                };
+                self.marks.insert(name, mark);
+                self.info(format!("marca {name} puesta"));
+            }
+            Action::Operate {
+                operator, target, ..
+            } => self.operate(operator, target),
+            Action::Run { command, count, .. } => self.command(command, count),
+        }
+    }
+
+    // --- Movement --------------------------------------------------------
+
+    /// Where a motion leads. The error is the message for the user.
+    fn resolve(&self, motion: Motion, count: Option<usize>, alone: bool) -> Result<usize, String> {
+        let pane = self.pane();
+        let last = pane.len().saturating_sub(1);
+        let n = count.unwrap_or(1);
+        let rows = self.layout().rows;
+        let down = |by: usize| pane.cursor.saturating_add(by).min(last);
+        Ok(match motion {
+            Motion::Down => down(n),
+            Motion::Up => pane.cursor.saturating_sub(n),
+            Motion::First => count.map_or(0, |n| (n - 1).min(last)),
+            Motion::Last => count.map_or(last, |n| (n - 1).min(last)),
+            Motion::HalfPageDown => down(n.saturating_mul((rows / 2).max(1))),
+            Motion::PageDown => down(n.saturating_mul(rows)),
+            Motion::PageUp => pane.cursor.saturating_sub(n.saturating_mul(rows)),
+            Motion::Find { c, backward } => self.find(c, backward, n, alone)?,
+            Motion::RepeatFind { reverse } => {
+                let (c, backward) = self.last_find.ok_or("no hay ningún f ni F que repetir")?;
+                self.find(c, backward != reverse, n, alone)?
+            }
+            Motion::SearchNext { reverse } => {
+                let key = if reverse { "N" } else { "n" };
+                return Err(format!("«{key}» repite :search, que llega en la fase 3"));
+            }
+            Motion::Mark(name) => {
+                let mark = self
+                    .mark(name)
+                    .ok_or_else(|| format!("la marca {name} no existe"))?;
+                if mark.dir != pane.dir {
+                    return Err(format!("la marca {name} está en otro directorio"));
+                }
+                match &mark.file {
+                    Some(file) => pane
+                        .find(file)
+                        .ok_or_else(|| format!("el fichero de la marca {name} no está"))?,
+                    None => pane.cursor,
+                }
+            }
+        })
+    }
+
+    /// `f` and `F` wrap around on their own, but not when they select.
+    fn find(&self, c: char, backward: bool, n: usize, wrap: bool) -> Result<usize, String> {
+        let pane = self.pane();
+        let matches: Vec<usize> = (0..pane.len())
+            .filter(|&i| {
+                pane.entry(i)
+                    .is_some_and(|e| e.name.to_string_lossy().starts_with(c))
+            })
+            .collect();
+        let missing = || format!("ningún nombre empieza por «{c}» en ese sentido");
+        if matches.is_empty() {
+            return Err(missing());
+        }
+        // Position in `matches` of the first one beyond the cursor.
+        let (ahead, start) = if backward {
+            let before = matches.partition_point(|&i| i < pane.cursor);
+            (before, before.wrapping_sub(1))
+        } else {
+            let first = matches.partition_point(|&i| i <= pane.cursor);
+            (matches.len() - first, first)
+        };
+        if !wrap && n > ahead {
+            return Err(missing());
+        }
+        let len = matches.len();
+        let step = (n - 1) % len;
+        let at = if backward {
+            // `start` wraps to the end when nothing lies before the cursor.
+            let start = if ahead == 0 { len - 1 } else { start };
+            (start + len - step) % len
+        } else {
+            (start + step) % len
+        };
+        Ok(matches[at])
+    }
+
+    fn move_cursor(&mut self, motion: Motion, count: Option<usize>) {
+        if let Motion::Find { c, backward } = motion {
+            self.last_find = Some((c, backward));
+        }
+        let visual = matches!(self.mode, Mode::Visual);
+        if let Motion::Mark(name) = motion
+            && !visual
+            && let Some(mark) = self.mark(name).cloned()
+            && mark.dir != self.pane().dir
+        {
+            let goal = mark.file.map_or(Goal::Remembered, Goal::Name);
+            self.navigate(mark.dir, goal);
+            return;
+        }
+        match self.resolve(motion, count, !visual) {
+            Ok(to) => {
+                let pane = self.pane_mut();
+                // Paging moves the window as well as the cursor.
+                match motion {
+                    Motion::PageDown | Motion::HalfPageDown => pane.top += to - pane.cursor,
+                    Motion::PageUp => pane.top = pane.top.saturating_sub(pane.cursor - to),
+                    _ => {}
+                }
+                pane.cursor = to;
+            }
+            Err(message) => self.warn(message),
+        }
+    }
+
+    fn navigate(&mut self, dir: PathBuf, goal: Goal) {
+        let active = self.current_tab().active;
+        self.request(
+            self.tab,
+            active,
+            Pending {
+                id: 0,
+                dir,
+                goal,
+                history: None,
+                climb: false,
+            },
+        );
+    }
+
+    fn request(&mut self, tab: usize, pane: usize, mut pending: Pending) {
+        pending.id = self.fresh_id();
+        let pane = &mut self.tabs[tab].panes[pane];
+        self.effects.push(Effect::List {
+            id: pending.id,
+            dir: pending.dir.clone(),
+            sort: pane.sort,
+        });
+        pane.pending = Some(pending);
+        pane.stale = false;
+    }
+
+    fn fresh_id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn go_to_parent(&mut self, count: usize) {
+        let dir = &self.pane().dir;
+        // `ancestors` starts with the directory itself.
+        let chain: Vec<&Path> = dir.ancestors().take(count.saturating_add(1)).collect();
+        if chain.len() < 2 {
+            return;
+        }
+        let target = chain[chain.len() - 1].to_path_buf();
+        let child = chain[chain.len() - 2].file_name().unwrap_or_default();
+        let goal = Goal::Name(child.to_os_string());
+        self.navigate(target, goal);
+    }
+
+    fn open_current(&mut self) {
+        let pane = self.pane();
+        let (Some(entry), Some(path)) = (pane.current(), pane.current_path()) else {
+            return;
+        };
+        if entry.is_dir() {
+            // Joining the name of a link keeps its path, as `cd` does.
+            self.navigate(path, Goal::Remembered);
+            return;
+        }
+        let kind = match &entry.link {
+            Some(link) => link.kind,
+            None => Some(entry.kind),
+        };
+        match kind {
+            Some(Kind::File | Kind::Unknown) => self.effects.push(Effect::Open(path)),
+            None => self.warn("el enlace está roto"),
+            Some(_) => self.warn("no es un fichero normal: no se abre"),
+        }
+    }
+
+    fn history(&mut self, steps: usize, back: bool) {
+        match self.pane().history.peek(steps, back) {
+            Some((at, dir)) => {
+                let active = self.current_tab().active;
+                self.request(
+                    self.tab,
+                    active,
+                    Pending {
+                        id: 0,
+                        dir,
+                        goal: Goal::Remembered,
+                        history: Some(at),
+                        climb: false,
+                    },
+                );
+            }
+            None => self.warn("no hay más historial"),
+        }
+    }
+
+    // --- Commands --------------------------------------------------------
+
+    fn operate(&mut self, operator: Operator, target: Target) {
+        let pane = self.pane();
+        let ends = match target {
+            Target::Motion(motion, count) => match self.resolve(motion, count, false) {
+                Ok(to) => (pane.cursor.min(to), pane.cursor.max(to)),
+                Err(message) => return self.warn(message),
+            },
+            Target::Lines(n) => {
+                let last = pane.len().saturating_sub(1);
+                let to = pane.cursor.saturating_add(n - 1).min(last);
+                (pane.cursor, to)
+            }
+            Target::Selection => pane.selection().unwrap_or((pane.cursor, pane.cursor)),
+        };
+        let count = if pane.is_empty() {
+            0
+        } else {
+            ends.1 - ends.0 + 1
+        };
+        if matches!(self.mode, Mode::Visual) {
+            self.leave_visual();
+        }
+        let verb = match operator {
+            Operator::Delete => "cortar",
+            Operator::Yank => "copiar",
+            Operator::DeleteForever => "borrar para siempre",
+        };
+        let files = if count == 1 { "fichero" } else { "ficheros" };
+        self.warn(format!(
+            "{verb} {count} {files} llega en la fase 2: no se ha tocado nada"
+        ));
+    }
+
+    fn command(&mut self, command: Command, count: Option<usize>) {
+        let n = count.unwrap_or(1);
+        match command {
+            // The parser turns these into other actions.
+            Command::Operator(_) | Command::Motion(_) | Command::Char(_) => {}
+            Command::Parent => self.go_to_parent(n),
+            Command::Open => self.open_current(),
+            Command::ScrollTop => {
+                let pane = self.pane_mut();
+                pane.top = pane.cursor;
+            }
+            Command::ScrollMiddle => {
+                let rows = self.layout().rows;
+                let pane = self.pane_mut();
+                pane.top = pane.cursor.saturating_sub(rows / 2);
+            }
+            Command::ScrollBottom => {
+                let rows = self.layout().rows;
+                let pane = self.pane_mut();
+                pane.top = (pane.cursor + 1).saturating_sub(rows);
+            }
+            Command::HistoryBack => self.history(n, true),
+            Command::HistoryForward => self.history(n, false),
+            Command::Visual => {
+                if matches!(self.mode, Mode::Visual) {
+                    self.leave_visual();
+                } else if !self.pane().is_empty() {
+                    let pane = self.pane_mut();
+                    pane.anchor = Some(pane.cursor);
+                    self.mode = Mode::Visual;
+                }
+            }
+            Command::ReselectVisual => self.reselect(),
+            Command::ToggleMark => self.toggle_mark(),
+            Command::ToggleHidden => {
+                self.pane_mut()
+                    .update_filter(|p| p.show_hidden = !p.show_hidden);
+            }
+            Command::Filter => {
+                let line = LineEdit::new(self.pane().filter.text());
+                self.mode = Mode::Filter { line };
+            }
+            Command::OtherPane => self.focus(1 - self.current_tab().active),
+            Command::PaneLeft => self.focus(0),
+            Command::PaneRight => self.focus(1),
+            Command::SwapPanes => self.tab_mut().panes.swap(0, 1),
+            Command::OnlyPane => {
+                let tab = self.tab_mut();
+                tab.view = View::Single;
+                tab.quick_preview = false;
+            }
+            Command::TwoPanes | Command::ViewDual => {
+                let tab = self.tab_mut();
+                tab.view = View::Dual;
+                tab.quick_preview = false;
+            }
+            Command::ViewMiller => self.tab_mut().view = View::Miller,
+            Command::SplitLeft => self.move_split(n, -5),
+            Command::SplitRight => self.move_split(n, 5),
+            Command::TabNew => {
+                let mut tab = self.current_tab().clone();
+                tab.panes = [tab.panes[0].duplicate(), tab.panes[1].duplicate()];
+                self.tab += 1;
+                self.tabs.insert(self.tab, tab);
+            }
+            Command::TabClose => {
+                if self.tabs.len() == 1 {
+                    self.effects.push(Effect::Quit { save: true });
+                } else {
+                    self.tabs.remove(self.tab);
+                    self.tab = self.tab.min(self.tabs.len() - 1);
+                }
+            }
+            Command::TabPrevious => {
+                let len = self.tabs.len();
+                self.tab = (self.tab + len - n % len) % len;
+            }
+            Command::TabNext => self.tab = (self.tab + n % self.tabs.len()) % self.tabs.len(),
+            Command::TogglePreview => {
+                let tab = self.tab_mut();
+                match tab.view {
+                    View::Miller => tab.miller_preview = !tab.miller_preview,
+                    View::Dual | View::Single => tab.quick_preview = !tab.quick_preview,
+                }
+            }
+            Command::SyncOther => {
+                let pane = self.pane();
+                let dir = pane.dir.clone();
+                let goal = pane.current().map(|e| Goal::Name(e.name.clone()));
+                self.sync(dir, goal.unwrap_or(Goal::Remembered));
+            }
+            Command::SyncOtherToCursor => self.sync_to_cursor(),
+            Command::SyncOtherAndFocus => {
+                self.sync_to_cursor();
+                self.focus(1 - self.current_tab().active);
+            }
+            Command::Shell => {
+                let dir = self.pane().dir.clone();
+                self.effects.push(Effect::Shell(dir));
+            }
+            Command::Terminal => {
+                let dir = self.pane().dir.clone();
+                self.effects.push(Effect::Terminal(dir));
+            }
+            Command::SortMenu => {
+                let sort = self.pane().sort;
+                let cursor = SortKey::ALL.iter().position(|k| *k == sort.key);
+                self.mode = Mode::Menu(SortMenu {
+                    cursor: cursor.unwrap_or(0),
+                    sort,
+                });
+            }
+            Command::DirSize => {
+                let pane = self.pane();
+                let dir = match pane.current() {
+                    Some(e) if e.kind == Kind::Dir => pane.dir.join(&e.name),
+                    _ => pane.dir.clone(),
+                };
+                self.info(format!(
+                    "calculando el tamaño de {}…",
+                    self.display_path(&dir)
+                ));
+                self.effects.push(Effect::DirSize(dir));
+            }
+            Command::EditConfig => self.effects.push(Effect::EditConfig),
+            Command::ToggleWrap => {
+                self.wrap = !self.wrap;
+                self.info(if self.wrap {
+                    "ajuste de línea activado"
+                } else {
+                    "ajuste de línea desactivado"
+                });
+            }
+            Command::ViewFile | Command::EditFile => {
+                let pane = self.pane();
+                if let (Some(entry), Some(path)) = (pane.current(), pane.current_path()) {
+                    let kind = entry.link.as_ref().map_or(Some(entry.kind), |l| l.kind);
+                    if kind == Some(Kind::File) {
+                        self.effects.push(match command {
+                            Command::ViewFile => Effect::Page(path),
+                            _ => Effect::Edit(path),
+                        });
+                    } else {
+                        self.warn("no es un fichero normal");
+                    }
+                }
+            }
+            Command::QuitSave => self.effects.push(Effect::Quit { save: true }),
+            Command::QuitDiscard => self.effects.push(Effect::Quit { save: false }),
+            Command::Suspend => self.effects.push(Effect::Suspend),
+            Command::OpenBackground => self.later(3, "gb"),
+            Command::FuzzyFind => self.later(3, "/"),
+            Command::CommandLine => self.later(3, ":"),
+            Command::Put => self.later(2, "pegar"),
+            Command::PutMove => self.later(2, "mover aquí"),
+            Command::LinkAbsolute | Command::LinkRelative => self.later(2, "pegar como enlace"),
+            Command::Undo => self.later(2, "deshacer"),
+            Command::Redo => self.later(2, "rehacer"),
+            Command::Repeat => self.later(2, "repetir"),
+            Command::RenameEnd
+            | Command::RenameStart
+            | Command::RenameEmpty
+            | Command::RenameStem => self.later(2, "renombrar"),
+            Command::PaneJobs => self.later(2, "panel de operaciones"),
+            Command::YankPath | Command::YankDir => self.later(2, "portapapeles"),
+            Command::CopyToOther => self.later(2, "copiar al otro panel"),
+            Command::MoveToOther => self.later(2, "mover al otro panel"),
+            Command::MakeDir => self.later(2, "crear directorio"),
+            Command::TrashFile => self.later(2, "borrar a la papelera"),
+        }
+    }
+
+    fn leave_visual(&mut self) {
+        let pane = self.pane_mut();
+        if let Some(anchor) = pane.anchor.take() {
+            let name = |i: usize| pane.entry(i).map(|e| e.name.clone());
+            pane.last_visual = name(anchor).zip(name(pane.cursor));
+        }
+        self.mode = Mode::Normal;
+    }
+
+    fn reselect(&mut self) {
+        let pane = self.pane();
+        let ends = pane
+            .last_visual
+            .as_ref()
+            .and_then(|(a, c)| pane.find(a).zip(pane.find(c)));
+        match ends {
+            Some((anchor, cursor)) => {
+                let pane = self.pane_mut();
+                pane.anchor = Some(anchor);
+                pane.cursor = cursor;
+                self.mode = Mode::Visual;
+            }
+            None => self.warn("no hay ninguna selección anterior"),
+        }
+    }
+
+    fn toggle_mark(&mut self) {
+        let pane = self.pane_mut();
+        let (from, to) = pane.selection().unwrap_or((pane.cursor, pane.cursor));
+        let names: Vec<OsString> = (from..=to)
+            .filter_map(|i| pane.entry(i))
+            .map(|e| e.name.clone())
+            .collect();
+        for name in names {
+            if !pane.marked.remove(&name) {
+                pane.marked.insert(name);
+            }
+        }
+        if matches!(self.mode, Mode::Visual) {
+            self.leave_visual();
+        }
+    }
+
+    fn focus(&mut self, pane: usize) {
+        self.tab_mut().active = pane;
+    }
+
+    fn sync(&mut self, dir: PathBuf, goal: Goal) {
+        let other = 1 - self.current_tab().active;
+        self.request(
+            self.tab,
+            other,
+            Pending {
+                id: 0,
+                dir,
+                goal,
+                history: None,
+                climb: false,
+            },
+        );
+    }
+
+    /// A file stands for the directory it is in.
+    fn sync_to_cursor(&mut self) {
+        let pane = self.pane();
+        match (pane.current(), pane.current_path()) {
+            (Some(e), Some(path)) if e.is_dir() => self.sync(path, Goal::Remembered),
+            (Some(e), _) => {
+                let goal = Goal::Name(e.name.clone());
+                self.sync(pane.dir.clone(), goal);
+            }
+            _ => self.sync(pane.dir.clone(), Goal::Remembered),
+        }
+    }
+
+    fn move_split(&mut self, n: usize, by: i32) {
+        let mut input = self.layout_input();
+        let far = i32::from(u16::MAX);
+        let by = i32::try_from(n).unwrap_or(far).min(far) * by;
+        input.split = input.split.saturating_add(by);
+        let split = layout::clamp_split(&input);
+        let tab = self.tab_mut();
+        match tab.view {
+            View::Miller => tab.miller_split = split,
+            View::Dual | View::Single => tab.dual_split = split,
+        }
+    }
+
+    // --- Other modes -----------------------------------------------------
+
+    fn filter_key(&mut self, key: Key) {
+        let Mode::Filter { line } = &mut self.mode else {
+            return;
+        };
+        match line.feed(key) {
+            LineOutcome::Changed => {
+                let filter = Filter::new(line.text());
+                self.pane_mut().update_filter(|p| p.filter = filter);
+            }
+            LineOutcome::Accept => self.mode = Mode::Normal,
+            LineOutcome::Cancel => {
+                self.mode = Mode::Normal;
+                self.pane_mut()
+                    .update_filter(|p| p.filter = Filter::default());
+            }
+            LineOutcome::Moved | LineOutcome::Ignored => {}
+        }
+    }
+
+    fn menu_key(&mut self, key: Key) {
+        let Mode::Menu(menu) = &mut self.mode else {
+            return;
+        };
+        let last = SortKey::ALL.len() - 1;
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => menu.cursor = (menu.cursor + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => menu.cursor = menu.cursor.saturating_sub(1),
+            KeyCode::Char('g') | KeyCode::Home => menu.cursor = 0,
+            KeyCode::Char('G') | KeyCode::End => menu.cursor = last,
+            KeyCode::Char('r') => menu.sort.reverse = !menu.sort.reverse,
+            KeyCode::Enter | KeyCode::Char('l') => {
+                let sort = Sort {
+                    key: SortKey::ALL[menu.cursor],
+                    reverse: menu.sort.reverse,
+                };
+                self.mode = Mode::Normal;
+                let pane = self.pane_mut();
+                if pane.sort != sort {
+                    pane.sort = sort;
+                    self.refresh(self.tab, self.current_tab().active);
+                }
+            }
+            KeyCode::Esc | KeyCode::Char('q' | 'S') => self.mode = Mode::Normal,
+            KeyCode::Char('c') if key.ctrl => self.mode = Mode::Normal,
+            _ => {}
+        }
+    }
+
+    // --- Messages --------------------------------------------------------
+
+    pub fn message(&mut self, message: Message) -> Vec<Effect> {
+        match message {
+            Message::Listed { id, result } => self.listed(id, result),
+            Message::FsInfo { dir, info } => {
+                for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+                    if pane.dir == dir {
+                        pane.info = Some(info.clone());
+                    }
+                }
+            }
+            Message::Previewed(preview) => {
+                // A late answer may be for a file already left behind.
+                if self
+                    .previewed
+                    .as_ref()
+                    .is_some_and(|r| r.path == preview.path)
+                {
+                    self.preview = Some(preview);
+                }
+            }
+            Message::DirSize { dir, result } => match result {
+                Ok(size) => {
+                    let text = crate::text::human_size(size);
+                    self.info(format!("{}: {text}", self.display_path(&dir)));
+                    self.dir_sizes.insert(dir, size);
+                }
+                Err(e) => {
+                    let text = format!("{}: {e}", self.display_path(&dir));
+                    self.notice = Some((Severity::Error, text));
+                }
+            },
+            Message::DirChanged(dir) => {
+                for t in 0..self.tabs.len() {
+                    for p in 0..2 {
+                        let pane = &mut self.tabs[t].panes[p];
+                        if pane.pending.as_ref().is_some_and(|w| w.dir == dir) {
+                            pane.stale = true;
+                        } else if pane.dir == dir
+                            && pane.pending.is_none()
+                            && pane.listing.is_some()
+                        {
+                            self.refresh(t, p);
+                        }
+                        let pane = &mut self.tabs[t].panes[p];
+                        if pane.dir.parent() == Some(&dir) {
+                            // Asked for again if it is on the screen.
+                            pane.parent_pending = None;
+                            if t == self.tab {
+                                self.request_parent(t, p);
+                            }
+                        }
+                    }
+                }
+                // The tree of a directory under the cursor.
+                if self.previewed.as_ref().is_some_and(|r| r.path == dir) {
+                    self.previewed = None;
+                }
+            }
+            Message::Users(users) => self.users = users,
+            Message::Config(loaded) => {
+                self.configure(*loaded);
+                if self.notice.is_none() {
+                    self.info("configuración recargada");
+                }
+            }
+            Message::Notice(severity, text) => self.notice = Some((severity, text)),
+        }
+        self.finish();
+        std::mem::take(&mut self.effects)
+    }
+
+    fn configure(&mut self, loaded: Loaded) {
+        let changed_view = loaded.config.view != self.config.view;
+        self.config = loaded.config;
+        self.theme = loaded.theme;
+        self.parser
+            .set_keymaps(self.config.normal.clone(), self.config.visual.clone());
+        self.config_marks = self
+            .config
+            .marks
+            .iter()
+            .map(|(name, dir)| {
+                // `~/bin/` and `~/bin` are the same place.
+                let dir = dir.components().collect();
+                (*name, Mark { dir, file: None })
+            })
+            .collect();
+        if changed_view && !self.tabs.is_empty() {
+            self.tab_mut().view = self.config.view;
+        }
+        if let Some(first) = loaded.diagnostics.first() {
+            let more = loaded.diagnostics.len() - 1;
+            let mut text = self.describe(first);
+            if more > 0 {
+                text.push_str(&format!(" (y {more} más)"));
+            }
+            self.notice = Some((Severity::Error, text));
+        }
+    }
+
+    fn describe(&self, d: &Diagnostic) -> String {
+        let line = d.line.map(|l| format!(":{l}")).unwrap_or_default();
+        format!("{}{line}: {}", self.display_path(&d.file), d.message)
+    }
+
+    fn refresh(&mut self, tab: usize, pane: usize) {
+        let dir = self.tabs[tab].panes[pane].dir.clone();
+        self.request(
+            tab,
+            pane,
+            Pending {
+                id: 0,
+                dir,
+                goal: Goal::Refresh,
+                history: None,
+                climb: true,
+            },
+        );
+    }
+
+    fn listed(&mut self, id: u64, result: Result<Arc<Listing>, String>) {
+        let matches = |p: &Pane| p.pending.as_ref().is_some_and(|w| w.id == id);
+        for t in 0..self.tabs.len() {
+            for p in 0..2 {
+                let pane = &mut self.tabs[t].panes[p];
+                if pane.parent_pending.as_ref().is_some_and(|(i, _)| *i == id) {
+                    pane.parent_pending = None;
+                    // An unreadable parent is shown empty, not asked for again.
+                    if let Some(dir) = pane.dir.parent().map(Path::to_path_buf) {
+                        pane.parent = Some(result.clone().unwrap_or_else(|_| {
+                            Arc::new(Listing {
+                                dir,
+                                entries: Vec::new(),
+                                sort: Sort::default(),
+                            })
+                        }));
+                    }
+                    return;
+                }
+                if !matches(pane) {
+                    continue;
+                }
+                let pending = pane.pending.take().expect("checked above");
+                match result {
+                    Ok(listing) => {
+                        let stale = std::mem::take(&mut pane.stale) || listing.sort != pane.sort;
+                        let sort = pane.sort;
+                        let left = pane.dir != pending.dir;
+                        let dir = pending.dir.clone();
+                        pane.accept(listing, pending);
+                        pane.sort = sort;
+                        if left && (t, p) == (self.tab, self.current_tab().active) {
+                            // What was being done belonged to the old place.
+                            self.mode = Mode::Normal;
+                            self.parser.set_mode(MapMode::Normal);
+                        }
+                        self.effects.push(Effect::FsInfo(dir));
+                        if stale {
+                            self.refresh(t, p);
+                        }
+                    }
+                    Err(e) => self.list_failed(t, p, pending, &e),
+                }
+                return;
+            }
+        }
+    }
+
+    fn list_failed(&mut self, tab: usize, pane: usize, pending: Pending, error: &str) {
+        let text = format!("{}: {error}", self.display_path(&pending.dir));
+        self.notice = Some((Severity::Error, text));
+        let never_listed = self.tabs[tab].panes[pane].listing.is_none();
+        if !pending.climb && !never_listed {
+            return;
+        }
+        if let Some(parent) = pending.dir.parent() {
+            let name = pending.dir.file_name().unwrap_or_default().to_os_string();
+            self.request(
+                tab,
+                pane,
+                Pending {
+                    id: 0,
+                    dir: parent.to_path_buf(),
+                    goal: Goal::Name(name),
+                    history: None,
+                    climb: true,
+                },
+            );
+        } else {
+            // Not even `/` can be read: show it empty.
+            let listing = Listing {
+                dir: pending.dir.clone(),
+                entries: Vec::new(),
+                sort: self.tabs[tab].panes[pane].sort,
+            };
+            self.tabs[tab].panes[pane].accept(Arc::new(listing), pending);
+        }
+    }
+
+    // --- After every change ----------------------------------------------
+
+    fn request_parent(&mut self, tab: usize, pane: usize) {
+        let Some(dir) = self.tabs[tab].panes[pane]
+            .dir
+            .parent()
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        let id = self.fresh_id();
+        self.tabs[tab].panes[pane].parent_pending = Some((id, dir.clone()));
+        self.effects.push(Effect::List {
+            id,
+            dir,
+            sort: Sort::default(),
+        });
+    }
+
+    /// Keeps cursors on screen and asks for whatever the screen lacks.
+    fn finish(&mut self) {
+        let layout = self.layout();
+        let scrolloff = self.config.scrolloff;
+        let tab = self.tab;
+        let mut watch = Vec::new();
+        for &(p, _) in &layout.panes {
+            let pane = &mut self.tabs[tab].panes[p];
+            pane.scroll(layout.rows, scrolloff);
+            if pane.listing.is_some() && pane.pending.is_none() && !self.shown.contains(&(tab, p)) {
+                // Nobody watched it while it was hidden.
+                self.refresh(tab, p);
+            }
+            let pane = &self.tabs[tab].panes[p];
+            if pane.listing.is_none() && pane.pending.is_none() {
+                let dir = pane.dir.clone();
+                self.request(
+                    tab,
+                    p,
+                    Pending {
+                        id: 0,
+                        dir,
+                        goal: Goal::Remembered,
+                        history: None,
+                        climb: true,
+                    },
+                );
+            }
+            let pane = &self.tabs[tab].panes[p];
+            watch.push(pane.dir.clone());
+            // Watched before it is read, so that no change is missed.
+            watch.extend(pane.pending.as_ref().map(|w| w.dir.clone()));
+        }
+        self.shown = layout.panes.iter().map(|(p, _)| (tab, *p)).collect();
+        if layout.parent.is_some() {
+            let active = self.current_tab().active;
+            let pane = &self.tabs[tab].panes[active];
+            if let Some(dir) = pane.dir.parent().filter(|_| pane.listing.is_some()) {
+                watch.push(dir.to_path_buf());
+                let have = pane.parent.as_ref().is_some_and(|l| l.dir == dir);
+                let asked = pane.parent_pending.as_ref().is_some_and(|(_, d)| d == dir);
+                if !have && !asked {
+                    self.request_parent(tab, active);
+                }
+            }
+        }
+        self.update_preview(&layout, &mut watch);
+        watch.sort();
+        watch.dedup();
+        if watch != self.watched {
+            self.watched.clone_from(&watch);
+            self.effects.push(Effect::Watch(watch));
+        }
+    }
+
+    fn update_preview(&mut self, layout: &Layout, watch: &mut Vec<PathBuf>) {
+        let pane = self.pane();
+        let wanted = layout.preview.and_then(|_| {
+            Some(Request {
+                path: pane.current_path()?,
+                entry: pane.current()?.clone(),
+                height: layout.rows,
+                show_hidden: pane.show_hidden,
+            })
+        });
+        if let Some(request) = wanted.as_ref().filter(|r| r.entry.is_dir()) {
+            watch.push(request.path.clone());
+        }
+        if wanted == self.previewed {
+            return;
+        }
+        match &wanted {
+            Some(request) => self.effects.push(Effect::Preview(request.clone())),
+            None => {
+                self.preview = None;
+                self.effects.push(Effect::CancelPreview);
+            }
+        }
+        self.previewed = wanted;
+    }
+
+    /// Something ran in the foreground and may have changed anything.
+    pub fn returned(&mut self) -> Vec<Effect> {
+        for (p, _) in self.layout().panes {
+            if self.current_tab().panes[p].pending.is_none() {
+                self.refresh(self.tab, p);
+            }
+        }
+        self.finish();
+        std::mem::take(&mut self.effects)
+    }
+
+    /// The window that explains a pending prefix: keys and descriptions.
+    pub fn hints(&self) -> Vec<(String, String)> {
+        if !self.parser.wants_hints() {
+            return Vec::new();
+        }
+        if self.parser.awaiting_char() == Some(CharCommand::GoToMark) {
+            let marks = self.marks();
+            if !marks.is_empty() {
+                return marks
+                    .into_iter()
+                    .map(|(name, mark)| {
+                        let path = match &mark.file {
+                            Some(file) => mark.dir.join(file),
+                            None => mark.dir.clone(),
+                        };
+                        (name.to_string(), self.display_path(&path))
+                    })
+                    .collect();
+            }
+        }
+        self.parser.continuations()
+    }
+
+    /// Name of the first component of a tab, for the tab bar.
+    pub fn tab_title(&self, tab: usize) -> String {
+        let tab = &self.tabs[tab];
+        let dir = &tab.panes[tab.active].dir;
+        if *dir == self.home {
+            return "~".into();
+        }
+        match dir.file_name() {
+            Some(name) => crate::text::display_name(name),
+            None => "/".into(),
+        }
+    }
+
+    /// Text typed so far in the filter, split at the cursor.
+    pub fn filter_line(&self) -> Option<(&str, &str)> {
+        match &self.mode {
+            Mode::Filter { line } => Some((line.before_cursor(), line.after_cursor())),
+            _ => None,
+        }
+    }
+}
+
+fn save_tab(tab: &Tab) -> TabState {
+    TabState {
+        view: match tab.view {
+            View::Miller => "miller",
+            View::Dual => "dual",
+            View::Single => "single",
+        }
+        .into(),
+        active_pane: tab.active,
+        miller_preview: tab.miller_preview,
+        quick_preview: tab.quick_preview,
+        panes: tab
+            .panes
+            .iter()
+            .map(|pane| PaneState {
+                dir: pane.dir.clone(),
+                cursor: pane.current().map(|e| (&e.name).into()).unwrap_or_default(),
+                sort: pane.sort.key.id().into(),
+                reverse: pane.sort.reverse,
+                hidden: pane.show_hidden,
+                history_at: pane.history.position(),
+                history: pane.history.dirs().to_vec(),
+            })
+            .collect(),
+    }
+}
+
+/// `None` when the saved tab makes no sense.
+fn restore_tab(saved: &TabState) -> Option<Tab> {
+    let pane = |s: &PaneState| {
+        if !s.dir.is_absolute() {
+            return None;
+        }
+        let mut pane = Pane::new(s.dir.clone());
+        pane.sort = Sort {
+            key: SortKey::from_id(&s.sort).unwrap_or(SortKey::Name),
+            reverse: s.reverse,
+        };
+        pane.show_hidden = s.hidden;
+        pane.history = History::new(s.history.clone(), s.history_at);
+        if !s.cursor.as_os_str().is_empty() {
+            pane.remember(s.dir.clone(), s.cursor.clone().into_os_string());
+        }
+        Some(pane)
+    };
+    let [first, second] = saved.panes.as_slice() else {
+        return None;
+    };
+    let mut tab = Tab::new(
+        [pane(first)?, pane(second)?],
+        match saved.view.as_str() {
+            "dual" => View::Dual,
+            "single" => View::Single,
+            _ => View::Miller,
+        },
+    );
+    tab.active = saved.active_pane.min(1);
+    tab.miller_preview = saved.miller_preview;
+    tab.quick_preview = saved.quick_preview;
+    Some(tab)
+}

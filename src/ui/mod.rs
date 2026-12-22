@@ -1,0 +1,328 @@
+//! Draws the state. It never changes it.
+
+mod icons;
+mod list;
+mod palette;
+mod popup;
+mod preview;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Widget};
+
+use crate::config::Icons;
+use crate::core::{Mode, Severity, State, layout};
+use crate::fs::Entry;
+use crate::text;
+pub use palette::{Depth, Palette};
+
+/// What the terminal and the system decide about the drawing.
+pub struct Screen {
+    pub depth: Depth,
+    pub zone: TimeZone,
+}
+
+struct Context<'a> {
+    state: &'a State,
+    palette: Palette<'a>,
+    zone: &'a TimeZone,
+}
+
+impl Context<'_> {
+    fn time(&self, entry: &Entry) -> String {
+        Timestamp::new(entry.mtime.0, entry.mtime.1 as i32)
+            .ok()
+            .and_then(|t| {
+                let time = t.to_zoned_datetime(self.zone.clone());
+                jiff::fmt::strtime::format(&self.state.config.time_format, &time).ok()
+            })
+            .unwrap_or_else(|| "?".into())
+    }
+
+    /// The icon with the space after it, and the color of the name.
+    fn look(&self, entry: &Entry) -> (String, Style) {
+        let (icon, color) = icons::look(entry, self.state.config.icons, self.palette.theme);
+        let icon = icon.map_or(String::new(), |c| format!("{c} "));
+        (icon, self.palette.fg(color))
+    }
+
+    fn icon_width(&self) -> usize {
+        if self.state.config.icons == Icons::None {
+            0
+        } else {
+            2
+        }
+    }
+}
+
+fn rect(r: layout::Rect) -> Rect {
+    Rect::new(r.x, r.y, r.width, r.height)
+}
+
+pub fn draw(frame: &mut Frame, state: &State, screen: &Screen) {
+    let context = Context {
+        state,
+        palette: Palette::new(&state.theme, screen.depth),
+        zone: &screen.zone,
+    };
+    let area = frame.area();
+    let cursor = render(frame.buffer_mut(), area, &context);
+    if let Some(position) = cursor {
+        frame.set_cursor_position(position);
+    }
+}
+
+fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
+    let state = cx.state;
+    buffer.set_style(area, cx.palette.base());
+    // The size the state knows may lag behind the real one by an event.
+    let layout = state.layout();
+    let fits = state.size.0 <= area.width && state.size.1 <= area.height;
+    if layout.too_small || !fits {
+        let text = format!(
+            "Terminal pequeña: hacen falta {}×{}",
+            layout::MIN_WIDTH,
+            layout::MIN_HEIGHT
+        );
+        let text = text::truncate_end(&text, usize::from(area.width));
+        if area.height > 0 {
+            buffer.set_string(area.x, area.y, &text, Style::new());
+        }
+        return None;
+    }
+
+    tab_bar(buffer, area, cx);
+    if let Some(r) = layout.parent {
+        list::parent(buffer, rect(r), cx);
+    }
+    let tab = state.current_tab();
+    for (i, r) in &layout.panes {
+        list::pane(buffer, rect(*r), &tab.panes[*i], *i == tab.active, cx);
+    }
+    if let Some(r) = layout.preview {
+        preview::render(buffer, rect(r), cx);
+    }
+    status(buffer, Rect::new(0, area.height - 2, area.width, 1), cx);
+    let cursor = message(buffer, Rect::new(0, area.height - 1, area.width, 1), cx);
+
+    if state.show_hints {
+        popup::hints(buffer, area, cx);
+    }
+    if let Mode::Menu(menu) = &state.mode {
+        popup::sort(buffer, area, menu, cx);
+    }
+    cursor
+}
+
+fn framed(buffer: &mut Buffer, area: Rect, title: &str, active: bool, cx: &Context) -> Rect {
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(cx.palette.frame(active));
+    let inner = block.inner(area);
+    block.render(area, buffer);
+    let room = usize::from(area.width.saturating_sub(4));
+    if room > 0 && !title.is_empty() {
+        let style = if active {
+            cx.palette.frame(true).add_modifier(Modifier::BOLD)
+        } else {
+            cx.palette.secondary()
+        };
+        buffer.set_string(area.x + 1, area.y, format!(" {title} "), style);
+    }
+    inner
+}
+
+fn title_room(area: Rect) -> usize {
+    usize::from(area.width.saturating_sub(4))
+}
+
+fn tab_bar(buffer: &mut Buffer, area: Rect, cx: &Context) {
+    let state = cx.state;
+    let mut right = String::new();
+    if let Some(info) = &state.pane().info {
+        right = format!(
+            "{} · {} libres ",
+            text::sanitize(&info.kind),
+            decimal_size(info.free)
+        );
+    }
+    let labels: Vec<String> = (0..state.tabs.len())
+        .map(|i| {
+            let title = state.tab_title(i);
+            let title = text::truncate_end(&title, 24);
+            if i == state.tab {
+                format!("[{} {title}]", i + 1)
+            } else {
+                format!(" {} {title} ", i + 1)
+            }
+        })
+        .collect();
+    let width = usize::from(area.width);
+    if state.tabs.len() > 1 && text::width(&right) > width / 3 {
+        right.clear();
+    }
+    let room = width - text::width(&right).min(width) - 1;
+    // Leave out tabs on the left until the current one fits.
+    let until = |from: usize| -> usize {
+        labels[from..=state.tab]
+            .iter()
+            .map(|l| text::width(l) + 1)
+            .sum()
+    };
+    let mut first = 0;
+    while first < state.tab && until(first) > room {
+        first += 1;
+    }
+    let mut x = 1;
+    for (i, label) in labels.iter().enumerate().skip(first) {
+        let left = room.saturating_sub(x);
+        if left < 4 {
+            break;
+        }
+        let label = text::truncate_end(label, left);
+        let style = if i == state.tab {
+            cx.palette.frame(true).add_modifier(Modifier::BOLD)
+        } else {
+            cx.palette.secondary()
+        };
+        buffer.set_string(area.x + x as u16, area.y, &label, style);
+        x += text::width(&label) + 1;
+    }
+    let at = width - text::width(&right).min(width);
+    buffer.set_string(area.x + at as u16, area.y, &right, cx.palette.secondary());
+}
+
+/// Disk space, in powers of 1000 as disks are sold.
+fn decimal_size(bytes: u64) -> String {
+    let units = ["B", "kB", "MB", "GB", "TB", "PB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 999.5 && unit + 1 < units.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if value < 10.0 && unit > 0 {
+        format!("{value:.1} {}", units[unit])
+    } else {
+        format!("{value:.0} {}", units[unit])
+    }
+}
+
+fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
+    let state = cx.state;
+    let theme = cx.palette.theme;
+    let pane = state.pane();
+    buffer.set_style(area, cx.palette.bar());
+    let (mode, color) = match &state.mode {
+        Mode::Normal => ("NORMAL", theme.mode_normal),
+        Mode::Visual => ("VISUAL", theme.mode_visual),
+        Mode::Filter { .. } => ("FILTRO", theme.mode_search),
+        Mode::Menu(_) => ("MENÚ", theme.mode_search),
+    };
+
+    let mut right = String::new();
+    if pane.is_navigating() {
+        right.push_str("cargando…  ");
+    }
+    if let Some((a, b)) = pane.selection() {
+        right.push_str(&format!("{} seleccionados  ", b - a + 1));
+    }
+    if !pane.marked.is_empty() {
+        right.push_str(&format!("{} marcados  ", pane.marked.len()));
+    }
+    if !pane.filter.is_empty() {
+        let filter = text::sanitize(pane.filter.text());
+        right.push_str(&format!("={}  ", text::truncate_end(&filter, 20)));
+    }
+    let position = if pane.is_empty() { 0 } else { pane.cursor + 1 };
+    let arrow = if pane.sort.reverse { '↓' } else { '↑' };
+    right.push_str(&format!(
+        "{position}/{}  {} {arrow} ",
+        pane.len(),
+        pane.sort.key.label()
+    ));
+
+    let width = usize::from(area.width);
+    let badge = format!(" {mode} ");
+    buffer.set_string(area.x, area.y, &badge, cx.palette.badge(color));
+    let start = text::width(&badge) + 1;
+    let right = text::truncate_end(&right, width.saturating_sub(start)).into_owned();
+    let right_at = width - text::width(&right);
+
+    let mut spans = Vec::new();
+    if let Some(entry) = pane.current() {
+        let (_, style) = cx.look(entry);
+        let name = text::display_name(&entry.name);
+        let room = right_at.saturating_sub(start + 1);
+        spans.push(Span::styled(
+            text::truncate_name(&name, room).into_owned(),
+            style,
+        ));
+        let mut details = String::new();
+        if let Some(link) = &entry.link {
+            let target = link.target.to_string_lossy();
+            details.push_str(&format!(" → {}", text::sanitize(&target)));
+        }
+        let size = state
+            .dir_sizes
+            .get(&pane.dir.join(&entry.name))
+            .copied()
+            .unwrap_or(entry.size);
+        details.push_str(&format!(
+            "  {}  {}:{}  {}",
+            text::permissions(entry.mode),
+            state.users.user(entry.uid),
+            state.users.group(entry.gid),
+            text::human_size(size)
+        ));
+        spans.push(Span::styled(details, cx.palette.secondary()));
+    }
+    let room = right_at.saturating_sub(start + 1) as u16;
+    buffer.set_line(area.x + start as u16, area.y, &Line::from(spans), room);
+    buffer.set_string(
+        area.x + right_at as u16,
+        area.y,
+        &right,
+        cx.palette.secondary(),
+    );
+}
+
+/// The last line: messages or what is being typed, and the pending command.
+fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
+    let state = cx.state;
+    let width = usize::from(area.width);
+    if let Some((before, after)) = state.filter_line() {
+        let before = format!("={}", text::sanitize(before));
+        let room = width.saturating_sub(1);
+        let shown = text::truncate_start(&before, room);
+        buffer.set_string(area.x, area.y, &shown, Style::new());
+        let at = text::width(&shown);
+        let after = text::sanitize(after);
+        let (after, _) = text::fit(&after, width - at);
+        buffer.set_string(area.x + at as u16, area.y, after, Style::new());
+        return Some((area.x + at as u16, area.y));
+    }
+    let pending = text::truncate_start(&state.parser.pending(), width / 3).into_owned();
+    let pending_at = width.saturating_sub(text::width(&pending) + 1);
+    let style = cx
+        .palette
+        .fg(cx.palette.theme.pending)
+        .add_modifier(Modifier::BOLD);
+    buffer.set_string(area.x + pending_at as u16, area.y, &pending, style);
+    if let Some((severity, notice)) = &state.notice {
+        let style = match severity {
+            Severity::Info => cx.palette.secondary(),
+            Severity::Warning => cx.palette.fg(cx.palette.theme.pending),
+            Severity::Error => cx.palette.fg(cx.palette.theme.error),
+        };
+        let notice = text::sanitize(notice);
+        let notice = text::truncate_end(&notice, pending_at.saturating_sub(2));
+        buffer.set_string(area.x + 1, area.y, &notice, style);
+    }
+    None
+}

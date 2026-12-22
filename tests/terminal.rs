@@ -1,0 +1,288 @@
+//! The real program in a pseudoterminal, with its own home.
+
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rustix::process::{Pid, Signal, kill_process};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
+use tempfile::TempDir;
+
+const LEAVE_SCREEN: &str = "\x1b[?1049l";
+
+struct Session {
+    child: Child,
+    master: File,
+    /// Kept open so that its modes can be read after the child ends.
+    slave: OwnedFd,
+    output: Arc<Mutex<Vec<u8>>>,
+    home: PathBuf,
+    _tmp: TempDir,
+}
+
+impl Session {
+    fn start(program: &Path, args: &[&str], fill: impl FnOnce(&Path)) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(tmp.path()).unwrap();
+        fs::create_dir(home.join("d")).unwrap();
+        // Shows its argument and leaves it in a file.
+        let editor = home.join("editor");
+        fs::write(
+            &editor,
+            "#!/bin/sh\nprintf '%s' \"$1\" > \"$HOME/edited\"\necho EDITANDO\nread -r _\n",
+        )
+        .unwrap();
+        fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+        fill(&home.join("d"));
+
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&master).unwrap();
+        unlockpt(&master).unwrap();
+        let name = ptsname(&master, Vec::new()).unwrap();
+        let slave = rustix::fs::open(
+            name.as_c_str(),
+            rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY,
+            rustix::fs::Mode::empty(),
+        )
+        .unwrap();
+        tcsetwinsize(
+            &slave,
+            Winsize {
+                ws_row: 30,
+                ws_col: 90,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            },
+        )
+        .unwrap();
+        let end = || slave.try_clone().unwrap();
+        let child = Command::new(program)
+            .args(args)
+            .current_dir(home.join("d"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("TERM", "xterm-256color")
+            .env("EDITOR", &editor)
+            .stdin(end())
+            .stdout(end())
+            .stderr(end())
+            .spawn()
+            .unwrap();
+        let master = File::from(master);
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let sink = output.clone();
+        let mut reader = master.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let mut chunk = [0; 4096];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                sink.lock().unwrap().extend_from_slice(&chunk[..n]);
+            }
+        });
+        Self {
+            child,
+            master,
+            slave,
+            output,
+            home,
+            _tmp: tmp,
+        }
+    }
+
+    fn ferruxe(args: &[&str], fill: impl FnOnce(&Path)) -> Self {
+        Self::start(Path::new(env!("CARGO_BIN_EXE_ferruxe")), args, fill)
+    }
+
+    fn output(&self) -> String {
+        String::from_utf8_lossy(&self.output.lock().unwrap()).into_owned()
+    }
+
+    fn wait_for(&self, what: &str, ready: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        while !ready(self) {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "timed out: {what}\n{:?}",
+                self.output()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn shows(&self, text: &str) {
+        self.wait_for(text, |s| s.output().contains(text));
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.master.write_all(keys.as_bytes()).unwrap();
+    }
+
+    fn signal(&self, signal: Signal) {
+        kill_process(Pid::from_child(&self.child), signal).unwrap();
+    }
+
+    fn is_raw(&self) -> bool {
+        !tcgetattr(&self.slave)
+            .unwrap()
+            .local_modes
+            .contains(LocalModes::ICANON)
+    }
+
+    fn end(&mut self) -> ExitStatus {
+        let start = Instant::now();
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "still running");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn assert_restored(&self) {
+        self.wait_for("the end of the screen", |s| {
+            s.output().contains(LEAVE_SCREEN)
+        });
+        assert!(!self.is_raw(), "the terminal is still raw");
+        assert!(self.output().contains("\x1b[?25h"), "the cursor is hidden");
+    }
+
+    fn state(&self) -> String {
+        fs::read_to_string(self.home.join(".local/state/ferruxe/state.toml")).unwrap_or_default()
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn two_files(dir: &Path) {
+    fs::create_dir(dir.join("sub")).unwrap();
+    fs::write(dir.join("sub/primero"), "hola\n").unwrap();
+    fs::write(dir.join("segundo"), "").unwrap();
+}
+
+#[test]
+fn leaving_restores_the_terminal_and_tells_the_directory() {
+    let mut s = Session::ferruxe(&["--cwd-file", "../cwd"], two_files);
+    s.shows("segundo");
+    assert!(s.is_raw());
+    // The last keys do not wait to see the directory.
+    s.keys("lmaZZ");
+    assert!(s.end().success());
+    s.assert_restored();
+    let cwd = fs::read(s.home.join("cwd")).unwrap();
+    assert_eq!(OsStr::from_bytes(&cwd), s.home.join("d/sub").as_os_str());
+    assert!(s.state().contains("[marks.a]"), "{}", s.state());
+}
+
+#[test]
+fn leaving_without_saving_saves_nothing() {
+    let mut s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    s.keys("ZQ");
+    assert!(s.end().success());
+    s.assert_restored();
+    assert_eq!(s.state(), "");
+}
+
+#[test]
+fn sigterm_restores_the_terminal() {
+    let mut s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    s.signal(Signal::TERM);
+    assert_eq!(s.end().code(), Some(143));
+    s.assert_restored();
+}
+
+#[test]
+fn a_panic_restores_the_terminal_before_its_message() {
+    let program = std::env::current_exe().unwrap();
+    let program = program.ancestors().nth(2).unwrap().join("examples/panic");
+    let mut s = Session::start(&program, &[], |_| {});
+    assert_eq!(s.end().code(), Some(101));
+    s.assert_restored();
+    s.shows("a propósito");
+    let output = s.output();
+    assert!(output.find(LEAVE_SCREEN) < output.find("a propósito"));
+}
+
+#[test]
+fn suspending_gives_the_terminal_back_until_it_continues() {
+    let mut s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    s.keys("\x1a");
+    let stat = format!("/proc/{}/stat", s.child.id());
+    s.wait_for("stopped", |_| {
+        fs::read_to_string(&stat).unwrap().contains(") T ")
+    });
+    s.assert_restored();
+    s.output.lock().unwrap().clear();
+    s.signal(Signal::CONT);
+    s.shows("segundo");
+    assert!(s.is_raw());
+}
+
+#[test]
+fn the_editor_gets_the_terminal_and_the_exact_name() {
+    let name = OsStr::from_bytes(b"-rf; $(touch roto) %c \xff'\"");
+    let mut s = Session::ferruxe(&[], |dir| fs::write(dir.join(name), "x\n").unwrap());
+    s.shows("touch roto");
+    s.keys("l");
+    s.shows("EDITANDO");
+    assert!(!s.is_raw());
+    s.output.lock().unwrap().clear();
+    s.keys("\n");
+    s.shows("touch roto");
+    assert!(s.is_raw());
+    let edited = fs::read(s.home.join("edited")).unwrap();
+    assert_eq!(OsStr::from_bytes(&edited), s.home.join("d").join(name));
+    assert!(!s.home.join("d/roto").exists());
+}
+
+#[test]
+fn changes_from_outside_appear_on_their_own() {
+    let s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    // The watch is set from another thread, just after the first listing.
+    std::thread::sleep(Duration::from_millis(200));
+    fs::write(s.home.join("d/tercero"), "").unwrap();
+    s.shows("tercero");
+}
+
+#[test]
+fn the_configuration_is_applied_when_saved() {
+    let s = Session::ferruxe(&["--config", "../conf/config.toml"], |dir| {
+        two_files(dir);
+        fs::create_dir(dir.join("../conf")).unwrap();
+        fs::write(dir.join("../conf/config.toml"), "").unwrap();
+    });
+    s.shows("segundo");
+    std::thread::sleep(Duration::from_millis(200));
+    fs::write(s.home.join("conf/config.toml"), "\n[ui]\nview = 5\n").unwrap();
+    s.shows("config.toml:3:");
+}
+
+#[test]
+fn choosing_a_file_writes_it_and_leaves() {
+    let mut s = Session::ferruxe(&["--choose-file", "../chosen"], two_files);
+    s.shows("segundo");
+    s.keys("Gl");
+    assert!(s.end().success());
+    let chosen = fs::read(s.home.join("chosen")).unwrap();
+    assert_eq!(OsStr::from_bytes(&chosen), s.home.join("d/segundo"));
+}

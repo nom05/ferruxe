@@ -1,0 +1,43 @@
+[package]
+name = "ferruxe"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+description = "Gestor de ficheros TUI con la gramática de vifm"
+publish = false
+
+[lib]
+name = "ferruxe"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ferruxe"
+path = "src/main.rs"
+
+[dependencies]
+crossterm = "0.29.0"
+jiff = "1.1.1"
+notify = "9.0.1"
+ratatui = "0.30.2"
+regex = "1.13.2"
+rustix = { version = "1.1.7", features = ["event", "fs", "process", "pty", "termios", "time"] }
+serde = { version = "1.0.230", features = ["derive"] }
+signal-hook = "0.4.6"
+syntect = { version = "5.3.0", default-features = false, features = ["default-fancy"] }
+toml = "1.2.3"
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-default-fancy"] }
+unicode-segmentation = "1.14.0"
+unicode-width = "0.2.3"
+
+[dev-dependencies]
+insta = "1.49.0"
+proptest = "1.12.0"
+tempfile = "3.27.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Tests draw and highlight a lot: optimized dependencies pay for themselves.
+[profile.dev.package."*"]
+opt-level = 2

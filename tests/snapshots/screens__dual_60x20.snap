@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: h.screen()
+---
+" [1 ferruxe]                          btrfs · 412 GB libres "
+"╭ ~/proyectos/ferruxe ───────╮╭ ~/proyectos/ferruxe/enlace ╮"
+"│   2  docs                 ││   1  ui                   │"
+"│ ┃ 1  enlace               ││▌  2  main.rs              │"
+"│▌┃ 3  src                  ││                            │"
+"│   1  Cargo.lock           ││                            │"
+"│   2  Cargo.toml           ││                            │"
+"│   3  copia.tar.zst        ││                            │"
+"│   4  foto-de-la-her….jpeg ││                            │"
+"│   5  malo␛[31m␊nombre     ││                            │"
+"│   6  roto                 ││                            │"
+"│   7  日本語のファイル.txt ││                            │" Hidden by multi-width symbols: [(9, " "), (11, " "), (13, " "), (15, " "), (17, " "), (19, " "), (21, " "), (23, " ")]
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"╰────────────────────────────╯╰────────────────────────────╯"
+" VISUAL  src  drwxr-xr-x  n 2 seleccionados  3/10  nombre ↑ "
+"                                                            "

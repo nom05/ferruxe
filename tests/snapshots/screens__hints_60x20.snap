@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: h.screen()
+---
+" [1 ferruxe]                          btrfs · 412 GB libres "
+"╭ ~/proyectos/ferruxe ─────────────────────────────────────╮"
+"│▌  1  docs                          4 K 2026/12/21 10:00 │"
+"│   1  enlace                        3 B 2026/12/21 10:00 │"
+"│   2  src                           4 K 2026/12/21 10:00 │"
+"│   3  Cargo.lock                   61 K 2026/12/21 10:00 │"
+"╭ 2y · y 11 más ───────────────────────────────────────────╮"
+"│          y  copiar n ficheros                            │"
+"│          d  ruta del directorio al portapapeles          │"
+"│          f  ruta del fichero al portapapeles             │"
+"│          '  ir a la marca…                               │"
+"│          ,  repetir f/F al revés                         │"
+"│          ;  repetir f/F                                  │"
+"│          G  final o posición n                           │"
+"│          N  coincidencia anterior                        │"
+"│      <c-b>  página arriba                                │"
+"│      <c-d>  media página abajo                           │"
+"╰──────────────────────────────────────────────────────────╯"
+" NORMAL  docs  drwxr-xr-x  nom05:nom05  4 K  1/10  nombre ↑ "
+"                                                         2y "

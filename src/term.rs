@@ -1,0 +1,136 @@
+//! The terminal: taken on start, given back however the program ends.
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufWriter, IsTerminal, Write};
+use std::os::fd::{AsFd, OwnedFd};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crossterm::cursor::Show;
+use crossterm::event::{
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+};
+use crossterm::terminal::{
+    BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode,
+};
+use crossterm::{execute, queue};
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
+use ratatui::layout::Rect;
+
+use crate::core::State;
+use crate::ui::{self, Screen};
+
+static OUTPUT: OnceLock<File> = OnceLock::new();
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+fn output() -> io::Result<File> {
+    if let Some(file) = OUTPUT.get() {
+        return file.try_clone();
+    }
+    let stdout = io::stdout();
+    let file = if stdout.is_terminal() {
+        File::from(stdout.as_fd().try_clone_to_owned()?)
+    } else {
+        OpenOptions::new().write(true).open("/dev/tty")?
+    };
+    OUTPUT.get_or_init(|| file).try_clone()
+}
+
+/// The descriptor that keys come from.
+pub fn input() -> io::Result<OwnedFd> {
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        stdin.as_fd().try_clone_to_owned()
+    } else {
+        Ok(File::open("/dev/tty")?.into())
+    }
+}
+
+fn take() -> io::Result<()> {
+    enable_raw_mode()?;
+    TAKEN.store(true, Ordering::SeqCst);
+    // The keyboard flags are pushed without asking first: terminals that do
+    // not know them ignore them, and a query would delay the start.
+    execute!(
+        output()?,
+        EnterAlternateScreen,
+        EnableBracketedPaste,
+        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+    )
+}
+
+/// Safe to call at any time and more than once.
+pub fn restore() {
+    if !TAKEN.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Ok(mut out) = output() {
+        let _ = execute!(
+            out,
+            EndSynchronizedUpdate,
+            PopKeyboardEnhancementFlags,
+            DisableBracketedPaste,
+            LeaveAlternateScreen,
+            Show
+        );
+    }
+    let _ = disable_raw_mode();
+}
+
+/// Restores the terminal before the message of a panic. Panics of workers
+/// are reported by whoever waits for them, not over the screen.
+pub fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().name() == Some("main") {
+            restore();
+            default(info);
+        }
+    }));
+}
+
+pub struct Term {
+    terminal: Terminal<CrosstermBackend<BufWriter<File>>>,
+}
+
+impl Term {
+    pub fn new() -> io::Result<Self> {
+        let out = BufWriter::with_capacity(64 * 1024, output()?);
+        take()?;
+        match Terminal::new(CrosstermBackend::new(out)) {
+            Ok(terminal) => Ok(Self { terminal }),
+            Err(e) => {
+                restore();
+                Err(e)
+            }
+        }
+    }
+
+    pub fn draw(&mut self, state: &State, screen: &Screen) -> io::Result<()> {
+        queue!(self.terminal.backend_mut(), BeginSynchronizedUpdate)?;
+        self.terminal.draw(|frame| ui::draw(frame, state, screen))?;
+        queue!(self.terminal.backend_mut(), EndSynchronizedUpdate)?;
+        self.terminal.backend_mut().flush()
+    }
+
+    /// Lends the terminal to something else, and takes it back.
+    pub fn lend<T>(&mut self, run: impl FnOnce() -> T) -> io::Result<T> {
+        restore();
+        let result = run();
+        take()?;
+        // `Terminal::clear` asks the terminal where the cursor is and waits
+        // for the answer; resizing to the same area clears without asking.
+        let size = self.terminal.size()?;
+        self.terminal.resize(Rect::from(size))?;
+        Ok(result)
+    }
+}
+
+impl Drop for Term {
+    fn drop(&mut self) {
+        restore();
+    }
+}
