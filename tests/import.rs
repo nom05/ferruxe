@@ -139,7 +139,8 @@ fn other_bindings_are_translated_and_impossible_ones_reported() {
          nnoremap ,y :!echo -n %c:p | wl-copy %i<cr>\n\
          nnoremap ,z :sync %c | focus other<cr>\n\
          nnoremap ,k 3j\n\
-         nnoremap ,q :compare<cr>\n\
+         nnoremap ,q :histnext<cr>\n\
+         nnoremap ,r :compare<cr>\n\
          nnoremap <left> <nop>\n\
          vnoremap ,d :delete<cr>\n",
     );
@@ -166,7 +167,8 @@ fn other_bindings_are_translated_and_impossible_ones_reported() {
     assert!(kind(false, ",k").is_some());
     assert!(kind(false, "<left>").is_none());
     assert_eq!(kind(true, ",d"), Some(BindingKind::Ex("delete".into())));
-    assert!(!noted(&import, Kind::Missing, "compare").is_empty());
+    assert!(!noted(&import, Kind::Missing, "histnext").is_empty());
+    assert_eq!(kind(false, ",r"), Some(BindingKind::Ex("compare".into())));
 }
 
 #[test]

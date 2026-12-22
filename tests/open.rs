@@ -234,6 +234,7 @@ fn viewed(dir: &Path, name: &str, text: &str) -> Body {
         height: 5,
         show_hidden: false,
         viewers: Arc::from(rules(text)),
+        archives: true,
     };
     preview::compute(&request, &mut None, &|| false)
         .unwrap()
@@ -340,6 +341,7 @@ fn a_viewer_no_longer_wanted_is_stopped() {
         height: 5,
         show_hidden: false,
         viewers: Arc::from(rules(&preview_rule("*.x", "sleep 30"))),
+        archives: true,
     };
     let start = Instant::now();
     let cancelled = || start.elapsed() > Duration::from_millis(200);
@@ -372,6 +374,7 @@ fn running_down_the_list_does_not_start_a_viewer_per_file() {
             height: 5,
             show_hidden: false,
             viewers: viewers.clone(),
+            archives: true,
         });
         // About the rate of a held key.
         std::thread::sleep(Duration::from_millis(5));

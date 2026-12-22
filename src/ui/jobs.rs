@@ -175,7 +175,11 @@ pub fn conflict(buffer: &mut Buffer, area: Rect, conflict: &Conflict, cx: &Conte
     let (source, target) = (&conflict.source, &conflict.target);
     let half = options.len().div_ceil(2);
     let lines = [
-        format!("Nuevo: {}", cx.state.display_path(&conflict.from)),
+        format!(
+            "Nuevo: {}",
+            cx.state
+                .display_path(conflict.origin.as_ref().unwrap_or(&conflict.from))
+        ),
         format!("       {}{}", side(source, cx), newer(source, target)),
         format!("Hay:   {}", cx.state.display_path(&conflict.to)),
         format!("       {}{}", side(target, cx), newer(target, source)),

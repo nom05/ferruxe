@@ -2,8 +2,9 @@
 
 Gestor de ficheros para la terminal con la gramática de vifm: moverse, copiar,
 mover, renombrar, borrar a la papelera y deshacer, línea de órdenes, buscador
-difuso, reglas de apertura y vista previa (también de imágenes) e importador de
-`vifmrc`. Solo Linux.
+difuso, reglas de apertura y vista previa (también de imágenes), importador de
+`vifmrc`, renombrado en bloque, archivos comprimidos como carpetas y comparación
+de directorios. Solo Linux.
 
 ```sh
 cargo build --release      # deja el binario en target/release/ferruxe
@@ -75,6 +76,33 @@ mkcd = "mkdir %a | cd %a"
 `/` busca en el árbol desde el directorio actual. `Intro` va al fichero,
 `Ctrl-v` además lo marca, `Ctrl-q` deja los resultados como lista, `Ctrl-h`
 enseña ocultos e ignorados por git.
+
+## Renombrar en bloque
+
+Con varios ficheros seleccionados o marcados, `cw` abre el editor con un nombre
+por línea; `cW` los enseña sin extensión. `:rename` hace lo mismo (también con
+uno solo) y `:%rename` con todos. Se pueden intercambiar nombres. Nunca se pisa
+un fichero: si la lista tiene un fallo no se toca nada y se ofrece volver a
+editarla. Salir del editor con error (`:cq`) cancela, y `u` deshace.
+
+## Archivos comprimidos
+
+`Intro` o `l` sobre un `zip` (también `jar`, `war`, `ear`) o un `tar` (`gz`,
+`bz2`, `xz`, `zst`) entra en él como en una carpeta, de solo lectura. `yy` y `p`,
+o `F5`, copian hacia fuera. Abrir un fichero abre una copia temporal: **lo que
+cambies en ella no vuelve al archivo**. Para volver a usar tus reglas `[[open]]`
+(que siguen en `:file`):
+
+```toml
+[behavior]
+archives = false
+```
+
+## Comparar directorios
+
+`:compare` compara por contenido el directorio de un panel con el del otro y
+lista lo que sobra, falta o difiere; `Intro` va al fichero. `:compare!` además
+lo marca en los dos paneles (`Esc` quita las marcas).
 
 ## Ficheros ocultos
 

@@ -127,6 +127,16 @@ impl Pane {
         self.positions.insert(dir, name);
     }
 
+    /// Whether what is shown is inside an archive.
+    pub fn is_archive(&self) -> bool {
+        self.listing.as_ref().is_some_and(|l| l.archive.is_some())
+    }
+
+    /// The directory of the archive shown.
+    pub fn archive_dir(&self) -> Option<&Path> {
+        self.listing.as_ref()?.archive.as_deref()?.parent()
+    }
+
     pub fn len(&self) -> usize {
         self.visible.len()
     }

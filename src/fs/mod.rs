@@ -1,5 +1,7 @@
 //! Reading directories: list, sort, filter and watch.
 
+pub mod archive;
+pub mod compare;
 mod filter;
 mod info;
 mod list;

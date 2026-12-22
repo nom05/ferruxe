@@ -32,6 +32,17 @@ R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.15 ms   p99   
 R-05 tecla mientras se copian 2 GB                   mediana    0.11 ms   p99    0.37 ms
 ```
 
+Al acabar la fase 4, con la configuración de fábrica:
+
+```
+R-06 arranque, primer fotograma                      mediana    2.74 ms   p99    3.84 ms
+R-06 arranque, lista visible                         mediana    2.88 ms   p99    4.04 ms
+R-04 abrir 100 000 entradas                          mediana   42.96 ms   p99   49.00 ms
+Tecla j/k con 100 000 entradas                       mediana    0.35 ms   p99    1.11 ms
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.14 ms   p99    0.39 ms
+R-05 tecla mientras se copian 2 GB                   mediana    0.15 ms   p99    0.93 ms
+```
+
 Buscador difuso, 202 040 entradas en `/tmp`, caché caliente (no tiene meta):
 primeros resultados a los 2,5 ms, árbol completo a los 164 ms, cada consulta
 entre 7 y 31 ms, fuera del hilo de la interfaz.

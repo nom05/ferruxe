@@ -506,7 +506,16 @@ fn plan(request: &Request) -> Plan {
     if items.iter().all(renames) {
         return Plan::default();
     }
-    let dir = |path: &Path| path.parent().map(Path::to_path_buf).unwrap_or_default();
+    // What is inside an archive is read from the disk of the archive.
+    let dir = |path: &Path| {
+        let real = path
+            .symlink_metadata()
+            .is_err()
+            .then(|| crate::fs::archive::split(path))
+            .flatten();
+        let path = real.as_ref().map_or(path, |(file, _)| file);
+        path.parent().map(Path::to_path_buf).unwrap_or_default()
+    };
     let Some(first) = items.first() else {
         return Plan::default();
     };

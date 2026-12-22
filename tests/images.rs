@@ -22,6 +22,7 @@ fn viewed(dir: &Path, name: &str, picker: Option<&preview::Picker>) -> Body {
         height: 10,
         show_hidden: false,
         viewers: Arc::from([]),
+        archives: true,
     };
     preview::compute_with(&request, &mut None, picker, &|| false)
         .unwrap()

@@ -442,3 +442,87 @@ fn an_image_reaches_the_terminal_as_graphics() {
     assert!(s.end().success());
     s.assert_restored();
 }
+
+/// Writes the configuration of the session, whose directory is above `dir`.
+fn configure(dir: &Path, text: &str) {
+    let config = dir.parent().unwrap().join(".config/ferruxe");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.toml"), text).unwrap();
+}
+
+/// What the program leaves in the temporary directory.
+fn scratch_of(child: u32) -> Vec<PathBuf> {
+    let prefix = format!("ferruxe-{child}-");
+    fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.path())
+        .collect()
+}
+
+#[test]
+fn many_files_are_renamed_with_the_editor() {
+    let mut s = Session::ferruxe(&[], |dir| {
+        // Swaps the two names.
+        configure(dir, "[behavior]\neditor = \"sed -i y/ab/ba/\"\n");
+        fs::write(dir.join("a"), "era a").unwrap();
+        fs::write(dir.join("b"), "era b").unwrap();
+    });
+    s.shows("NORMAL");
+    s.shows("2/2");
+    s.keys("Vjcw");
+    let read = |name: &str| fs::read_to_string(s.home.join("d").join(name)).unwrap_or_default();
+    s.wait_for("the swap", |_| read("a") == "era b" && read("b") == "era a");
+    let pid = s.child.id();
+    s.keys("ZQ");
+    assert!(s.end().success());
+    assert!(scratch_of(pid).is_empty(), "temporary files left");
+}
+
+#[test]
+fn a_file_of_an_archive_is_opened_in_a_copy_that_goes_away() {
+    let mut s = Session::ferruxe(&[], |dir| {
+        let file = File::create(dir.join("x.tar")).unwrap();
+        let mut tar = tar::Builder::new(file);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_mode(0o644);
+        tar.append_data(&mut header, "dentro", &b"hola\n"[..])
+            .unwrap();
+        tar.into_inner().unwrap();
+    });
+    s.shows("x.tar");
+    s.keys("l");
+    s.shows("lectura]");
+    s.keys("l");
+    s.shows("EDITANDO");
+    let copy = PathBuf::from(fs::read_to_string(s.home.join("edited")).unwrap());
+    assert_eq!(copy.file_name().unwrap(), "dentro");
+    assert!(copy.starts_with(std::env::temp_dir()), "{copy:?}");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "hola\n");
+    let mode = fs::metadata(&copy).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o400);
+    let pid = s.child.id();
+    s.keys("\n");
+    s.wait_for("the screen again", Session::is_raw);
+    s.keys("ZQ");
+    assert!(s.end().success());
+    assert!(!copy.exists() && scratch_of(pid).is_empty());
+}
+
+#[test]
+fn comparing_runs_in_its_own_thread() {
+    let mut s = Session::ferruxe(&[".", "../e"], |dir| {
+        let other = dir.parent().unwrap().join("e");
+        fs::create_dir(&other).unwrap();
+        fs::write(dir.join("uno"), "1").unwrap();
+        fs::write(other.join("dos"), "2").unwrap();
+    });
+    s.shows("uno");
+    s.shows("dos");
+    s.keys(":compare\r");
+    s.shows("solo");
+    s.keys("qZQ");
+    assert!(s.end().success());
+}

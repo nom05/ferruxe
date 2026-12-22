@@ -60,7 +60,10 @@ pub fn pane(
         _ => None,
     };
     let mut typing = None;
-    let title = cx.state.display_path(&pane.dir);
+    let mut title = cx.state.display_path(&pane.dir);
+    if pane.is_archive() {
+        title.push_str(" [solo lectura]");
+    }
     let title = text::truncate_start(&title, title_room(area));
     let inner = framed(buffer, area, &title, active, cx);
     let rows = usize::from(inner.height);

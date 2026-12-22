@@ -81,6 +81,8 @@ pub struct Config {
     /// Whether hidden files are shown. `None` leaves it to the session.
     pub dotfiles: Option<bool>,
     pub trash: bool,
+    /// Enter zip and tar files as folders.
+    pub archives: bool,
     pub undo_levels: usize,
     pub timeoutlen: u64,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
@@ -110,6 +112,7 @@ impl Default for Config {
             images: Images::Auto,
             dotfiles: None,
             trash: true,
+            archives: true,
             undo_levels: 100,
             timeoutlen: 500,
             editor: None,
@@ -511,12 +514,20 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
                 config.timeoutlen = n as u64;
             }
         }
+        "archives" => {
+            if let Some(b) = r.boolean(key, value) {
+                config.archives = b;
+            }
+        }
         "editor" => {
             if let Some(s) = r.string(key, value) {
                 config.editor = Some(s).filter(|s| !s.trim().is_empty());
             }
         }
-        _ => r.unknown(key, &["trash", "undo_levels", "timeoutlen", "editor"]),
+        _ => r.unknown(
+            key,
+            &["trash", "undo_levels", "timeoutlen", "editor", "archives"],
+        ),
     }
 }
 

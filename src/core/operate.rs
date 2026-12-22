@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use super::{Effect, Goal, Mode, Pending, Severity, State};
+use super::{Bulk, Effect, Goal, Mode, Pending, Severity, State};
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator, Target};
 use crate::ops::{
     Answer, Choice, Conflict, Event, Item, JobState, JobView, Journal, Mode as Transfer, Report,
@@ -44,6 +44,12 @@ pub enum Question {
     },
     Quit {
         save: bool,
+    },
+    /// The list of names was wrong.
+    EditAgain {
+        why: String,
+        bulk: Bulk,
+        text: Vec<u8>,
     },
 }
 
@@ -138,7 +144,7 @@ pub fn shown(text: &str) -> String {
     crate::text::sanitize(&text).into_owned()
 }
 
-fn check_name(name: &OsStr) -> Result<(), &'static str> {
+pub(super) fn check_name(name: &OsStr) -> Result<(), &'static str> {
     match name.as_bytes() {
         b"" => Err("el nombre está vacío"),
         b"." | b".." => Err("ese nombre está reservado"),
@@ -194,7 +200,7 @@ impl State {
     }
 
     /// Those that a command without a range works on.
-    fn chosen(&mut self) -> Result<Vec<PathBuf>, String> {
+    pub(super) fn chosen(&mut self) -> Result<Vec<PathBuf>, String> {
         let target = if matches!(self.mode, Mode::Visual) {
             Target::Selection
         } else {
@@ -206,6 +212,9 @@ impl State {
     // --- Operators -------------------------------------------------------
 
     pub(super) fn operate(&mut self, operator: Operator, register: Option<char>, target: Target) {
+        if operator != Operator::Yank && self.refuse_in_archive() {
+            return;
+        }
         let selected = match target {
             Target::Selection => self.pane().selection().map_or(1, |(a, b)| b - a + 1),
             _ => 1,
@@ -295,6 +304,9 @@ impl State {
     }
 
     pub(super) fn put(&mut self, command: Command, register: Option<char>) {
+        if self.refuse_in_archive() {
+            return;
+        }
         let held = match self.held(register) {
             Ok(held) => held,
             Err(message) => return self.warn(message),
@@ -349,7 +361,11 @@ impl State {
 
     pub(super) fn send_to_other(&mut self, mode: Transfer) {
         let tab = self.current_tab();
-        let dir = tab.panes[1 - tab.active].dir.clone();
+        let other = &tab.panes[1 - tab.active];
+        let dir = other.dir.clone();
+        if other.is_archive() || (mode == Transfer::Move && self.pane().is_archive()) {
+            return self.refuse_archive();
+        }
         let paths = match self.chosen() {
             Ok(paths) => paths,
             Err(message) => return self.warn(message),
@@ -689,10 +705,16 @@ impl State {
     // --- Names -----------------------------------------------------------
 
     pub(super) fn begin_rename(&mut self, command: Command) {
+        if self.refuse_in_archive() {
+            return;
+        }
         let pane = self.pane();
         let several = pane.selection().is_some_and(|(a, b)| a != b) || pane.marked.len() > 1;
         if several {
-            return self.later(4, "renombrar varios");
+            return match self.chosen() {
+                Ok(paths) => self.begin_bulk(paths, command == Command::RenameStem),
+                Err(message) => self.warn(message),
+            };
         }
         let (Some(entry), Some(from)) = (pane.current(), pane.current_path()) else {
             return self.warn("no hay ningún fichero");
@@ -806,6 +828,7 @@ impl State {
                  se borra para siempre. No se puede deshacer",
                 self.display_path(&self.trash_dir)
             ),
+            Question::EditAgain { why, .. } => format!("{why}. ¿Volver a editar la lista?"),
             Question::Quit { .. } => {
                 let n = self.operations.len();
                 let what = if n == 1 {
@@ -836,6 +859,7 @@ impl State {
                 self.submit("Vaciar la papelera".into(), "", After::Emptied, request);
             }
             Question::Quit { save } => self.effects.push(Effect::Quit { save }),
+            Question::EditAgain { bulk, text, .. } => self.edit_names(bulk, text),
         }
     }
 

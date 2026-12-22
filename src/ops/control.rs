@@ -23,6 +23,8 @@ pub enum Choice {
 pub struct Conflict {
     pub id: u64,
     pub from: PathBuf,
+    /// Where `from` comes out of, if it is a copy made to copy it again.
+    pub origin: Option<PathBuf>,
     pub to: PathBuf,
     pub source: Stat,
     pub target: Stat,

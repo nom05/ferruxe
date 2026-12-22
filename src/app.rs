@@ -4,12 +4,13 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -22,9 +23,9 @@ use signal_hook::low_level::{emulate_default_handler, pipe};
 
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
-use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State};
+use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State, Then};
 use crate::find;
-use crate::fs::{Users, Watcher, directory_size, fs_info, list};
+use crate::fs::{Users, Watcher, archive, compare, directory_size, fs_info, list};
 use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
 use crate::open;
@@ -136,6 +137,73 @@ struct App {
     config: ConfigWatch,
     choose_file: Option<PathBuf>,
     quit: Option<Quit>,
+    /// Where copies of the files of archives and lists of names live.
+    scratch: Scratch,
+    /// The comparison wanted; an older one stops.
+    comparison: Arc<AtomicU64>,
+}
+
+/// A directory of our own in the temporary one, made when first needed and
+/// removed at the end.
+#[derive(Clone)]
+struct Scratch {
+    dir: PathBuf,
+    next: Arc<AtomicU64>,
+}
+
+impl Scratch {
+    fn new() -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let name = format!("ferruxe-{}-{nanos}", std::process::id());
+        Self {
+            dir: std::env::temp_dir().join(name),
+            next: Arc::default(),
+        }
+    }
+
+    /// A new empty directory that only its owner can enter.
+    fn fresh(&self) -> io::Result<PathBuf> {
+        let private = |path: &Path| fs::DirBuilder::new().mode(0o700).create(path);
+        match private(&self.dir) {
+            Ok(()) => {}
+            // Made by us: the name cannot be guessed, but it is checked.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let meta = fs::symlink_metadata(&self.dir)?;
+                if !meta.is_dir() || meta.uid() != rustix::process::geteuid().as_raw() {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        let dir = self
+            .dir
+            .join(self.next.fetch_add(1, Ordering::Relaxed).to_string());
+        private(&dir)?;
+        Ok(dir)
+    }
+
+    fn remove(&self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A read-only copy of a file of an archive, with its name.
+fn extract_copy(path: &Path, scratch: &Scratch) -> io::Result<PathBuf> {
+    let missing = || io::Error::from(io::ErrorKind::NotFound);
+    let (file, inner) = archive::split(path).ok_or_else(missing)?;
+    let copy = scratch.fresh()?.join(path.file_name().ok_or_else(missing)?);
+    let extracted = archive::extract(&file, &[(inner, copy.clone())], &mut |_| Ok(()))?;
+    if let Some((_, why)) = extracted.errors.into_iter().next() {
+        return Err(io::Error::other(why));
+    }
+    // A link would lead out of the copy.
+    if !fs::symlink_metadata(&copy)?.is_file() {
+        return Err(io::Error::other("no es un fichero normal"));
+    }
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o400))?;
+    Ok(copy)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -199,6 +267,7 @@ pub fn run(options: Options) -> Result<u8, String> {
         Ok(session) => (session, None),
         Err(e) => (saved::State::default(), Some(e)),
     };
+    state.choosing = options.choose_file.is_some();
     let trash = Trash::from_env(&paths.home);
     state.trash_dir = trash.home().to_path_buf();
     let effects = state.start(&dirs, &session, &cwd);
@@ -231,6 +300,8 @@ pub fn run(options: Options) -> Result<u8, String> {
         mailbox,
         choose_file: options.choose_file.as_ref().map(in_cwd),
         quit: None,
+        scratch: Scratch::new(),
+        comparison: Arc::default(),
     };
     app.mailbox.spawn("users", |mailbox| {
         mailbox.send(Message::Users(Users::load()));
@@ -245,10 +316,15 @@ pub fn run(options: Options) -> Result<u8, String> {
         .map_err(io_error)?;
 
     let App {
-        state, term, queue, ..
+        state,
+        term,
+        queue,
+        scratch,
+        ..
     } = app;
     drop(term);
     queue.stop(CLEAN_UP);
+    scratch.remove();
     if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
         fs::write(&file, state.pane().dir.as_os_str().as_bytes())
             .map_err(|e| format!("{}: {e}", file.display()))?;
@@ -447,6 +523,17 @@ impl App {
             }
             Effect::Programs { path, purpose } => self.ask_programs(path, purpose),
             Effect::Edit(path) => self.edit(&path),
+            Effect::EditNames { id, text } => self.edit_names(id, text),
+            Effect::Extract { path, then } => self.extract(path, then),
+            Effect::CompareDirs {
+                id,
+                left,
+                right,
+                hidden,
+            } => self.compare(id, left, right, hidden),
+            Effect::CancelCompare => {
+                self.comparison.store(0, Ordering::Relaxed);
+            }
             Effect::Page(path) => {
                 let pager = environment("PAGER").unwrap_or_else(|| "less".into());
                 self.with_file(&pager, &path);
@@ -560,16 +647,67 @@ impl App {
     }
 
     fn edit_all(&mut self, paths: &[PathBuf]) {
-        let editor = self
-            .state
+        let editor = self.editor();
+        self.with_files(&editor, paths);
+    }
+
+    fn editor(&self) -> OsString {
+        self.state
             .config
             .editor
             .clone()
             .map(OsString::from)
             .or_else(|| environment("VISUAL"))
             .or_else(|| environment("EDITOR"))
-            .unwrap_or_else(|| "vi".into());
-        self.with_files(&editor, paths);
+            .unwrap_or_else(|| "vi".into())
+    }
+
+    /// Writes the names to a file, waits for the editor and reads them back.
+    /// The terminal is the editor's meanwhile.
+    fn edit_names(&mut self, id: u64, text: Vec<u8>) {
+        let file = self.scratch.fresh().and_then(|dir| {
+            let file = dir.join("nombres");
+            fs::write(&file, text)?;
+            Ok(file)
+        });
+        let file = match file {
+            Ok(file) => file,
+            Err(e) => return self.notice(Severity::Error, format!("lista de nombres: {e}")),
+        };
+        let mut script = OsString::from("exec ");
+        script.push(self.editor());
+        script.push(" \"$@\"");
+        let mut command = Command::new("/bin/sh");
+        command.arg("-c").arg(script).arg("ferruxe").arg(&file);
+        let result = self.term.lend(|| command.status());
+        let status = self.resume(result);
+        let text = status
+            .filter(ExitStatus::success)
+            .and_then(|_| fs::read(&file).ok());
+        let effects = self.state.message(Message::Edited { id, text });
+        self.execute(effects);
+    }
+
+    fn extract(&mut self, path: PathBuf, then: Then) {
+        let scratch = self.scratch.clone();
+        self.mailbox.spawn("extract", move |mailbox| {
+            let copy = extract_copy(&path, &scratch).map_err(|e| e.to_string());
+            mailbox.send(Message::Extracted { copy, then });
+        });
+    }
+
+    fn compare(&mut self, id: u64, left: PathBuf, right: PathBuf, hidden: bool) {
+        self.comparison.store(id, Ordering::Relaxed);
+        let wanted = self.comparison.clone();
+        self.mailbox.spawn("compare", move |mailbox| {
+            let cancelled = || wanted.load(Ordering::Relaxed) != id;
+            let result = match compare::compare(&left, &right, hidden, &cancelled) {
+                Ok(Some(found)) => Ok(found),
+                Ok(None) => return,
+                Err(e) => Err(e.to_string()),
+            };
+            mailbox.send(Message::Compared { id, result });
+        });
     }
 
     /// `program` may carry arguments, as `$EDITOR` does, so a shell splits

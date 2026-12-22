@@ -1,7 +1,9 @@
 //! The state and how it changes. Pure: it takes keys and messages and gives
 //! back effects for others to carry out.
 
+mod bulk;
 mod command;
+mod compare;
 mod finder;
 mod launch;
 pub mod layout;
@@ -16,6 +18,7 @@ use std::sync::Arc;
 use crate::config::state::{self, PaneState, TabState};
 use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, View};
 use crate::find::{Found, Query};
+use crate::fs::compare::Comparison;
 use crate::fs::{Filter, FsInfo, Kind, Listing, Sort, SortKey, Users};
 use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
@@ -24,6 +27,7 @@ use crate::input::{
 use crate::open::Launch;
 use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
+use bulk::Bulk;
 pub use command::{CommandMode, Completion, Run};
 pub use finder::Finder;
 use layout::Layout;
@@ -56,6 +60,23 @@ pub enum Effect {
     /// Open with the editor, or hand over to `--choose-file`.
     Open(PathBuf),
     Edit(PathBuf),
+    /// Let the editor change a list of names.
+    EditNames {
+        id: u64,
+        text: Vec<u8>,
+    },
+    /// A file of an archive is wanted outside it, to be opened.
+    Extract {
+        path: PathBuf,
+        then: Then,
+    },
+    CompareDirs {
+        id: u64,
+        left: PathBuf,
+        right: PathBuf,
+        hidden: bool,
+    },
+    CancelCompare,
     EditAll(Vec<PathBuf>),
     /// A shell command of the command line.
     Run(Run),
@@ -103,6 +124,18 @@ pub enum Message {
         result: Result<u64, String>,
     },
     DirChanged(PathBuf),
+    Edited {
+        id: u64,
+        text: Option<Vec<u8>>,
+    },
+    Extracted {
+        copy: Result<PathBuf, String>,
+        then: Then,
+    },
+    Compared {
+        id: u64,
+        result: Result<Comparison, String>,
+    },
     Users(Users),
     Config(Box<Loaded>),
     Notice(Severity, String),
@@ -114,6 +147,14 @@ pub enum Message {
         output: crate::input::macros::Output,
         lines: Vec<Vec<u8>>,
     },
+}
+
+/// What to do with a file once it is out of its archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Then {
+    Open,
+    View,
+    Edit,
 }
 
 /// Why the programs of a file were asked for.
@@ -203,6 +244,14 @@ pub enum Mode {
         top: usize,
     },
     Command(CommandMode),
+    /// Two directories are being compared.
+    Comparing {
+        id: u64,
+        /// Mark what differs when done.
+        mark: bool,
+        left: PathBuf,
+        right: PathBuf,
+    },
     Find(Finder),
     /// The menu of `:file`.
     Programs {
@@ -230,6 +279,8 @@ pub struct State {
     pub size: (u16, u16),
     pub home: PathBuf,
     pub users: Users,
+    /// `--choose-file`: `Enter` picks an archive instead of going into it.
+    pub choosing: bool,
     pub notice: Option<(Severity, String)>,
     pub show_hints: bool,
     pub wrap: bool,
@@ -272,6 +323,8 @@ pub struct State {
     script_job: Option<u64>,
     /// What the finder asked to mark once its directory is shown.
     mark_on_arrival: Option<PathBuf>,
+    /// The names that are in the editor.
+    renaming: Option<(u64, Bulk)>,
     /// The `[[preview]]` rules, shared with each request.
     viewers: Arc<[Rule]>,
 }
@@ -288,6 +341,7 @@ impl State {
             size,
             home,
             users: Users::default(),
+            choosing: false,
             notice: None,
             show_hints: false,
             wrap: false,
@@ -320,6 +374,7 @@ impl State {
             script: VecDeque::new(),
             script_job: None,
             mark_on_arrival: None,
+            renaming: None,
             viewers: Arc::from([]),
         };
         state.configure(loaded);
@@ -533,6 +588,7 @@ impl State {
             Mode::List { .. } => self.list_key(key),
             Mode::Find(_) => self.finder_key(key),
             Mode::Programs { .. } => self.programs_key(key),
+            Mode::Comparing { .. } => self.comparing_key(key),
         }
         self.settle();
         Some(std::mem::take(&mut self.effects))
@@ -581,10 +637,6 @@ impl State {
 
     fn warn(&mut self, text: impl Into<String>) {
         self.notice = Some((Severity::Warning, text.into()));
-    }
-
-    fn later(&mut self, phase: u8, what: &str) {
-        self.warn(format!("«{what}» llega en la fase {phase}"));
     }
 
     fn action(&mut self, action: Action) {
@@ -774,16 +826,25 @@ impl State {
         let (Some(entry), Some(path)) = (pane.current(), pane.current_path()) else {
             return;
         };
-        if entry.is_dir() {
-            // Joining the name of a link keeps its path, as `cd` does.
-            self.navigate(path, Goal::Remembered);
-            return;
-        }
         let kind = match &entry.link {
             Some(link) => link.kind,
             None => Some(entry.kind),
         };
+        let archive = self.config.archives
+            && !self.choosing
+            && !pane.is_archive()
+            && kind == Some(Kind::File)
+            && crate::fs::archive::format_of(&entry.name).is_some();
+        if entry.is_dir() || archive {
+            // Joining the name of a link keeps its path, as `cd` does.
+            self.navigate(path, Goal::Remembered);
+            return;
+        }
         match kind {
+            Some(Kind::File) if pane.is_archive() => self.effects.push(Effect::Extract {
+                path,
+                then: Then::Open,
+            }),
             Some(Kind::File | Kind::Unknown) => self.effects.push(Effect::Open(path)),
             None => self.warn("el enlace está roto"),
             Some(_) => self.warn("no es un fichero normal: no se abre"),
@@ -908,6 +969,14 @@ impl State {
                 self.sync_to_cursor();
                 self.focus(1 - self.current_tab().active);
             }
+            Command::Shell | Command::Terminal if self.refuse_in_archive() => {}
+            Command::FuzzyFind if self.pane().is_archive() => {
+                self.warn("el buscador no entra en los archivos comprimidos");
+            }
+            Command::OpenBackground if self.pane().is_archive() => {
+                self.warn("dentro de un archivo comprimido, ábrelo con Intro");
+            }
+            Command::MakeDir if self.refuse_in_archive() => {}
             Command::Shell => {
                 let dir = self.pane().dir.clone();
                 self.effects.push(Effect::Shell(dir));
@@ -949,7 +1018,13 @@ impl State {
                 let pane = self.pane();
                 if let (Some(entry), Some(path)) = (pane.current(), pane.current_path()) {
                     let kind = entry.link.as_ref().map_or(Some(entry.kind), |l| l.kind);
-                    if kind == Some(Kind::File) {
+                    if kind == Some(Kind::File) && pane.is_archive() {
+                        let then = match command {
+                            Command::ViewFile => Then::View,
+                            _ => Then::Edit,
+                        };
+                        self.effects.push(Effect::Extract { path, then });
+                    } else if kind == Some(Kind::File) {
                         self.effects.push(match command {
                             Command::ViewFile => Effect::Page(path),
                             _ => Effect::Edit(path),
@@ -1138,6 +1213,19 @@ impl State {
 
     pub fn message(&mut self, message: Message) -> Vec<Effect> {
         match message {
+            Message::Edited { id, text } => self.edited(id, text),
+            Message::Extracted { copy, then } => match copy {
+                Ok(copy) => {
+                    self.info("copia de solo lectura: lo que cambies no vuelve al archivo");
+                    self.effects.push(match then {
+                        Then::Open => Effect::Open(copy),
+                        Then::View => Effect::Page(copy),
+                        Then::Edit => Effect::Edit(copy),
+                    });
+                }
+                Err(e) => self.notice = Some((Severity::Error, e)),
+            },
+            Message::Compared { id, result } => self.compared(id, result),
             Message::Listed { id, result } => {
                 if !self.completed(id, &result) {
                     self.listed(id, result);
@@ -1189,7 +1277,7 @@ impl State {
                         let pane = &mut self.tabs[t].panes[p];
                         if pane.pending.as_ref().is_some_and(|w| w.dir == dir) {
                             pane.stale = true;
-                        } else if pane.dir == dir
+                        } else if (pane.dir == dir || pane.archive_dir() == Some(&dir))
                             && pane.pending.is_none()
                             && pane.listing.is_some()
                         {
@@ -1302,6 +1390,7 @@ impl State {
                                 dir,
                                 entries: Vec::new(),
                                 sort: Sort::default(),
+                                archive: None,
                             })
                         }));
                     }
@@ -1384,6 +1473,7 @@ impl State {
                 dir: pending.dir.clone(),
                 entries: Vec::new(),
                 sort: self.tabs[tab].panes[pane].sort,
+                archive: None,
             };
             self.tabs[tab].panes[pane].accept(Arc::new(listing), pending);
         }
@@ -1452,7 +1542,8 @@ impl State {
                 );
             }
             let pane = &self.tabs[tab].panes[p];
-            watch.push(pane.dir.clone());
+            // Inside an archive there is nothing to watch but its file.
+            watch.push(pane.archive_dir().unwrap_or(&pane.dir).to_path_buf());
             // Watched before it is read, so that no change is missed.
             watch.extend(pane.pending.as_ref().map(|w| w.dir.clone()));
         }
@@ -1490,6 +1581,7 @@ impl State {
                 height: layout.rows,
                 show_hidden: finder.hidden,
                 viewers: self.viewers.clone(),
+                archives: self.config.archives,
             }),
             _ => layout.preview.and_then(|area| {
                 Some(Request {
@@ -1499,6 +1591,7 @@ impl State {
                     height: layout.rows,
                     show_hidden: pane.show_hidden,
                     viewers: self.viewers.clone(),
+                    archives: self.config.archives,
                 })
             }),
         };
@@ -1552,6 +1645,22 @@ impl State {
             }
         }
         self.parser.continuations()
+    }
+
+    /// Warns, and leaves Visual, if the pane shows the inside of an archive.
+    fn refuse_in_archive(&mut self) -> bool {
+        let inside = self.pane().is_archive();
+        if inside {
+            self.refuse_archive();
+        }
+        inside
+    }
+
+    fn refuse_archive(&mut self) {
+        if matches!(self.mode, Mode::Visual) {
+            self.leave_visual();
+        }
+        self.warn("los archivos comprimidos son de solo lectura");
     }
 
     /// Name of the first component of a tab, for the tab bar.

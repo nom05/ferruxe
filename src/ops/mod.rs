@@ -8,8 +8,10 @@ mod journal;
 mod meta;
 mod mode;
 mod queue;
+mod rename;
 mod sys;
 mod trash;
+mod unpack;
 
 pub use control::{Answer, Choice, Conflict, Control, Progress};
 pub use device::{Device, device};

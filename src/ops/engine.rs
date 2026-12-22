@@ -19,8 +19,10 @@ use super::explain;
 use super::journal::{Journal, Step};
 use super::meta::{Losses, Object, Stat, preserve};
 use super::mode::ModeChange;
+use super::rename;
 use super::sys::Sys;
 use super::trash::{Info, Trash};
+use super::unpack::Staging;
 
 /// Files from this size on are copied one at a time.
 const LARGE: u64 = 4 << 20;
@@ -52,6 +54,8 @@ pub enum Request {
         from: PathBuf,
         to: PathBuf,
     },
+    /// All the pairs or none, even if they swap names.
+    RenameMany(Vec<(PathBuf, PathBuf)>),
     /// Symbolic links named `to` that lead to `from`.
     Link {
         items: Vec<(PathBuf, PathBuf)>,
@@ -122,16 +126,23 @@ impl Report {
 
     /// The first thing that appeared outside the trash.
     pub fn arrived(&self) -> Option<&Path> {
+        // A name that was only passed through does not count.
+        let left = |path: &Path| {
+            self.steps
+                .iter()
+                .any(|s| matches!(s, Step::Move { from, .. } if from == path))
+        };
+        let several = self.steps.len() > 1;
         self.steps.iter().find_map(|step| match step {
             Step::Move {
                 to, added: None, ..
-            } => Some(to.as_path()),
+            } if !(several && left(to)) => Some(to.as_path()),
             Step::Create { path, .. } => Some(path.as_path()),
             _ => None,
         })
     }
 
-    fn fail(&mut self, path: &Path, message: impl Into<String>) {
+    pub(super) fn fail(&mut self, path: &Path, message: impl Into<String>) {
         self.failed += 1;
         if self.errors.len() < MAX_ERRORS {
             self.errors.push((path.to_path_buf(), message.into()));
@@ -158,12 +169,14 @@ impl Engine {
             refused: Refused::default(),
             report: Mutex::default(),
             losses: Mutex::default(),
+            staged: Mutex::default(),
         };
         match request {
             Request::Transfer(items) => run.transfer(items),
             Request::Trash(paths) => run.send_to_trash(paths),
             Request::Delete(paths) => run.delete(paths),
             Request::Rename { from, to } => run.rename(from, to),
+            Request::RenameMany(pairs) => run.rename_many(pairs),
             Request::Link { items, relative } => run.link(items, *relative),
             Request::MakeDir { paths, parents } => run.make_dirs(paths, *parents),
             Request::Touch(paths) => run.touch(paths),
@@ -180,14 +193,16 @@ impl Engine {
     }
 }
 
-struct Run<'a> {
+pub(super) struct Run<'a> {
     sys: &'a dyn Sys,
     trash: &'a Trash,
     threads: usize,
-    control: &'a Control,
+    pub(super) control: &'a Control,
     refused: Refused,
     report: Mutex<Report>,
     losses: Mutex<Losses>,
+    /// Where what came out of archives waits to be moved.
+    pub(super) staged: Mutex<Staging>,
 }
 
 /// An item with nothing left to decide.
@@ -230,13 +245,13 @@ struct Tree {
     newest: (i64, u32),
 }
 
-fn now() -> (i64, u32) {
+pub(super) fn now() -> (i64, u32) {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_nanos()))
 }
 
-fn temporary(near: &Path) -> PathBuf {
+pub(super) fn temporary(near: &Path) -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let n = NEXT.fetch_add(1, Relaxed);
     near.with_file_name(format!(".ferruxe-{}-{n}.part", std::process::id()))
@@ -291,7 +306,7 @@ fn is_code(e: &io::Error, errno: Errno) -> bool {
 }
 
 /// Removes our own temporary tree, even with read-only directories in it.
-fn remove_temporary(path: &Path) {
+pub(super) fn remove_temporary(path: &Path) {
     let Ok(stat) = Stat::of(path) else { return };
     if !stat.is_dir() {
         let _ = fs::remove_file(path);
@@ -312,16 +327,16 @@ fn remove_temporary(path: &Path) {
     let _ = fs::remove_dir_all(path);
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 impl Run<'_> {
-    fn report(&self) -> MutexGuard<'_, Report> {
+    pub(super) fn report(&self) -> MutexGuard<'_, Report> {
         lock(&self.report)
     }
 
-    fn fail(&self, path: &Path, error: &io::Error) {
+    pub(super) fn fail(&self, path: &Path, error: &io::Error) {
         self.report().fail(path, explain(error));
     }
 
@@ -336,6 +351,12 @@ impl Run<'_> {
     // --- Copy and move ---------------------------------------------------
 
     fn transfer(&self, items: &[Item]) {
+        let items = self.unpack(items);
+        self.transfer_real(&items);
+        self.forget_stages();
+    }
+
+    fn transfer_real(&self, items: &[Item]) {
         let mut todo: VecDeque<(Item, Option<Choice>)> = VecDeque::new();
         let mut directories = 0;
         for item in items {
@@ -347,7 +368,7 @@ impl Run<'_> {
                 Ok(stat) => {
                     if stat.is_dir() {
                         directories += 1;
-                    } else {
+                    } else if !self.is_staged(&item.from) {
                         self.control.expect(1, stat.size);
                     }
                     todo.push_back((item.clone(), None));
@@ -399,6 +420,7 @@ impl Run<'_> {
                         self.control.add_conflict(Conflict {
                             id: next_id,
                             from: item.from.clone(),
+                            origin: self.origin(&item.from),
                             to: item.to.clone(),
                             source,
                             target,
@@ -496,6 +518,7 @@ impl Run<'_> {
         let conflict = Conflict {
             id: 0,
             from: item.from.clone(),
+            origin: self.origin(&item.from),
             to: item.to.clone(),
             source: stat,
             target,
@@ -532,6 +555,7 @@ impl Run<'_> {
                         for child in &children {
                             if let Ok(stat) = Stat::of(&child.from)
                                 && !stat.is_dir()
+                                && !self.is_staged(&child.from)
                             {
                                 self.control.expect(1, stat.size);
                             }
@@ -547,7 +571,7 @@ impl Run<'_> {
         };
         if !replace {
             self.report().skipped += 1;
-            if !stat.is_dir() {
+            if !stat.is_dir() && !self.is_staged(&item.from) {
                 self.control.add_file();
                 self.control.add_bytes(stat.size);
             }
@@ -583,7 +607,7 @@ impl Run<'_> {
                         let _ = fs::remove_file(&note.path);
                     }
                     let stat = Stat::of(to).unwrap_or(ready.stat);
-                    if !stat.is_dir() {
+                    if !stat.is_dir() && !self.is_staged(from) {
                         self.control.add_file();
                         self.control.add_bytes(stat.size);
                     }
@@ -1298,6 +1322,77 @@ impl Run<'_> {
         }
     }
 
+    fn rename_many(&self, pairs: &[(PathBuf, PathBuf)]) {
+        let pairs: Vec<(PathBuf, PathBuf)> =
+            pairs.iter().filter(|(a, b)| a != b).cloned().collect();
+        self.control.expect(pairs.len() as u64, 0);
+        self.control.set_counted(true);
+        let apart = match rename::check(&pairs) {
+            Ok(apart) => apart,
+            Err((path, why)) => {
+                return self
+                    .report()
+                    .fail(&path, format!("{why}: no se ha tocado nada"));
+            }
+        };
+        let mut done: Vec<Step> = Vec::new();
+        for (from, to) in rename::order(&pairs, &apart) {
+            let renamed = self
+                .control
+                .check()
+                .map_err(|_| (from.clone(), None))
+                .and_then(|()| {
+                    self.sys
+                        .rename(&from, &to)
+                        .and_then(|()| Stat::of(&to))
+                        .map_err(|e| (from.clone(), Some(e)))
+                });
+            match renamed {
+                Ok(stat) => done.push(Step::Move {
+                    from,
+                    to,
+                    was: stat,
+                    stat,
+                    added: None,
+                    removed: None,
+                }),
+                Err((path, error)) => {
+                    if let Some(e) = error {
+                        self.fail(&path, &e);
+                    }
+                    return self.roll_back(done);
+                }
+            }
+        }
+        for _ in &pairs {
+            self.control.add_file();
+        }
+        let mut report = self.report();
+        report.done = pairs.len() as u64;
+        report.steps = done;
+    }
+
+    /// Gives the old names back, newest first. What cannot go back stays
+    /// noted, to be undone later.
+    fn roll_back(&self, mut done: Vec<Step>) {
+        while let Some(step) = done.last() {
+            let Step::Move { from, to, .. } = step else {
+                break;
+            };
+            if self.sys.rename(to, from).is_err() {
+                break;
+            }
+            done.pop();
+        }
+        if !done.is_empty() {
+            let mut report = self.report();
+            report
+                .warnings
+                .push("renombrado solo en parte: u vuelve atrás".into());
+            report.steps = done;
+        }
+    }
+
     fn created(&self, path: &Path) {
         if let Ok(stat) = Stat::of(path) {
             let mut report = self.report();
@@ -1556,6 +1651,7 @@ impl Run<'_> {
             refused: Refused::default(),
             report: Mutex::default(),
             losses: Mutex::default(),
+            staged: Mutex::default(),
         };
         engine.transfer(&[Item {
             from: from.to_path_buf(),

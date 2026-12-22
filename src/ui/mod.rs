@@ -273,6 +273,7 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
         Mode::Rename(_) | Mode::MakeDir { .. } => ("INSERCIÓN", theme.mode_search),
         Mode::Confirm(_) | Mode::Conflict { .. } => ("PREGUNTA", theme.pending),
         Mode::Jobs { .. } | Mode::Errors { .. } => ("OPERACIONES", theme.pending),
+        Mode::Comparing { .. } => ("COMPARANDO", theme.mode_search),
     };
 
     let mut right = String::new();
@@ -347,6 +348,11 @@ fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> 
     let state = cx.state;
     let width = usize::from(area.width);
     // A complaint about what was typed goes over it until the next key.
+    if matches!(state.mode, Mode::Comparing { .. }) {
+        let text = "comparando por contenido… Esc cancela";
+        buffer.set_string(area.x + 1, area.y, text, cx.palette.secondary());
+        return None;
+    }
     let typed = state.typed_line().filter(|_| state.notice.is_none());
     if let Some((label, before, after)) = typed {
         let before = format!("{label}{}", text::sanitize(before));

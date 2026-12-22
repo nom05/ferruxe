@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use ferruxe::config::{self, Loaded, state as saved};
 use ferruxe::core::{Effect, JobOrder, Message, State};
 use ferruxe::find;
-use ferruxe::fs::{FsInfo, Kind, Users, list};
+use ferruxe::fs::{FsInfo, Kind, Users, compare, list};
 use ferruxe::input::parse_keys;
 use ferruxe::ops::{Event, JobView, Queue, Real, Report, Request, Step, Trash};
 use ferruxe::preview;
@@ -135,6 +135,17 @@ impl Harness {
                     }
                     Message::Found(find::search(&query))
                 }
+                Effect::CompareDirs {
+                    id,
+                    left,
+                    right,
+                    hidden,
+                } => {
+                    let result = compare::compare(&left, &right, hidden, &|| false)
+                        .map(|found| found.expect("not cancelled"))
+                        .map_err(|e| e.to_string());
+                    Message::Compared { id, result }
+                }
                 Effect::Submit { id, title, request } => {
                     if !self.is_inside(&request) {
                         // Random keys may climb out of the test.
@@ -183,8 +194,14 @@ impl Harness {
     /// Nothing outside the temporary directory is ever touched.
     fn is_inside(&self, request: &Request) -> bool {
         let root = fs::canonicalize(self.tmp.path()).unwrap();
+        // Inside an archive the parent is not a directory: the nearest one
+        // that exists counts.
         let inside = |path: &Path| {
-            path.parent()
+            let plain = !path.components().any(|c| c == Component::ParentDir);
+            path.ancestors()
+                .skip(1)
+                .find(|a| a.is_dir())
+                .filter(|_| plain)
                 .and_then(|dir| fs::canonicalize(dir).ok())
                 .is_some_and(|dir| dir.starts_with(&root) || dir.starts_with(self.far.path()))
         };
@@ -192,6 +209,7 @@ impl Harness {
             Request::Transfer(items) => items.iter().all(|i| inside(&i.from) && inside(&i.to)),
             Request::Trash(paths) | Request::Delete(paths) => paths.iter().all(|p| inside(p)),
             Request::Rename { from, to } => inside(from) && inside(to),
+            Request::RenameMany(pairs) => pairs.iter().all(|(a, b)| inside(a) && inside(b)),
             Request::Link { items, .. } => items.iter().all(|(a, b)| inside(a) && inside(b)),
             // The parents may be missing: the nearest one that exists counts.
             Request::MakeDir { paths, .. } => paths.iter().all(|p| {
@@ -252,6 +270,15 @@ impl Harness {
             .collect();
         names.sort();
         names
+    }
+
+    /// Names in the list on screen, in its order.
+    pub fn names_shown(&self) -> Vec<String> {
+        let pane = self.state.pane();
+        (0..pane.len())
+            .filter_map(|i| pane.entry(i))
+            .map(|e| e.name.to_string_lossy().into_owned())
+            .collect()
     }
 
     /// Names held by a register.

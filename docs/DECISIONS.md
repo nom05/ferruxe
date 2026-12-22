@@ -225,3 +225,47 @@
 - Al recargar la configuración solo se aplica si su valor ha cambiado, para que
   guardar el fichero por otra cosa no deshaga un `za`.
 - **`:set dotfiles`** actúa en el panel activo, como `za`.
+
+## Fase 4: renombrado en bloque
+
+- **Cuándo abre el editor:** `cw`, `cc`, `I`, `A` y `cW` con varios ficheros, y
+  `:rename` sin nombre, también con uno, como vifm.
+- **Una línea vacía** deja el nombre como está. Ni más ni menos líneas que
+  ficheros. No hay comentarios: un nombre puede empezar por `#`.
+- **Solo nombres**, sin `/`: no se mueven ficheros a otros directorios.
+- **Ante un fallo en la lista** se pregunta si volver a editar lo escrito.
+- **Ciclos:** un fichero del ciclo pasa por `.ferruxe-rename-…-nombre`. Si el
+  programa muere justo ahí, ese fichero queda con ese nombre, y no se borra solo.
+- **Nombres con salto de línea o retorno de carro** no caben en la lista: se
+  rechaza la operación. Los que no son UTF-8 van tal cual al editor; si tu editor
+  los recodifica, el fichero se renombra a lo que haya guardado.
+
+## Fase 4: archivos comprimidos
+
+- **`Intro` entra** en lugar de aplicar la regla `[[open]]`, aunque el vifmrc
+  importado tenga una. `[behavior] archives = false` lo desactiva, y con
+  `--choose-file` se elige el archivo.
+- **Solo lectura.** Mover hacia fuera sería borrar dentro: se rechaza. Tampoco
+  hay órdenes de shell, buscador ni `gb` dentro.
+- **Lo que no se enseña:** miembros con `..` o ruta absoluta, lo que cuelga de un
+  enlace, dispositivos y tuberías. Los enlaces solo se siguen dentro del archivo.
+- **Al extraer** se quitan setuid, setgid y sticky; no se conservan propietario
+  ni atributos extendidos. Primero directorios y ficheros, y al final los enlaces.
+- **Copiar es extraer** a un directorio oculto junto al destino y moverlo, así
+  que hay conflictos, `u` y ningún fichero a medias. Ese temporal puede quedar si
+  el programa muere.
+- **Vista previa:** un `tar` comprimido de más de 64 MiB no se lista hasta entrar.
+  Un índice admite 500 000 miembros.
+- **Sin soporte:** `7z`, `rar`, `iso`, y los `zip` cifrados o comprimidos con
+  algo que no sea deflate (se listan, pero no se extraen).
+- **Dependencias, en Rust puro:** `zip`, `tar`, `flate2`, `bzip2` (con
+  `libbz2-rs-sys`), `lzma-rust2` y `ruzstd`.
+
+## Fase 4: comparación
+
+- **Por contenido**, no por tamaño y fecha, para que «igual» sea seguro. Los
+  enlaces se comparan por su destino y no se siguen.
+- **Un directorio que solo está en un lado** sale una vez, sin lo que contiene.
+- **Ocultos:** según el panel activo.
+- **`:compare!`** marca; sin `!` no, porque `dd` actúa sobre lo marcado.
+- **No entra en archivos comprimidos.** Se listan hasta 10 000 diferencias.

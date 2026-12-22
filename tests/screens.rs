@@ -197,6 +197,7 @@ fn screen_conflict() {
             source: Stat::of(&from).unwrap(),
             target: Stat::of(&to).unwrap(),
             from,
+            origin: None,
             to,
         }];
         show_jobs(&mut h, vec![waiting]);

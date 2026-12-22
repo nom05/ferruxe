@@ -525,6 +525,9 @@ impl State {
         pause: bool,
         background: bool,
     ) -> Result<(), String> {
+        if self.pane().is_archive() {
+            return Err("los archivos comprimidos son de solo lectura: sin órdenes dentro".into());
+        }
         let context = self.macro_context(range, args)?;
         let expanded = macros::shell(script, &context)?;
         self.effects.push(Effect::Run(Run {
@@ -675,6 +678,17 @@ impl State {
         let text = word.as_ref().map(|w| w.to_string_lossy().into_owned());
         let tab = self.current_tab();
         let other = tab.panes[1 - tab.active].dir.clone();
+        let into_other = tab.panes[1 - tab.active].is_archive() && word.is_none();
+        let changes = matches!(
+            name,
+            "mkdir" | "touch" | "move" | "delete" | "rename" | "chmod" | "edit"
+        );
+        if (changes && self.refuse_in_archive()) || (name == "copy" && into_other) {
+            if name == "copy" {
+                self.refuse_archive();
+            }
+            return Ok(());
+        }
         match name {
             "cd" => {
                 let dir = match text.as_deref() {
@@ -750,16 +764,15 @@ impl State {
                 self.apply(operator, register, paths);
             }
             "rename" => match word {
+                // In the editor, even if it is only one, as vifm does.
                 None => {
-                    if let Some(range) = range {
-                        self.lines(range)?;
-                    }
-                    self.begin_rename(Command::RenameEnd);
+                    let paths = self.targets(range)?;
+                    self.begin_bulk(paths, false);
                 }
                 Some(new) => {
                     let paths = self.targets(range)?;
                     let [from] = paths.as_slice() else {
-                        return Err("renombrar varios llega en la fase 4".into());
+                        return Err("para varios, «rename» sin nombre abre el editor".into());
                     };
                     let bytes = new.as_os_str().as_bytes();
                     if words.len() > 1 || bytes.contains(&b'/') || new == Path::new("..") {
@@ -954,7 +967,14 @@ impl State {
                 };
                 self.effects.push(Effect::EditAll(paths));
             }
+            "file" if self.pane().is_archive() => {
+                return Err("dentro de un archivo comprimido, ábrelo con Intro".into());
+            }
             "file" => self.ask_programs(super::Purpose::Menu),
+            "compare" if words.is_empty() => self.compare_dirs(bang)?,
+            "compare" => {
+                return Err("«compare» compara los dos paneles: no lleva argumentos".into());
+            }
             "trash" => match text.as_deref() {
                 None => {
                     let dir = self.trash_dir.join("files");

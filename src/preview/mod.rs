@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use crate::config::{Rgb, Rule};
-use crate::fs::{Entry, Sort, list};
+use crate::fs::{Entry, Sort, archive, list};
 use crate::text;
 pub use highlight::Highlighter;
 pub use picture::{Picture, picker};
@@ -24,6 +24,9 @@ pub use ratatui_image::picker::{Picker, ProtocolType as Protocol};
 
 /// Moving through a list must not start one preview per file.
 const DEBOUNCE: Duration = Duration::from_millis(50);
+/// Compressed tar files over this size are only read when entered: listing
+/// them means decompressing them whole.
+const MAX_PACKED: u64 = 64 << 20;
 /// No screen shows more of a file than this.
 const MAX_BYTES: u64 = 256 * 1024;
 const MAX_LINE: usize = 4096;
@@ -40,6 +43,8 @@ pub struct Request {
     pub show_hidden: bool,
     /// The `[[preview]]` rules.
     pub viewers: Arc<[Rule]>,
+    /// Show the contents of zip and tar files.
+    pub archives: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,8 +102,14 @@ pub fn compute_with(
         Some(link) => link.kind,
         None => Some(entry.kind),
     };
+    // Nothing but us can read what is inside an archive.
+    let (within, packed) = match archive::split(&request.path) {
+        Some((_, inner)) if !inner.as_os_str().is_empty() => (true, false),
+        Some(_) => (false, request.archives && kind == Some(Kind::File)),
+        None => (false, false),
+    };
     let viewed = match kind {
-        Some(Kind::Dir | Kind::File) if !request.viewers.is_empty() => {
+        Some(Kind::Dir | Kind::File) if !within && !request.viewers.is_empty() => {
             let search = crate::open::search_path();
             let is_dir = kind == Some(Kind::Dir);
             crate::open::rules_for(&request.path, is_dir, &request.viewers, &search)
@@ -110,6 +121,9 @@ pub fn compute_with(
     let body = match kind {
         _ if viewed.is_some() => Ok(viewed.expect("checked")),
         Some(Kind::Dir) => tree(request, cancelled),
+        Some(Kind::File) if within => member(request, highlighter, picker, cancelled),
+        Some(Kind::File) if packed => packed_tree(request, cancelled)
+            .or_else(|_| file(request, highlighter, picker, cancelled)),
         Some(Kind::File) => file(request, highlighter, picker, cancelled),
         Some(Kind::Fifo) => Ok(Body::Card("tubería")),
         Some(Kind::Socket) => Ok(Body::Card("socket")),
@@ -125,6 +139,33 @@ pub fn compute_with(
         entry: entry.clone(),
         body: body.unwrap_or_else(|e| Body::Failed(e.to_string())),
     })
+}
+
+fn packed_tree(request: &Request, cancelled: &dyn Fn() -> bool) -> io::Result<Body> {
+    let compressed = archive::format_of(&request.entry.name)
+        .is_some_and(|f| !matches!(f, archive::Format::Zip | archive::Format::Tar));
+    if compressed && std::fs::metadata(&request.path)?.len() > MAX_PACKED {
+        return Ok(Body::Card("archivo comprimido grande: entra para verlo"));
+    }
+    tree(request, cancelled)
+}
+
+/// A file inside an archive.
+fn member(
+    request: &Request,
+    highlighter: &mut Option<Highlighter>,
+    picker: Option<&Picker>,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Body> {
+    let mut data = archive::head(&request.path, MAX_BYTES)?;
+    if infer::is_image(&data) && request.entry.size > MAX_BYTES {
+        if request.entry.size > picture::MAX_FILE {
+            return Ok(Body::Card("imagen"));
+        }
+        data = archive::head(&request.path, picture::MAX_FILE)?;
+    }
+    let size = data.len() as u64;
+    show(request, data, size, None, highlighter, picker, cancelled)
 }
 
 fn tree(request: &Request, cancelled: &dyn Fn() -> bool) -> io::Result<Body> {
@@ -189,17 +230,41 @@ fn file(
     }
     let mut data = Vec::new();
     (&mut file).take(MAX_BYTES).read_to_end(&mut data)?;
+    let size = meta.len();
+    show(
+        request,
+        data,
+        size,
+        Some(file),
+        highlighter,
+        picker,
+        cancelled,
+    )
+}
+
+/// Draws the start of a file. `rest` gives what follows it.
+fn show(
+    request: &Request,
+    mut data: Vec<u8>,
+    size: u64,
+    rest: Option<std::fs::File>,
+    highlighter: &mut Option<Highlighter>,
+    picker: Option<&Picker>,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<Body> {
     if data.is_empty() {
         return Ok(Body::Card("fichero vacío"));
     }
     // SVG is text and is shown as such.
     if infer::is_image(&data) {
         let picture = picker
-            .filter(|_| meta.len() <= picture::MAX_FILE && !cancelled())
+            .filter(|_| size <= picture::MAX_FILE && !cancelled())
             .and_then(|picker| {
-                let mut rest = Vec::new();
-                file.take(picture::MAX_FILE).read_to_end(&mut rest).ok()?;
-                data.extend(rest);
+                if let Some(file) = rest {
+                    let mut more = Vec::new();
+                    file.take(picture::MAX_FILE).read_to_end(&mut more).ok()?;
+                    data.extend(more);
+                }
                 let height = u16::try_from(request.height).unwrap_or(u16::MAX);
                 picture::load(&data, picker, request.width, height)
             });
@@ -311,6 +376,7 @@ mod tests {
             height: 5,
             show_hidden: false,
             viewers: Arc::from([]),
+            archives: true,
         };
         compute(&request, &mut None, &|| false).unwrap().body
     }
@@ -383,6 +449,7 @@ mod tests {
                 height: 5,
                 show_hidden: false,
                 viewers: Arc::from([]),
+                archives: true,
             });
         }
         let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();

@@ -79,6 +79,8 @@ pub struct Listing {
     pub dir: PathBuf,
     pub entries: Vec<Entry>,
     pub sort: Sort,
+    /// The file that this is inside of. Nothing there can be changed.
+    pub archive: Option<PathBuf>,
 }
 
 /// Below this many entries one thread is faster than starting more.
@@ -87,11 +89,13 @@ const MAX_THREADS: usize = 8;
 
 /// Reads and sorts a directory. Blocks: call it from a worker.
 pub fn list(dir: &Path, sort: Sort) -> io::Result<Listing> {
-    let fd = open(
-        dir,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    let fd = match open(dir, flags, Mode::empty()) {
+        Ok(fd) => fd,
+        // A file on the way: it may be an archive to look into.
+        Err(rustix::io::Errno::NOTDIR) => return super::archive::list(dir, sort),
+        Err(e) => return Err(e.into()),
+    };
     let mut names: Vec<(CString, FileType)> = Vec::new();
     for entry in Dir::read_from(&fd)? {
         let entry = entry?;
@@ -143,6 +147,7 @@ pub fn list(dir: &Path, sort: Sort) -> io::Result<Listing> {
         dir: dir.to_path_buf(),
         entries,
         sort,
+        archive: None,
     })
 }
 

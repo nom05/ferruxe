@@ -46,12 +46,13 @@ pub enum Statement {
 }
 
 /// Every command with its shortest abbreviation and what it does.
-pub const COMMANDS: [(&str, usize, &str); 39] = [
+pub const COMMANDS: [(&str, usize, &str); 40] = [
     ("cd", 2, "cambiar de directorio"),
     ("pwd", 2, "mostrar el directorio"),
     ("mkdir", 3, "crear directorios"),
     ("touch", 3, "crear ficheros vacíos"),
     ("copy", 2, "copiar a otro sitio"),
+    ("compare", 4, "comparar con el otro panel"),
     ("move", 1, "mover a otro sitio"),
     ("delete", 1, "a la papelera"),
     ("rename", 3, "renombrar"),

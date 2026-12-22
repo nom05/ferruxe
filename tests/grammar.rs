@@ -330,8 +330,9 @@ fn renaming_in_the_row() {
     assert_eq!(h.names("d"), ["mi foto2.jpeg", "otra"]);
     h.keys("ccx<esc>");
     assert_eq!(h.names("d"), ["mi foto2.jpeg", "otra"]);
+    // Several are renamed in the editor: see `tests/rename.rs`.
     h.keys("Vjcw");
-    assert!(h.notice().contains("fase 4"));
+    assert!(matches!(h.others.pop(), Some(Effect::EditNames { .. })));
 }
 
 #[test]
