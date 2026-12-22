@@ -6,12 +6,14 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime};
 
 use ferruxe::config::{self, Loaded, state as saved};
-use ferruxe::core::{Effect, Message, State};
+use ferruxe::core::{Effect, JobOrder, Message, State};
 use ferruxe::fs::{FsInfo, Kind, Users, list};
 use ferruxe::input::parse_keys;
+use ferruxe::ops::{Event, JobView, Queue, Real, Report, Request, Step, Trash};
 use ferruxe::preview;
 use ferruxe::ui::{self, Depth, Screen};
 use ratatui::Terminal;
@@ -23,6 +25,11 @@ pub struct Harness {
     pub home: PathBuf,
     /// Effects that belong to the rest of the program.
     pub others: Vec<Effect>,
+    pub trash: PathBuf,
+    queue: Queue,
+    events: Receiver<Event>,
+    /// In another file system.
+    pub far: TempDir,
     tmp: TempDir,
 }
 
@@ -62,10 +69,21 @@ impl Harness {
         let mut state = State::new(loaded, home.clone(), size);
         state.users = Users::parse(b"nom05:x:1000:1000::/:/bin/sh", b"nom05:x:1000:");
         let effects = state.start(&[start], &saved::State::default(), &home);
+        let trash = fs::canonicalize(tmp.path()).unwrap().join("Trash");
+        let (sender, events) = channel();
+        let far = tempfile::tempdir_in("/dev/shm").unwrap();
+        let place = Trash::new(trash.clone()).with_ceiling(far.path().into());
+        let queue = Queue::start(Arc::new(Real), place, move |event| {
+            let _ = sender.send(event);
+        });
         let mut harness = Self {
             state,
             home,
             others: Vec::new(),
+            trash,
+            queue,
+            events,
+            far,
             tmp,
         };
         harness.carry_out(effects);
@@ -107,6 +125,41 @@ impl Harness {
                 Effect::Preview(request) => Message::Previewed(
                     preview::compute(&request, &mut None, &|| false).expect("not cancelled"),
                 ),
+                Effect::Submit { id, title, request } => {
+                    if !self.is_inside(&request) {
+                        // Random keys may climb out of the test.
+                        let report = Report {
+                            errors: vec![(PathBuf::new(), "fuera de la prueba".into())],
+                            failed: 1,
+                            ..Report::default()
+                        };
+                        let report = Box::new(report);
+                        queue.extend(self.state.message(Message::Job(Event::Done { id, report })));
+                        continue;
+                    }
+                    self.queue.submit(id, title, request);
+                    let effects = self.wait(id);
+                    queue.extend(effects);
+                    continue;
+                }
+                Effect::Job(order) => {
+                    match order {
+                        JobOrder::Answer(id, answer) => {
+                            self.queue.answer(id, answer);
+                            let effects = self.wait(id);
+                            queue.extend(effects);
+                        }
+                        JobOrder::Cancel(id) => {
+                            self.queue.cancel(id);
+                            let effects = self.wait(id);
+                            queue.extend(effects);
+                        }
+                        JobOrder::TogglePause(id) => self.queue.toggle_pause(id),
+                        JobOrder::Shift { id, up } => self.queue.shift(id, up),
+                        JobOrder::Dismiss(id) => self.queue.dismiss(id),
+                    }
+                    continue;
+                }
                 Effect::Watch(_) | Effect::CancelPreview => continue,
                 other => {
                     self.others.push(other);
@@ -115,6 +168,77 @@ impl Harness {
             };
             queue.extend(self.state.message(message));
         }
+    }
+
+    /// Nothing outside the temporary directory is ever touched.
+    fn is_inside(&self, request: &Request) -> bool {
+        let root = fs::canonicalize(self.tmp.path()).unwrap();
+        let inside = |path: &Path| {
+            path.parent()
+                .and_then(|dir| fs::canonicalize(dir).ok())
+                .is_some_and(|dir| dir.starts_with(&root) || dir.starts_with(self.far.path()))
+        };
+        match request {
+            Request::Transfer(items) => items.iter().all(|i| inside(&i.from) && inside(&i.to)),
+            Request::Trash(paths) | Request::Delete(paths) => paths.iter().all(|p| inside(p)),
+            Request::Rename { from, to } => inside(from) && inside(to),
+            Request::Link { items, .. } => items.iter().all(|(a, b)| inside(a) && inside(b)),
+            Request::MakeDir(path) => inside(path),
+            // The steps come from operations that passed this same check; a
+            // parent that is gone makes the engine refuse them.
+            Request::Invert(journal) => journal.steps.iter().all(|step| match step {
+                Step::Move { from, to, .. } => from.starts_with(&root) && to.starts_with(&root),
+                Step::Create { path, .. }
+                | Step::RemoveDir { path, .. }
+                | Step::MakeDir { path, .. } => path.starts_with(&root),
+            }),
+        }
+    }
+
+    /// Until the job ends or asks something new.
+    fn wait(&mut self, id: u64) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        loop {
+            let event = self
+                .events
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the job ends or asks");
+            let over = match &event {
+                Event::Done { id: done, .. } => *done == id,
+                Event::Jobs(jobs) => jobs.iter().any(|j| j.id == id && self.asks(j)),
+                Event::Synced { .. } => false,
+            };
+            effects.extend(self.state.message(Message::Job(event)));
+            if over {
+                return effects;
+            }
+        }
+    }
+
+    fn asks(&self, job: &JobView) -> bool {
+        use ferruxe::ops::JobState;
+        // Behind a paused one, a queued job would never end either.
+        matches!(job.state, JobState::Paused | JobState::Queued)
+            || (job.state == JobState::Waiting && !job.conflicts.is_empty())
+    }
+
+    /// Names in the directory of the test, in order.
+    pub fn names(&self, dir: &str) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(self.home.join(dir))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Names held by a register.
+    pub fn register(&self, name: char) -> Vec<String> {
+        self.state.registers.get(&name).map_or(Vec::new(), |held| {
+            held.iter()
+                .map(|h| h.name.to_string_lossy().into_owned())
+                .collect()
+        })
     }
 
     pub fn keys(&mut self, text: &str) -> &mut Self {

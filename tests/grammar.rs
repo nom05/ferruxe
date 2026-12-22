@@ -71,7 +71,7 @@ fn g16_count_moves_between_tabs() {
 
 #[test]
 fn g18_an_invalid_key_after_an_operator_changes_nothing() {
-    for keys in ["dx", "df", "dl", "d<f9>", "\"add<esc>\"a3dz"] {
+    for keys in ["dx", "df", "dl", "d<f9>", "\"ad<esc>\"a3dz"] {
         let mut h = Harness::twenty();
         h.keys(keys);
         assert_eq!(h.cursor(), "f01", "{keys}");
@@ -81,32 +81,339 @@ fn g18_an_invalid_key_after_an_operator_changes_nothing() {
     }
 }
 
+/// `f01`, `f02`…
+fn numbered(range: std::ops::RangeInclusive<u32>) -> Vec<String> {
+    range.map(|i| format!("f{i:02}")).collect()
+}
+
+/// The keys cut exactly these files: they are in the trash and in the
+/// register, and the rest stay.
+fn assert_cut(keys: &str, range: std::ops::RangeInclusive<u32>) -> Harness {
+    let mut h = Harness::twenty();
+    h.keys(keys);
+    let cut = numbered(range);
+    let left: Vec<String> = numbered(1..=20)
+        .into_iter()
+        .filter(|n| !cut.contains(n))
+        .collect();
+    assert_eq!(h.names("d"), left, "{keys}");
+    assert_eq!(h.state.pane().len(), left.len(), "{keys}");
+    assert_eq!(h.register('"'), cut, "{keys}");
+    assert_eq!(h.names("../Trash/files"), cut, "{keys}");
+    let notes: Vec<String> = cut.iter().map(|n| format!("{n}.trashinfo")).collect();
+    assert_eq!(h.names("../Trash/info"), notes, "{keys}");
+    assert!(matches!(h.state.mode, Mode::Normal));
+    h
+}
+
 #[test]
-fn operators_are_understood_and_announce_phase_2() {
-    for (keys, files) in [
-        ("dd", 1),
-        ("3dd", 3),
-        ("d4j", 5),
-        ("2d3j", 7),
-        ("18GdG", 3),
-        ("5jd2k", 3),
-        ("5jdgg", 6),
-        ("V3jd", 4),
-        ("ma4jd'a", 5),
-        ("y50j", 20),
-        ("DD", 1),
-    ] {
-        let mut h = Harness::twenty();
-        h.keys(keys);
-        let notice = h.notice();
-        assert!(
-            notice.contains(&format!(" {files} fichero")),
-            "{keys}: {notice}"
-        );
-        assert!(notice.contains("fase 2"), "{keys}: {notice}");
-        assert!(matches!(h.state.mode, Mode::Normal));
-        assert_eq!(h.state.pane().len(), 20);
+fn g06_a_count_before_a_doubled_operator() {
+    let h = assert_cut("3dd", 1..=3);
+    assert_eq!(h.cursor(), "f04");
+    assert!(h.notice().starts_with("3 ficheros a la papelera"));
+}
+
+#[test]
+fn g07_an_operator_takes_both_ends() {
+    assert_cut("d4j", 1..=5);
+}
+
+#[test]
+fn g08_counts_multiply() {
+    assert_cut("2d3j", 1..=7);
+}
+
+#[test]
+fn g09_an_operator_goes_up() {
+    let h = assert_cut("5jd2k", 4..=6);
+    assert_eq!(h.cursor(), "f07");
+}
+
+#[test]
+fn g10_to_the_end() {
+    let h = assert_cut("18GdG", 18..=20);
+    assert_eq!(h.cursor(), "f17");
+    assert_cut("ma4jd'a", 1..=5);
+    assert_cut("5jdgg", 1..=6);
+    assert_cut("jjd50k", 1..=3);
+}
+
+#[test]
+fn g11_undo_brings_files_back_as_they_were() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mut h = Harness::twenty();
+    let dir = h.home.join("d");
+    let odd = std::fs::Permissions::from_mode(0o640);
+    std::fs::set_permissions(dir.join("f02"), odd).unwrap();
+    let look = |dir: &std::path::Path| -> Vec<_> {
+        numbered(1..=20)
+            .iter()
+            .map(|n| {
+                let m = std::fs::metadata(dir.join(n)).unwrap();
+                let content = std::fs::read(dir.join(n)).unwrap();
+                (content, m.ino(), m.mode(), m.mtime(), m.mtime_nsec())
+            })
+            .collect()
+    };
+    let before = look(&dir);
+    h.keys("V3jd");
+    assert_eq!(h.names("d").len(), 16);
+    h.keys("u");
+    assert_eq!(look(&dir), before);
+    assert_eq!(h.state.pane().len(), 20);
+    assert!(h.names("../Trash/files").is_empty());
+    h.keys("<c-r>");
+    assert_eq!(h.names("d").len(), 16);
+    h.keys("u");
+    assert_eq!(look(&dir), before);
+}
+
+#[test]
+fn g12_named_registers() {
+    let mut h = Harness::twenty();
+    std::fs::create_dir(h.home.join("otro")).unwrap();
+    h.keys("\"ayyjyyhjl");
+    assert_eq!(h.dir(), "~/otro");
+    h.keys("\"ap");
+    assert_eq!(h.names("otro"), ["f01"]);
+    assert_eq!(h.names("d").len(), 20, "a copy");
+    h.keys("p");
+    assert_eq!(h.names("otro"), ["f01", "f02"]);
+    assert_eq!(h.cursor(), "f02");
+}
+
+#[test]
+fn g14_repeat() {
+    let h = assert_cut_all("dd.", 2);
+    assert_eq!(h.register('"'), ["f02"]);
+}
+
+#[test]
+fn g15_a_new_count_replaces_the_old_one() {
+    let h = assert_cut_all("2dd3.", 5);
+    assert_eq!(h.register('"'), ["f03", "f04", "f05"]);
+    assert_cut_all("Vjd.", 4);
+}
+
+/// The first `n` are gone, in several steps.
+fn assert_cut_all(keys: &str, n: u32) -> Harness {
+    let mut h = Harness::twenty();
+    h.keys(keys);
+    assert_eq!(h.names("d"), numbered(n + 1..=20), "{keys}");
+    h
+}
+
+#[test]
+fn g17_the_path_goes_to_the_clipboard_and_not_to_the_register() {
+    let mut h = Harness::twenty();
+    h.keys("jyyk");
+    let before = h.state.registers.clone();
+    h.keys("yf");
+    let path = h.home.join("d/f01").to_str().unwrap().as_bytes().to_vec();
+    assert_eq!(h.others, [Effect::Clipboard(path)]);
+    assert_eq!(h.state.registers, before);
+    h.others.clear();
+    h.keys("yd");
+    let path = h.home.join("d").to_str().unwrap().as_bytes().to_vec();
+    assert_eq!(h.others, [Effect::Clipboard(path)]);
+}
+
+#[test]
+fn cut_and_put_elsewhere() {
+    let mut h = Harness::twenty();
+    std::fs::create_dir(h.home.join("otro")).unwrap();
+    h.keys("2ddhjl");
+    h.keys("p");
+    assert_eq!(h.names("otro"), ["f01", "f02"]);
+    assert!(
+        h.names("../Trash/files").is_empty(),
+        "taken out of the trash"
+    );
+    assert!(h.names("../Trash/info").is_empty());
+    // Now they are ordinary files: putting them again copies them.
+    std::fs::create_dir(h.home.join("tres")).unwrap();
+    h.keys("hjlp");
+    assert_eq!(h.names("tres"), ["f01", "f02"]);
+    assert_eq!(h.names("otro"), ["f01", "f02"]);
+    for _ in 0..3 {
+        h.keys("u");
+        assert!(h.notice().starts_with("deshecho"), "{}", h.notice());
     }
+    assert_eq!(h.names("d"), numbered(1..=20));
+    assert!(h.names("otro").is_empty() && h.names("tres").is_empty());
+}
+
+#[test]
+fn undo_goes_on_through_another_disk() {
+    let mut h = Harness::twenty();
+    std::os::unix::fs::symlink(h.far.path(), h.home.join("otro")).unwrap();
+    h.keys("2ddhjlp");
+    assert_eq!(h.dir(), "~/otro");
+    assert_eq!(h.names("otro"), ["f01", "f02"]);
+    for _ in 0..2 {
+        for (key, word, left) in [("u", "deshecho", 20), ("<c-r>", "rehecho", 18)] {
+            for _ in 0..2 {
+                h.keys(key);
+                assert!(h.notice().starts_with(word), "{}", h.notice());
+            }
+            assert_eq!(h.names("d").len(), left);
+            assert_eq!(h.names("otro").len(), 20 - left);
+        }
+    }
+}
+
+#[test]
+fn a_capital_register_appends() {
+    let mut h = Harness::twenty();
+    h.keys("\"ayyjj\"Ayy");
+    assert_eq!(h.register('a'), ["f01", "f03"]);
+    h.keys("j\"Add");
+    assert_eq!(h.register('a'), ["f01", "f03", "f04"]);
+    std::fs::create_dir(h.home.join("otro")).unwrap();
+    h.keys("hjl\"aP");
+    assert_eq!(h.names("otro"), ["f01", "f03", "f04"]);
+    assert_eq!(h.names("d").len(), 17);
+}
+
+#[test]
+fn marked_files_are_what_operators_take() {
+    let mut h = Harness::twenty();
+    h.keys("tjjtGtgg");
+    h.keys("dd");
+    assert_eq!(h.register('"'), ["f01", "f03", "f20"]);
+    assert!(h.state.pane().marked.is_empty());
+    h.keys("u");
+    assert_eq!(h.names("d"), numbered(1..=20));
+    // A mark that cannot be seen is not deleted by surprise.
+    h.keys("ggt=2<cr>dd");
+    assert!(h.notice().contains("oculta"));
+    assert_eq!(h.names("d"), numbered(1..=20));
+}
+
+#[test]
+fn deleting_for_good_asks_first() {
+    let mut h = Harness::twenty();
+    h.keys("2DD");
+    let Mode::Confirm(question) = &h.state.mode else {
+        panic!("no question");
+    };
+    let text = h.state.question(question);
+    assert!(text.contains("2 ficheros") && text.contains("No se puede deshacer"));
+    h.keys("n");
+    assert_eq!(h.names("d").len(), 20);
+    h.keys("2DDs");
+    assert_eq!(h.names("d"), numbered(3..=20));
+    h.keys("u");
+    assert!(h.notice().contains("no hay nada que deshacer"));
+}
+
+#[test]
+fn renaming_in_the_row() {
+    let mut h = Harness::new((120, 40), "", |home| {
+        write(&home.join("d/foto.jpeg"), "x");
+        write(&home.join("d/otra"), "x");
+        home.join("d")
+    });
+    h.keys("cw.bak<cr>");
+    assert_eq!(h.names("d"), ["foto.jpeg.bak", "otra"]);
+    assert_eq!(h.cursor(), "foto.jpeg.bak");
+    h.keys("u");
+    assert_eq!(h.cursor(), "foto.jpeg");
+    h.keys("cW2<cr>");
+    assert_eq!(h.cursor(), "foto2.jpeg");
+    h.keys("Imi <cr>");
+    assert_eq!(h.cursor(), "mi foto2.jpeg");
+    h.keys("cca/b<cr>");
+    assert!(h.notice().contains('/') && h.state.is_typing());
+    h.keys("<c-u>otra<cr>");
+    assert!(h.notice().contains("ya existe"));
+    assert_eq!(h.names("d"), ["mi foto2.jpeg", "otra"]);
+    h.keys("ccx<esc>");
+    assert_eq!(h.names("d"), ["mi foto2.jpeg", "otra"]);
+    h.keys("Vjcw");
+    assert!(h.notice().contains("fase 4"));
+}
+
+#[test]
+fn directories_and_the_other_pane() {
+    let mut h = Harness::twenty();
+    h.keys("<f7>sub<cr>");
+    assert_eq!(h.cursor(), "sub");
+    h.keys("M<tab>l<tab>");
+    // The other pane is in `sub` and this one in `d`.
+    h.keys("<tab>");
+    if h.dir() != "~/d/sub" {
+        h.keys("ggl");
+    }
+    h.keys("<tab>j<f5>j<f6>");
+    assert_eq!(h.names("d/sub"), ["f01", "f02"]);
+    assert_eq!(h.names("d").len(), 20, "one moved, and the directory");
+    h.keys("uuu");
+    assert_eq!(h.names("d"), numbered(1..=20));
+}
+
+#[test]
+fn links_are_put() {
+    let mut h = Harness::twenty();
+    std::fs::create_dir(h.home.join("otro")).unwrap();
+    h.keys("yyhjlal");
+    let link = std::fs::read_link(h.home.join("otro/f01")).unwrap();
+    assert_eq!(link, h.home.join("d/f01"));
+    h.keys("urrl");
+    h.keys("rl");
+    let link = std::fs::read_link(h.home.join("otro/f01")).unwrap();
+    assert_eq!(link, std::path::Path::new("../d/f01"));
+}
+
+#[test]
+fn conflicts_are_asked_and_undone() {
+    let mut h = Harness::twenty();
+    for name in ["f01", "f02", "f03"] {
+        write(&h.home.join("otro").join(name), "viejo");
+    }
+    let read =
+        |h: &Harness, name: &str| std::fs::read_to_string(h.home.join("otro").join(name)).unwrap();
+    h.keys("4yyhjlp");
+    assert!(matches!(h.state.mode, Mode::Conflict { .. }));
+    assert_eq!(h.names("otro").len(), 4, "f04 did not wait");
+    h.keys("s");
+    assert!(
+        matches!(h.state.mode, Mode::Conflict { .. }),
+        "the next one"
+    );
+    h.keys("T");
+    assert!(matches!(h.state.mode, Mode::Normal));
+    assert_eq!(read(&h, "f01"), "fichero 1\n");
+    assert_eq!(read(&h, "f02"), "viejo");
+    h.keys("u");
+    assert_eq!(h.names("otro"), ["f01", "f02", "f03"]);
+    assert_eq!(read(&h, "f01"), "viejo");
+}
+
+#[test]
+fn registers_survive_the_session() {
+    let mut h = Harness::twenty();
+    h.keys("\"add");
+    let saved = h.state.snapshot();
+    let mut other = Harness::twenty();
+    let effects = other.state.start(&[], &saved, &h.home);
+    other.carry_out(effects);
+    assert_eq!(other.state.registers, h.state.registers);
+}
+
+#[test]
+fn keys_after_a_cut_wait_for_the_list_without_it() {
+    let mut h = Harness::twenty();
+    for key in ferruxe::input::parse_keys("ddj").unwrap() {
+        h.state.push_key(key);
+    }
+    h.state.step(true).unwrap();
+    let effects = h.state.step(true).unwrap();
+    assert!(h.state.step(true).is_none(), "`j` waits");
+    h.carry_out(effects);
+    let effects = h.state.step(true).unwrap();
+    h.carry_out(effects);
+    assert_eq!(h.cursor(), "f03");
 }
 
 #[test]

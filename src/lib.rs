@@ -6,6 +6,7 @@ pub mod config;
 pub mod core;
 pub mod fs;
 pub mod input;
+pub mod ops;
 pub mod preview;
 pub mod term;
 pub mod text;

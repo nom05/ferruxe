@@ -286,3 +286,51 @@ fn choosing_a_file_writes_it_and_leaves() {
     let chosen = fs::read(s.home.join("chosen")).unwrap();
     assert_eq!(OsStr::from_bytes(&chosen), s.home.join("d/segundo"));
 }
+
+#[test]
+fn files_go_to_the_trash_and_back() {
+    let mut s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    s.keys("jdd");
+    let trashed = s.home.join(".local/share/Trash/files/segundo");
+    s.wait_for("the cut", |_| trashed.exists());
+    s.shows("a la papelera");
+    s.keys("u");
+    let file = s.home.join("d/segundo");
+    s.wait_for("the undo", |_| file.exists() && !trashed.exists());
+    // Typed at once: each key waits for the one before.
+    s.keys("ggjddkpZZ");
+    assert!(s.end().success());
+    assert!(file.exists(), "cut and put in the same place");
+    assert!(s.state().contains("registers"), "{}", s.state());
+}
+
+#[test]
+fn the_path_travels_in_osc_52() {
+    let mut s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    s.keys("yd");
+    s.shows("\x1b]52;c;L");
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn leaving_with_work_under_way_asks_first() {
+    let mut s = Session::ferruxe(&[], |dir| {
+        two_files(dir);
+        fs::write(dir.join("sub/segundo"), "otro").unwrap();
+    });
+    s.shows("segundo");
+    s.keys("jyyklp");
+    s.shows("Ya existe");
+    s.keys("\x1b");
+    s.shows("sin resolver");
+    s.keys("ZZ");
+    s.shows("Cancelar y salir");
+    s.keys("s");
+    assert!(s.end().success());
+    s.assert_restored();
+    let there = fs::read_to_string(s.home.join("d/sub/segundo")).unwrap();
+    assert_eq!(there, "otro");
+}

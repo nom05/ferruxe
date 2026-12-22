@@ -16,6 +16,8 @@ pub struct Layout {
     /// Index of each pane shown and its place.
     pub panes: Vec<(usize, Rect)>,
     pub preview: Option<Rect>,
+    /// The operations panel.
+    pub jobs: Option<Rect>,
     /// Rows inside the frame of a list.
     pub rows: usize,
 }
@@ -36,7 +38,14 @@ pub struct Input {
     pub ratio: [u16; 3],
     /// Columns that the user moved the split, to the right.
     pub split: i32,
+    /// Jobs to show.
+    pub jobs: usize,
 }
+
+/// Most jobs that the panel shows at once.
+const MAX_JOBS: usize = 5;
+/// Rows that the lists keep, frame included.
+const MIN_LIST: u16 = 5;
 
 /// Moves a boundary, keeping both sides usable.
 fn shift(at: u16, split: i32, total: u16) -> u16 {
@@ -55,6 +64,13 @@ pub fn compute(input: &Input) -> Layout {
     }
     // Tab bar above; status and message lines below.
     let body = height - 3;
+    let wanted = match input.jobs {
+        0 => 0,
+        n => n.min(MAX_JOBS) as u16 + 2,
+    };
+    let jobs = wanted.min(body.saturating_sub(MIN_LIST));
+    let jobs = if jobs < 3 { 0 } else { jobs };
+    let body = body - jobs;
     let column = |x: u16, width: u16| Rect {
         x,
         y: 1,
@@ -63,6 +79,12 @@ pub fn compute(input: &Input) -> Layout {
     };
     let mut layout = Layout {
         rows: usize::from(body - 2),
+        jobs: (jobs > 0).then_some(Rect {
+            x: 0,
+            y: 1 + body,
+            width,
+            height: jobs,
+        }),
         ..Layout::default()
     };
     let other = 1 - input.active;

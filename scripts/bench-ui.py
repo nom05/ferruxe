@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Mide R-04 (abrir 100 000 entradas) y R-06 (arranque) en un pseudoterminal.
+"""Mide R-04 (abrir 100 000 entradas), R-05 (teclas durante una copia) y
+R-06 (arranque) en un pseudoterminal.
 
 Uso: scripts/bench-ui.py [ejecutable]
-Trabaja en un directorio temporal dentro de target/, que borra al acabar.
+Trabaja en un directorio temporal dentro de target/, que borra al acabar. Para
+R-05 usa además otro en /dev/shm, con 2 GB.
 """
 import fcntl
 import os
@@ -113,8 +115,81 @@ def main():
             keys.append(first(p))
         p.close()
         report("Tecla j/k con 100 000 entradas", keys)
+        shutil.rmtree(big)
+        during_copies(exe, base, home)
     finally:
         shutil.rmtree(base)
+
+
+def during_copies(exe, base, home):
+    """R-05: el destino está en el disco; el origen, en el disco o en memoria."""
+    small = f"{base}/copia-1/a/arbol"
+    for i in range(50_000):
+        if i % 500 == 0:
+            os.makedirs(f"{small}/d{i // 500}")
+        with open(f"{small}/d{i // 500}/f{i}", "wb") as f:
+            f.write(b"x" * 4096)
+    rounds = [t for _ in range(4) for t in keys_while(exe, home, small)]
+    report("R-05 tecla mientras se copian 50 000 de 4 KB", rounds)
+    memory = tempfile.mkdtemp(prefix="ferruxe-bench-", dir="/dev/shm")
+    try:
+        with open(f"{memory}/grande", "wb") as f:
+            block = os.urandom(1 << 20)
+            for _ in range(2048):
+                f.write(block)
+        # Un enlace al directorio: `yy` toma el fichero a través de él.
+        os.makedirs(f"{base}/copia-2")
+        os.symlink(memory, f"{base}/copia-2/a")
+        big = f"{base}/copia-2/a/grande"
+        rounds = [t for _ in range(4) for t in keys_while(exe, home, big)]
+        report("R-05 tecla mientras se copian 2 GB", rounds)
+    finally:
+        shutil.rmtree(memory)
+
+
+def keys_while(exe, home, source):
+    """Copia `source`, que está en `a`, a su vecino `b`, y mueve allí el cursor."""
+    top = os.path.dirname(os.path.dirname(source))
+    target = f"{top}/b"
+    os.makedirs(target)
+    names = (b"PRIMERO-DE-DOS", b"SEGUNDO-DE-DOS")
+    for name in names:
+        open(f"{target}/{name.decode()}", "w").close()
+    done = f"{target}/{os.path.basename(source)}"
+    # Con la ruta del enlace, para que `h` vuelva a `top`.
+    p = Program(exe, [f"{top}/a"], home, home)
+    p.until(os.path.basename(source).encode())
+    p.send(b"yyhjl")
+    p.until(names[1])
+    p.send(b"p")
+    # Lo que se escribe justo tras `p` espera a su resultado hasta 250 ms, a
+    # propósito. Lo que se mide es la copia ya en marcha.
+    time.sleep(0.25)
+    deadline = time.perf_counter() + 20
+    times = []
+    down = True
+    while not os.path.exists(done) and time.perf_counter() < deadline:
+        # Sin esperar a que calle: el panel se redibuja mientras tanto.
+        while select.select([p.fd], [], [], 0)[0]:
+            os.read(p.fd, 65536)
+        p.seen = b""
+        p.start = time.perf_counter()
+        os.write(p.fd, b"j" if down else b"k")
+        # Solo el movimiento del cursor vuelve a escribir los nombres.
+        text = names[1] if down else names[0]
+        while text not in p.seen and not os.path.exists(done):
+            if select.select([p.fd], [], [], 0.05)[0]:
+                p.seen += os.read(p.fd, 65536)
+            elif time.perf_counter() > deadline:
+                raise SystemExit("una tecla no ha tenido respuesta")
+        if text not in p.seen:
+            break  # la copia ha acabado antes y la lista es otra
+        times.append(time.perf_counter() - p.start)
+        down = not down
+        time.sleep(0.003)
+    p.close()
+    shutil.rmtree(target)
+    return times
 
 
 def first(p):

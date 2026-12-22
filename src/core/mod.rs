@@ -2,9 +2,10 @@
 //! back effects for others to carry out.
 
 pub mod layout;
+mod operate;
 mod pane;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,8 +17,11 @@ use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
     Outcome, Parser, Target,
 };
+use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
 use layout::Layout;
+use operate::{Change, Operation};
+pub use operate::{Held, JobOrder, Question, Rename, UNNAMED, files, shown};
 pub use pane::{Goal, History, Pane, Pending};
 
 /// Work for the rest of the program.
@@ -42,6 +46,16 @@ pub enum Effect {
     Terminal(PathBuf),
     EditConfig,
     Suspend,
+    /// Give an operation to the queue.
+    Submit {
+        id: u64,
+        title: String,
+        request: crate::ops::Request,
+    },
+    Job(JobOrder),
+    /// Show the differences between two files.
+    Compare(PathBuf, PathBuf),
+    Clipboard(Vec<u8>),
     Quit {
         save: bool,
     },
@@ -67,6 +81,7 @@ pub enum Message {
     Users(Users),
     Config(Box<Loaded>),
     Notice(Severity, String),
+    Job(Event),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,8 +140,28 @@ pub struct SortMenu {
 pub enum Mode {
     Normal,
     Visual,
-    Filter { line: LineEdit },
+    Filter {
+        line: LineEdit,
+    },
     Menu(SortMenu),
+    Rename(Rename),
+    MakeDir {
+        line: LineEdit,
+    },
+    Confirm(Question),
+    /// The operations panel has the focus.
+    Jobs {
+        /// The first `d` of `dd`.
+        cutting: bool,
+    },
+    Conflict {
+        job: u64,
+        conflict: Conflict,
+    },
+    Errors {
+        job: u64,
+        top: usize,
+    },
 }
 
 pub struct State {
@@ -154,6 +189,22 @@ pub struct State {
     /// Panes on the screen, as tab and side.
     shown: Vec<(usize, usize)>,
     next_id: u64,
+    pub registers: BTreeMap<char, Vec<Held>>,
+    /// What the panel shows.
+    pub jobs: Vec<JobView>,
+    pub job_cursor: usize,
+    /// Everything given to the queue that is not over.
+    operations: HashMap<u64, Operation>,
+    done: Vec<Journal>,
+    undone: Vec<Journal>,
+    last_change: Option<Change>,
+    /// Conflicts already answered that the queue still lists.
+    answered: HashSet<(u64, u64)>,
+    /// The operation, and then the listing, that keys wait for.
+    awaited: Option<u64>,
+    settling: Option<u64>,
+    /// Keys handled so far.
+    typed: u64,
     effects: Vec<Effect>,
 }
 
@@ -182,6 +233,17 @@ impl State {
             watched: Vec::new(),
             shown: Vec::new(),
             next_id: 0,
+            registers: BTreeMap::new(),
+            jobs: Vec::new(),
+            job_cursor: 0,
+            operations: HashMap::new(),
+            done: Vec::new(),
+            undone: Vec::new(),
+            last_change: None,
+            answered: HashSet::new(),
+            awaited: None,
+            settling: None,
+            typed: 0,
             effects: Vec::new(),
         };
         state.configure(loaded);
@@ -197,6 +259,18 @@ impl State {
                     dir: mark.dir.clone(),
                     file: Some(mark.file.clone().into_os_string()).filter(|f| !f.is_empty()),
                 },
+            );
+        }
+        for (name, held) in &saved.registers {
+            let held = held.iter().filter(|h| h.path.is_absolute());
+            self.registers.insert(
+                *name,
+                held.map(|h| Held {
+                    path: h.path.clone(),
+                    name: h.name.clone().into_os_string(),
+                    trashed: h.trashed,
+                })
+                .collect(),
             );
         }
         if dirs.is_empty() {
@@ -233,6 +307,18 @@ impl State {
                 })
                 .collect(),
             tabs: self.tabs.iter().map(save_tab).collect(),
+            registers: self
+                .registers
+                .iter()
+                .map(|(name, held)| {
+                    let held = held.iter().map(|h| state::Held {
+                        path: h.path.clone(),
+                        name: h.name.clone().into(),
+                        trashed: h.trashed,
+                    });
+                    (*name, held.collect())
+                })
+                .collect(),
         }
     }
 
@@ -268,6 +354,7 @@ impl State {
             active: tab.active,
             preview: tab.preview(),
             ratio: self.config.miller,
+            jobs: self.jobs.len(),
             split: match tab.view {
                 View::Miller => tab.miller_split,
                 View::Dual | View::Single => tab.dual_split,
@@ -311,10 +398,20 @@ impl State {
         self.typeahead.push_back((key, false));
     }
 
-    /// Keys typed after `l` belong to the directory being opened: they wait
-    /// for it, for as long as the caller is patient.
+    /// Keys typed after `l` belong to the directory being opened, and those
+    /// after `dd` to the list without the file: they wait for it, for as long
+    /// as the caller is patient.
     pub fn is_waiting(&self) -> bool {
-        !self.typeahead.is_empty() && self.pane().is_navigating()
+        !self.typeahead.is_empty() && self.is_busy()
+    }
+
+    /// Something is under way that the next key would wait for.
+    pub fn is_busy(&self) -> bool {
+        let pane = self.pane();
+        let settling = |p: &Pending| self.settling == Some(p.id);
+        pane.is_navigating()
+            || self.awaited.is_some()
+            || pane.pending.as_ref().is_some_and(settling)
     }
 
     /// Handles the next key. `None` when there is none, or when it must wait.
@@ -323,6 +420,13 @@ impl State {
             return None;
         }
         let (key, noremap) = self.typeahead.pop_front()?;
+        // Once out of patience, there is no more waiting for the same.
+        self.awaited = None;
+        self.settling = None;
+        // Answers are not work: another question may follow them.
+        if !matches!(self.mode, Mode::Conflict { .. }) {
+            self.typed += 1;
+        }
         self.show_hints = false;
         self.notice = None;
         match self.mode {
@@ -336,6 +440,12 @@ impl State {
             }
             Mode::Filter { .. } => self.filter_key(key),
             Mode::Menu(_) => self.menu_key(key),
+            Mode::Rename(_) => self.rename_key(key),
+            Mode::MakeDir { .. } => self.make_dir_key(key),
+            Mode::Confirm(_) => self.confirm_key(key),
+            Mode::Jobs { .. } => self.jobs_key(key),
+            Mode::Conflict { .. } => self.conflict_key(key),
+            Mode::Errors { .. } => self.errors_key(key),
         }
         self.finish();
         Some(std::mem::take(&mut self.effects))
@@ -412,9 +522,15 @@ impl State {
                 self.info(format!("marca {name} puesta"));
             }
             Action::Operate {
-                operator, target, ..
-            } => self.operate(operator, target),
-            Action::Run { command, count, .. } => self.command(command, count),
+                operator,
+                register,
+                target,
+            } => self.operate(operator, register, target),
+            Action::Run {
+                command,
+                register,
+                count,
+            } => self.command(command, register, count),
         }
     }
 
@@ -614,40 +730,7 @@ impl State {
 
     // --- Commands --------------------------------------------------------
 
-    fn operate(&mut self, operator: Operator, target: Target) {
-        let pane = self.pane();
-        let ends = match target {
-            Target::Motion(motion, count) => match self.resolve(motion, count, false) {
-                Ok(to) => (pane.cursor.min(to), pane.cursor.max(to)),
-                Err(message) => return self.warn(message),
-            },
-            Target::Lines(n) => {
-                let last = pane.len().saturating_sub(1);
-                let to = pane.cursor.saturating_add(n - 1).min(last);
-                (pane.cursor, to)
-            }
-            Target::Selection => pane.selection().unwrap_or((pane.cursor, pane.cursor)),
-        };
-        let count = if pane.is_empty() {
-            0
-        } else {
-            ends.1 - ends.0 + 1
-        };
-        if matches!(self.mode, Mode::Visual) {
-            self.leave_visual();
-        }
-        let verb = match operator {
-            Operator::Delete => "cortar",
-            Operator::Yank => "copiar",
-            Operator::DeleteForever => "borrar para siempre",
-        };
-        let files = if count == 1 { "fichero" } else { "ficheros" };
-        self.warn(format!(
-            "{verb} {count} {files} llega en la fase 2: no se ha tocado nada"
-        ));
-    }
-
-    fn command(&mut self, command: Command, count: Option<usize>) {
+    fn command(&mut self, command: Command, register: Option<char>, count: Option<usize>) {
         let n = count.unwrap_or(1);
         match command {
             // The parser turns these into other actions.
@@ -714,7 +797,7 @@ impl State {
             }
             Command::TabClose => {
                 if self.tabs.len() == 1 {
-                    self.effects.push(Effect::Quit { save: true });
+                    self.quit(true);
                 } else {
                     self.tabs.remove(self.tab);
                     self.tab = self.tab.min(self.tabs.len() - 1);
@@ -794,28 +877,40 @@ impl State {
                     }
                 }
             }
-            Command::QuitSave => self.effects.push(Effect::Quit { save: true }),
-            Command::QuitDiscard => self.effects.push(Effect::Quit { save: false }),
+            Command::QuitSave => self.quit(true),
+            Command::QuitDiscard => self.quit(false),
             Command::Suspend => self.effects.push(Effect::Suspend),
             Command::OpenBackground => self.later(3, "gb"),
             Command::FuzzyFind => self.later(3, "/"),
             Command::CommandLine => self.later(3, ":"),
-            Command::Put => self.later(2, "pegar"),
-            Command::PutMove => self.later(2, "mover aquí"),
-            Command::LinkAbsolute | Command::LinkRelative => self.later(2, "pegar como enlace"),
-            Command::Undo => self.later(2, "deshacer"),
-            Command::Redo => self.later(2, "rehacer"),
-            Command::Repeat => self.later(2, "repetir"),
+            Command::Put | Command::PutMove | Command::LinkAbsolute | Command::LinkRelative => {
+                self.put(command, register);
+            }
+            Command::Undo => self.undo(false),
+            Command::Redo => self.undo(true),
+            Command::Repeat => self.repeat(count),
             Command::RenameEnd
             | Command::RenameStart
             | Command::RenameEmpty
-            | Command::RenameStem => self.later(2, "renombrar"),
-            Command::PaneJobs => self.later(2, "panel de operaciones"),
-            Command::YankPath | Command::YankDir => self.later(2, "portapapeles"),
-            Command::CopyToOther => self.later(2, "copiar al otro panel"),
-            Command::MoveToOther => self.later(2, "mover al otro panel"),
-            Command::MakeDir => self.later(2, "crear directorio"),
-            Command::TrashFile => self.later(2, "borrar a la papelera"),
+            | Command::RenameStem => self.begin_rename(command),
+            Command::PaneJobs => self.focus_jobs(),
+            Command::YankPath => self.yank_path(false),
+            Command::YankDir => self.yank_path(true),
+            Command::CopyToOther => self.send_to_other(Transfer::Copy),
+            Command::MoveToOther => self.send_to_other(Transfer::Move),
+            Command::MakeDir => {
+                self.mode = Mode::MakeDir {
+                    line: LineEdit::default(),
+                };
+            }
+            Command::TrashFile => {
+                let target = if matches!(self.mode, Mode::Visual) {
+                    Target::Selection
+                } else {
+                    Target::Lines(n)
+                };
+                self.operate(Operator::Delete, register, target);
+            }
         }
     }
 
@@ -1025,6 +1120,7 @@ impl State {
                 }
             }
             Message::Notice(severity, text) => self.notice = Some((severity, text)),
+            Message::Job(event) => self.job_event(event),
         }
         self.finish();
         std::mem::take(&mut self.effects)
@@ -1112,8 +1208,21 @@ impl State {
                         pane.sort = sort;
                         if left && (t, p) == (self.tab, self.current_tab().active) {
                             // What was being done belonged to the old place.
-                            self.mode = Mode::Normal;
+                            if self.is_typing() || matches!(self.mode, Mode::Visual | Mode::Menu(_))
+                            {
+                                self.mode = Mode::Normal;
+                            }
                             self.parser.set_mode(MapMode::Normal);
+                        }
+                        if let Mode::Rename(rename) = &self.mode
+                            && (t, p) == (self.tab, self.current_tab().active)
+                            && self
+                                .pane()
+                                .find(rename.from.file_name().unwrap_or_default())
+                                .is_none()
+                        {
+                            self.mode = Mode::Normal;
+                            self.warn("el fichero ya no está");
                         }
                         self.effects.push(Effect::FsInfo(dir));
                         if stale {
@@ -1305,12 +1414,14 @@ impl State {
         }
     }
 
-    /// Text typed so far in the filter, split at the cursor.
-    pub fn filter_line(&self) -> Option<(&str, &str)> {
-        match &self.mode {
-            Mode::Filter { line } => Some((line.before_cursor(), line.after_cursor())),
-            _ => None,
-        }
+    /// What is typed in the last line, split at the cursor, after its label.
+    pub fn typed_line(&self) -> Option<(&'static str, &str, &str)> {
+        let (label, line) = match &self.mode {
+            Mode::Filter { line } => ("=", line),
+            Mode::MakeDir { line } => ("crear directorio: ", line),
+            _ => return None,
+        };
+        Some((label, line.before_cursor(), line.after_cursor()))
     }
 }
 

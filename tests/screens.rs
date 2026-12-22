@@ -1,6 +1,10 @@
 mod common;
 
 use common::{Harness, write};
+use std::time::Duration;
+
+use ferruxe::core::{Message, Mode};
+use ferruxe::ops::{Conflict, Event, JobState, JobView, Progress, Stat};
 use ferruxe::ui::Depth;
 use ratatui::style::{Color, Modifier};
 
@@ -119,4 +123,95 @@ fn colors_follow_the_terminal() {
         at(&h, Depth::None, 0),
         (Color::Reset, Color::Reset, Modifier::REVERSED)
     );
+}
+
+fn job(id: u64, title: &str, state: JobState) -> JobView {
+    JobView {
+        id,
+        title: title.into(),
+        state,
+        progress: Progress {
+            files: 2,
+            bytes: 6_200_000_000,
+            total_files: 4,
+            total_bytes: 14_800_000_000,
+            counted: true,
+        },
+        speed: 412_000_000,
+        left: Some(Duration::from_secs(21)),
+        conflicts: Vec::new(),
+        errors: Vec::new(),
+        failed: 0,
+    }
+}
+
+fn show_jobs(h: &mut Harness, jobs: Vec<JobView>) {
+    let effects = h.state.message(Message::Job(Event::Jobs(jobs)));
+    h.carry_out(effects);
+}
+
+#[test]
+fn screen_operations() {
+    for (width, height) in SIZES {
+        let mut h = project((width, height), "");
+        let mut failed = job(4, "Copiar 1000 ficheros a ~/x", JobState::Failed);
+        failed.failed = 2;
+        failed.errors = vec![
+            (h.home.join("secreto"), "permiso denegado".into()),
+            (h.home.join("malo\u{1b}[31m"), "permiso denegado".into()),
+        ];
+        let mut counting = job(2, "Mover 1 fichero a /mnt/x", JobState::Running);
+        counting.progress.counted = false;
+        counting.left = None;
+        let jobs = vec![
+            job(
+                1,
+                "Copiar 4 ficheros a /run/media/nom05/backup",
+                JobState::Running,
+            ),
+            counting,
+            job(3, "Mover 2 ficheros a ~/Documentos", JobState::Queued),
+            failed,
+        ];
+        show_jobs(&mut h, jobs);
+        h.keys("M<c-w>jj");
+        insta::assert_snapshot!(format!("operations_{width}x{height}"), h.screen());
+        h.keys("jj<cr>");
+        insta::assert_snapshot!(format!("errors_{width}x{height}"), h.screen());
+        h.keys("<esc><esc>");
+        assert!(matches!(h.state.mode, Mode::Normal));
+        show_jobs(&mut h, Vec::new());
+        assert!(h.state.layout().jobs.is_none());
+    }
+}
+
+#[test]
+fn screen_conflict() {
+    for (width, height) in SIZES {
+        let mut h = project((width, height), "");
+        let from = h.home.join("proyectos/ferruxe/Cargo.toml");
+        let to = h.home.join("proyectos/ferruxe/Cargo.lock");
+        let mut waiting = job(1, "Copiar 1 fichero a ~/x", JobState::Waiting);
+        waiting.conflicts = vec![Conflict {
+            id: 1,
+            source: Stat::of(&from).unwrap(),
+            target: Stat::of(&to).unwrap(),
+            from,
+            to,
+        }];
+        show_jobs(&mut h, vec![waiting]);
+        h.keys("<c-w>j<cr>");
+        insta::assert_snapshot!(format!("conflict_{width}x{height}"), h.screen());
+    }
+}
+
+#[test]
+fn screen_rename_and_question() {
+    for (width, height) in SIZES {
+        let mut h = project((width, height), "");
+        h.keys("ffcW<left><left>X");
+        insta::assert_snapshot!(format!("rename_{width}x{height}"), h.screen());
+        h.keys("<esc>DD");
+        insta::assert_snapshot!(format!("question_{width}x{height}"), h.screen());
+    }
 }

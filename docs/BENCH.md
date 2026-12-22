@@ -9,13 +9,93 @@ Tiempo desde que se lanza el programa o se escribe la tecla hasta que el texto
 llega al pseudoterminal. No incluye lo que tarde la terminal en pintarlo.
 
 ```
-R-06 arranque, primer fotograma                      mediana    2.12 ms   p99    3.20 ms   máx    3.20 ms   n=40
-R-06 arranque, lista visible                         mediana    2.22 ms   p99    3.54 ms   máx    3.54 ms   n=40
-R-04 abrir 100 000 entradas                          mediana   34.77 ms   p99   36.27 ms   máx   36.27 ms   n=15
-Tecla j/k con 100 000 entradas                       mediana    0.46 ms   p99    0.79 ms   máx    1.01 ms   n=200
+R-06 arranque, primer fotograma                      mediana    1.60 ms   p99    3.87 ms   máx    3.87 ms   n=40
+R-06 arranque, lista visible                         mediana    1.77 ms   p99    4.01 ms   máx    4.01 ms   n=40
+R-04 abrir 100 000 entradas                          mediana   44.28 ms   p99   47.00 ms   máx   47.00 ms   n=15
+Tecla j/k con 100 000 entradas                       mediana    0.36 ms   p99    1.16 ms   máx    1.40 ms   n=200
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.14 ms   p99    0.28 ms   máx    0.37 ms   n=349
+R-05 tecla mientras se copian 2 GB                   mediana    0.22 ms   p99    4.59 ms   máx    5.37 ms   n=141
 ```
 
-Metas: R-04 menos de 100 ms, R-06 menos de 50 ms. Las dos se cumplen.
+Metas: R-04 menos de 100 ms, R-05 menos de 16 ms (p99), R-06 menos de 50 ms. Se
+cumplen las tres. R-05 mide la copia en marcha: lo que se escribe en los 250 ms
+siguientes a `p` espera a su resultado, a propósito (véase `DECISIONS.md`).
 
-R-01, R-02, R-03 y R-05 corresponden a la fase 2. La última fila no es R-05,
-que exige una copia en marcha.
+## Copia (2026-12-22, `scripts/bench.sh`)
+
+Cinco repeticiones más una de calentamiento, alternando quién va primero. «Con
+sync» incluye un `sync -f` del destino para todos. Entre corchetes, mínimo y
+máximo. El motor se mide con `examples/copy`, sin la interfaz.
+
+```
+R-01, 4 GB copiando los datos (--reflink=never), caché caliente
+cp        copia   2711.4 ms (1.00×)   con sync   5289.4 ms (1.00×)  [3411–7978]
+ferruxe   copia   1894.4 ms (0.70×)   con sync   3606.6 ms (0.68×)  [3048–4536]
+
+R-02, 50 000 ficheros de 4 KB, caché caliente
+cp -r     copia    506.4 ms (1.00×)   con sync    630.6 ms (1.00×)  [613–834]
+ferruxe   copia    483.0 ms (0.95×)   con sync    603.3 ms (0.96×)  [533–656]
+
+R-02, lo mismo sin reflink
+cp -r     copia    752.6 ms (1.00×)   con sync    833.5 ms (1.00×)  [824–857]
+ferruxe   copia    563.8 ms (0.75×)   con sync    677.0 ms (0.81×)  [544–785]
+
+R-02, caché fría (COLD=1)
+cp -r     copia    502.1 ms (1.00×)   con sync   1014.1 ms (1.00×)  [865–1562]
+ferruxe   copia    452.3 ms (0.90×)   con sync    949.9 ms (0.94×)  [712–1445]
+
+R-02, caché fría y sin reflink
+cp -r     copia   4626.6 ms (1.00×)   con sync   5273.2 ms (1.00×)  [4604–6140]
+ferruxe   copia   1712.4 ms (0.37×)   con sync   2123.6 ms (0.40×)  [1830–2309]
+
+R-03, 40 GB en el mismo volumen btrfs
+cp        copia      2.2 ms (1.00×)   con sync      5.2 ms (1.00×)  [5–5]
+ferruxe   copia      2.6 ms (1.23×)   con sync      6.0 ms (1.14×)  [5–7]
+```
+
+- **R-01** (≤ 5 % más lento que `cp`): se cumple con **4 GB, no con los 10 GB de
+  la meta**: con unos 16 GB de memoria disponible, el original no cabía en caché
+  junto a la copia. El disco varía mucho entre pasadas, así que no hay que leer
+  el 0,68× como una ventaja: en pasadas sueltas de 1 GB los dos iban a la par,
+  con ferruxe entre un 2 % y un 8 % por detrás.
+- **R-02** (igual o más rápido que `cp -r`): se cumple. Con reflink la diferencia
+  es menor que el ruido; sin él, clara. `cp -r` no conserva fechas ni atributos,
+  y ferruxe sí.
+- **R-03** (menos de 100 ms): se cumple. El fichero son 40 tramos que comparten
+  el mismo GB, para no escribir 40; uno con más tramos tardaría algo más.
+- La caché fría se consigue con `posix_fadvise`, sin privilegios. Vacía los datos,
+  pero no los metadatos.
+
+### vifm 0.14.4 (`set syscalls`)
+
+```
+Un fichero de 1 GB
+ferruxe   copia    140.7 ms   con sync    406.2 ms  [382–1979]
+vifm      copia   9769.4 ms   con sync   9783.9 ms  [8532–12829]
+
+5000 ficheros de 4 KB
+ferruxe   copia     45.8 ms   con sync    125.9 ms  [108–132]
+vifm      copia   5113.7 ms   con sync   5205.0 ms  [5143–6298]
+```
+
+El tiempo de vifm incluye arrancar y cerrar su interfaz en un pseudoterminal, y
+el de ferruxe solo el motor: no es una comparación justa del todo.
+
+### Elección de parámetros
+
+`scripts/bench.sh threads`; tiempo con sync respecto a un hilo:
+
+| Hilos | 20 000 × 4 KB | 20 000 × 4 KB sin reflink | 1000 × 1 MB sin reflink (n=3) |
+| --- | --- | --- | --- |
+| 2 | 0,91 | 1,28 | 2,02 |
+| 4 | 0,58 | 0,75 | 1,23 |
+| 8 | 0,64 | 0,87 | 0,71 |
+| 16 | 0,91 | 0,92 | 0,61 |
+
+Se usan **4**. En la última columna manda el ruido del disco: sin contar la
+sincronización, 4 hilos también son los más rápidos (0,38×).
+
+- **Búfer de 1 MB:** medido con `dd` sobre 1 GB, de 256 KB a 4 MB no hay
+  diferencia; con 64 KB la sincronización tarda cuatro veces más.
+- **Umbral de 4 MB** entre ficheros pequeños y grandes: **sin medir**; es una
+  elección prudente.

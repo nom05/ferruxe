@@ -96,7 +96,7 @@ fn card(buffer: &mut Buffer, area: Rect, kind: &str, entry: &Entry, cx: &Context
         ("tipo", kind.to_string()),
         ("tamaño", text::human_size(entry.size)),
         ("permisos", text::permissions(entry.mode)),
-        ("fecha", cx.time(entry)),
+        ("fecha", cx.time(entry.mtime)),
     ];
     if let Some(link) = &entry.link {
         let target = link.target.to_string_lossy();

@@ -4,7 +4,7 @@ use ratatui::style::{Modifier, Style};
 
 use super::{Context, framed, title_room};
 use crate::config::{Column, Number};
-use crate::core::Pane;
+use crate::core::{Mode, Pane, Rename, shown};
 use crate::fs::{Entry, Filter};
 use crate::text;
 
@@ -47,13 +47,26 @@ fn columns(cx: &Context, room: usize, time_width: usize) -> (Vec<(Column, usize)
     }
 }
 
-pub fn pane(buffer: &mut Buffer, area: Rect, pane: &Pane, active: bool, cx: &Context) {
+/// Gives the place of the cursor when a name is being typed.
+pub fn pane(
+    buffer: &mut Buffer,
+    area: Rect,
+    pane: &Pane,
+    active: bool,
+    cx: &Context,
+) -> Option<(u16, u16)> {
+    let renaming = match &cx.state.mode {
+        Mode::Rename(rename) if active => Some(rename),
+        _ => None,
+    };
+    let mut typing = None;
     let title = cx.state.display_path(&pane.dir);
     let title = text::truncate_start(&title, title_room(area));
     let inner = framed(buffer, area, &title, active, cx);
     let rows = usize::from(inner.height);
     if pane.listing.is_none() {
-        return note(buffer, inner, "cargando…", cx);
+        note(buffer, inner, "cargando…", cx);
+        return None;
     }
     if pane.is_empty() {
         let text = if pane.filter.is_empty() {
@@ -61,14 +74,17 @@ pub fn pane(buffer: &mut Buffer, area: Rect, pane: &Pane, active: bool, cx: &Con
         } else {
             "nada pasa el filtro"
         };
-        return note(buffer, inner, text, cx);
+        note(buffer, inner, text, cx);
+        return None;
     }
 
     let number_width = match cx.state.config.number {
         Number::None => 0,
         Number::Relative | Number::Absolute => pane.len().to_string().len().max(2),
     };
-    let time_width = pane.entry(pane.top).map_or(0, |e| text::width(&cx.time(e)));
+    let time_width = pane
+        .entry(pane.top)
+        .map_or(0, |e| text::width(&cx.time(e.mtime)));
     // Cursor, mark, number, space, icon; and a space at the end.
     let fixed = 2 + number_width + usize::from(number_width > 0) + cx.icon_width() + 1;
     let room = usize::from(inner.width).saturating_sub(fixed);
@@ -118,6 +134,12 @@ pub fn pane(buffer: &mut Buffer, area: Rect, pane: &Pane, active: bool, cx: &Con
         let (icon, style) = cx.look(entry);
         buffer.set_string(x, y, &icon, paint(style));
         x += cx.icon_width() as u16;
+        let named = |r: &&Rename| r.from.file_name() == Some(&entry.name);
+        if let Some(rename) = renaming.filter(named) {
+            let room = usize::from(inner.right().saturating_sub(x));
+            typing = Some((x + edit(buffer, (x, y), room, rename, cx), y));
+            continue;
+        }
         for (i, (column, width)) in columns.iter().enumerate() {
             if i > 0 {
                 x += 1;
@@ -132,7 +154,7 @@ pub fn pane(buffer: &mut Buffer, area: Rect, pane: &Pane, active: bool, cx: &Con
             let text = match column {
                 Column::Size => size(pane, entry, cx),
                 Column::Perms => text::permissions(entry.mode),
-                _ => cx.time(entry),
+                _ => cx.time(entry.mtime),
             };
             let text = text::truncate_end(&text, *width);
             let pad = (width - text::width(&text)) as u16;
@@ -140,6 +162,26 @@ pub fn pane(buffer: &mut Buffer, area: Rect, pane: &Pane, active: bool, cx: &Con
             x += *width as u16;
         }
     }
+    typing
+}
+
+/// The name while it is edited. Gives the column of the cursor.
+fn edit(buffer: &mut Buffer, at: (u16, u16), room: usize, rename: &Rename, cx: &Context) -> u16 {
+    let before = shown(rename.line.before_cursor());
+    let before = text::truncate_start(&before, room.saturating_sub(1));
+    let column = text::width(&before);
+    let after = shown(rename.line.after_cursor());
+    let (after, width) = text::fit(&after, room - column);
+    let blank = " ".repeat(room);
+    let style = cx.palette.base();
+    buffer.set_string(at.0, at.1, blank, style);
+    buffer.set_string(at.0, at.1, &before, style);
+    buffer.set_string(at.0 + column as u16, at.1, after, style);
+    let suffix = shown(&rename.suffix);
+    let (suffix, _) = text::fit(&suffix, room - column - width);
+    let secondary = style.patch(cx.palette.secondary());
+    buffer.set_string(at.0 + (column + width) as u16, at.1, suffix, secondary);
+    column as u16
 }
 
 fn size(pane: &Pane, entry: &Entry, cx: &Context) -> String {

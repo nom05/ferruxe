@@ -7,7 +7,7 @@ mod sort;
 mod watch;
 
 pub use filter::Filter;
-pub use info::{FsInfo, Users, directory_size, fs_info};
+pub use info::{FsInfo, Mount, Users, directory_size, fs_info, mount_of};
 pub use list::{Entry, Kind, Link, Listing, list};
 pub use sort::{Sort, SortKey, natural_cmp};
 pub use watch::Watcher;

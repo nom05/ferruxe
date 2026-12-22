@@ -11,36 +11,58 @@ pub struct FsInfo {
     pub free: u64,
 }
 
+/// A line of the mount table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mount {
+    pub point: PathBuf,
+    pub kind: String,
+    pub source: PathBuf,
+}
+
 /// Blocks, perhaps for long on a dead network mount: call it from a worker.
 pub fn fs_info(dir: &Path) -> Option<FsInfo> {
-    let real = fs::canonicalize(dir).ok()?;
-    let mounts = fs::read("/proc/self/mountinfo").ok()?;
-    let stat = rustix::fs::statvfs(&real).ok()?;
+    let mount = mount_of(dir)?;
+    let stat = rustix::fs::statvfs(dir).ok()?;
     Some(FsInfo {
-        kind: mount_kind(&mounts, &real)?,
+        kind: mount.kind,
         free: stat.f_bavail.saturating_mul(stat.f_frsize),
     })
 }
 
-/// The type of the deepest mount that holds `path`; the last one wins when
-/// several share the mount point. Device numbers are no use here: btrfs
-/// subvolumes have their own.
-fn mount_kind(mounts: &[u8], path: &Path) -> Option<String> {
-    let mut best: Option<(usize, String)> = None;
+/// The mount that holds a path.
+pub fn mount_of(path: &Path) -> Option<Mount> {
+    let real = fs::canonicalize(path).ok()?;
+    find_mount(&fs::read("/proc/self/mountinfo").ok()?, &real)
+}
+
+/// The deepest mount that holds `path`; the last one wins when several share
+/// the mount point. Device numbers are no use here: btrfs subvolumes have
+/// their own.
+fn find_mount(mounts: &[u8], path: &Path) -> Option<Mount> {
+    let mut best: Option<Mount> = None;
     for line in mounts.split(|&b| b == b'\n') {
         let mut fields = line.split(|&b| b == b' ');
         let Some(point) = fields.nth(4).map(unescape) else {
             continue;
         };
-        let Some(kind) = fields.skip_while(|f| *f != b"-").nth(1) else {
+        let mut rest = fields.skip_while(|f| *f != b"-").skip(1);
+        let (Some(kind), Some(source)) = (rest.next(), rest.next()) else {
             continue;
         };
-        let depth = point.as_os_str().len();
-        if path.starts_with(&point) && best.as_ref().is_none_or(|(d, _)| depth >= *d) {
-            best = Some((depth, String::from_utf8_lossy(kind).into_owned()));
+        let depth = |p: &Path| p.as_os_str().len();
+        if path.starts_with(&point)
+            && best
+                .as_ref()
+                .is_none_or(|b| depth(&point) >= depth(&b.point))
+        {
+            best = Some(Mount {
+                point,
+                kind: String::from_utf8_lossy(kind).into_owned(),
+                source: unescape(source),
+            });
         }
     }
-    best.map(|(_, kind)| kind)
+    best
 }
 
 /// mountinfo writes blanks and backslashes as octal escapes.
@@ -139,7 +161,7 @@ mod tests {
     fn the_deepest_mount_wins() {
         let mounts = b"1 0 0:1 / / rw shared:1 - ext4 /dev/a rw\n\
             2 1 0:2 / /run/mi\\040disco rw - btrfs /dev/b rw\n";
-        let kind = |p: &str| mount_kind(mounts, Path::new(p)).unwrap();
+        let kind = |p: &str| find_mount(mounts, Path::new(p)).unwrap().kind;
         assert_eq!(kind("/home"), "ext4");
         assert_eq!(kind("/run/mi disco/x"), "btrfs");
         assert_eq!(kind("/run/mi disco2"), "ext4");

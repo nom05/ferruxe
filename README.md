@@ -1,7 +1,9 @@
 # ferruxe
 
 Gestor de ficheros para la terminal con la gramática de vifm. En construcción:
-la fase 1 permite moverse, ver y editar; copiar, mover y borrar llegan en la 2.
+ya permite moverse, ver, editar, copiar, mover, renombrar, borrar a la papelera y
+deshacer. La línea de órdenes, el buscador y las reglas de apertura llegan en la
+fase 3.
 
 ```sh
 cargo build --release      # deja el binario en target/release/ferruxe

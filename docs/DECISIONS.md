@@ -47,6 +47,42 @@
   binario, para no quedar vacía. Imágenes y visores externos llegan en la 3.
 - Se guarda el estado al salir (`ZZ`), porque las pestañas y las marcas son de esta fase.
 
+## Fase 2: operar
+
+- **Tras un operador el cursor queda en el primer fichero del rango**, como en Vim.
+- **Con nombre de registro** se escribe también en el registro sin nombre, como en vifm.
+- **`p` mueve lo cortado y copia lo copiado.** Una vez pegado lo cortado, el
+  registro apunta a su nuevo sitio, y otro `p` lo copia.
+- **`.`** repite `d`, `D`, `p`, `P`, `al` y `rl`, pero no `y`, como Vim. Una selección
+  visual se repite por su tamaño.
+- **Marcados que el filtro oculta:** `dd` se niega, para no borrar a ciegas.
+- **Teclas tras una operación** esperan a su resultado hasta 250 ms desde que
+  empezó, para que `ddp` y `dd.` actúen sobre la lista ya cambiada.
+- **Una pregunta solo se abre sola** si no se ha tecleado nada desde que se lanzó
+  la operación; si no, avisa. Así una tecla que iba a otra cosa no responde por ti.
+- **`u` con una operación en marcha** se rechaza: no estaría claro qué deshacer.
+- **Si no se puede deshacer** porque algo ha cambiado, el paso se conserva.
+- **Lo que vuelve de otro disco es otro fichero** (otro inodo). Los demás pasos de
+  deshacer lo reconocen si estaba como lo dejaron. Lo que hay dentro de un
+  directorio que hizo ese viaje no se sigue: ese paso se rechaza sin tocar nada.
+- **Deshacer una copia** la manda a la papelera con un nombre propio, para que los
+  pasos anteriores encuentren libres los suyos.
+- **Un trabajo con conflictos sin resolver** deja pasar a los demás de su disco.
+- **`cw` con varios ficheros** llega en la fase 4. En la fila, los bytes que no son
+  UTF-8 se ven como `�` y se conservan.
+- **Mover a otro disco un árbol con directorios de solo lectura:** si son del
+  usuario, se les da permiso de escritura para borrarlos, con la copia ya en el
+  disco. Si alguno es de otro, ni root toca sus permisos: se conserva el original
+  entero y se avisa.
+- **Vaciar la papelera:** en la fase 2, con `D` dentro de `Trash/files`, que borra
+  también las notas. `:trash empty` llega en la 3 con la línea de órdenes; el
+  usuario ha pedido expresamente que no falte.
+- **`trash = false`** hace que `d` pregunte y borre para siempre. Lo sobrescrito va
+  siempre a la papelera.
+- **`dd` dentro de la papelera** se rechaza: allí se borra con `D`.
+- **Salir con trabajos en marcha** pregunta, los cancela y espera hasta 2 s a que
+  se borren los temporales.
+
 ## Dependencias añadidas a las sugeridas
 
 - `regex`: el filtro `=`. `jiff`: fechas en la zona horaria local.

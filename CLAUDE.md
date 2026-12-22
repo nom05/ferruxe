@@ -8,7 +8,9 @@ Gestor de ficheros TUI con la gramática de vifm. `docs/SPEC.md` manda.
 - Probar: `cargo test` · solo la gramática: `cargo test --test grammar`
 - Aceptar capturas, después de mirarlas: `INSTA_UPDATE=always cargo test --test screens`
 - Estilo: `cargo fmt --check` y `cargo clippy --all-targets -- -D warnings`
-- Medir la interfaz: `scripts/bench-ui.py` (R-04 y R-06; unos 10 s)
+- Medir la interfaz: `scripts/bench-ui.py` (R-04, R-05 y R-06; medio minuto)
+- Medir la copia: `scripts/bench.sh r01` (o `r02`, `r03`, `vifm`, `threads`), de una en una
+- Motor: `cargo test --test ops`; las que montan discos, con `-- --ignored`
 
 ## Reglas
 

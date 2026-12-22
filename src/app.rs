@@ -22,9 +22,10 @@ use signal_hook::low_level::{emulate_default_handler, pipe};
 
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
-use crate::core::{Effect, Message, Mode, Severity, State};
+use crate::core::{Effect, JobOrder, Message, Severity, State};
 use crate::fs::{Users, Watcher, directory_size, fs_info, list};
 use crate::input::{Key, KeyCode};
+use crate::ops::{Queue, Real, Trash};
 use crate::preview;
 use crate::term::{self, Term};
 use crate::ui::{Depth, Screen};
@@ -33,6 +34,9 @@ const HINTS_AFTER: Duration = Duration::from_millis(300);
 /// How long keys wait for the directory they were typed for. Beyond this the
 /// disk is slow and the interface must answer.
 const PATIENCE: Duration = Duration::from_millis(250);
+
+/// What a signal waits for the temporaries of cancelled copies to go.
+const CLEAN_UP: Duration = Duration::from_secs(2);
 
 /// Sends messages to the main loop and wakes it.
 #[derive(Clone)]
@@ -121,6 +125,7 @@ struct App {
     screen: Screen,
     mailbox: Mailbox,
     preview: preview::Worker,
+    queue: Queue,
     watcher: Watcher,
     config: ConfigWatch,
     choose_file: Option<PathBuf>,
@@ -193,6 +198,7 @@ pub fn run(options: Options) -> Result<u8, String> {
     term::install_panic_hook();
     let previews = mailbox.clone();
     let changes = mailbox.clone();
+    let jobs = mailbox.clone();
     let mut app = App {
         state,
         term: Term::new().map_err(io_error)?,
@@ -201,6 +207,9 @@ pub fn run(options: Options) -> Result<u8, String> {
             zone: TimeZone::system(),
         },
         preview: preview::Worker::start(move |p| previews.send(Message::Previewed(p))),
+        queue: Queue::start(Arc::new(Real), Trash::from_env(&paths.home), move |event| {
+            jobs.send(Message::Job(event));
+        }),
         watcher: Watcher::start(move |dir| changes.send(Message::DirChanged(dir))),
         config: config_watch,
         mailbox,
@@ -219,8 +228,11 @@ pub fn run(options: Options) -> Result<u8, String> {
         .main_loop(&tty, &reader, &messages, &terminate)
         .map_err(io_error)?;
 
-    let App { state, term, .. } = app;
+    let App {
+        state, term, queue, ..
+    } = app;
     drop(term);
+    queue.stop(CLEAN_UP);
     if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
         fs::write(&file, state.pane().dir.as_os_str().as_bytes())
             .map_err(|e| format!("{}: {e}", file.display()))?;
@@ -244,7 +256,9 @@ impl App {
         terminate: &AtomicBool,
     ) -> io::Result<Quit> {
         let mut last_key = Instant::now();
-        let mut waiting_since: Option<Instant> = None;
+        // Patience runs from what the keys wait for, not from the keys: long
+        // after the start of a copy there is none left.
+        let mut busy_since: Option<Instant> = None;
         let mut dirty = true;
         loop {
             if dirty {
@@ -260,7 +274,9 @@ impl App {
                     .then_some(last_key + timeoutlen),
                 (self.state.parser.wants_hints() && !self.state.show_hints)
                     .then_some(last_key + HINTS_AFTER),
-                waiting_since.map(|t| t + PATIENCE),
+                busy_since
+                    .filter(|_| self.state.is_waiting())
+                    .map(|t| t + PATIENCE),
             ];
             let timeout = deadlines
                 .iter()
@@ -322,21 +338,20 @@ impl App {
             }
 
             loop {
-                let patient = waiting_since.is_none_or(|t| t.elapsed() < PATIENCE);
+                let patient = busy_since.is_none_or(|t| t.elapsed() < PATIENCE);
                 let Some(effects) = self.state.step(patient) else {
                     break;
                 };
-                waiting_since = None;
                 self.execute(effects);
+                busy_since = self.state.is_busy().then(Instant::now);
                 dirty = true;
                 if let Some(quit) = self.quit {
                     return Ok(quit);
                 }
             }
-            waiting_since = match (self.state.is_waiting(), waiting_since) {
-                (true, None) => Some(Instant::now()),
-                (true, since) => since,
-                (false, _) => None,
+            busy_since = match busy_since {
+                since @ Some(_) if self.state.is_busy() => since,
+                _ => self.state.is_busy().then(Instant::now),
             };
 
             let idle = last_key.elapsed();
@@ -357,7 +372,7 @@ impl App {
 
     /// Pasted text is text: it is never run as commands.
     fn paste(&mut self, text: &str) {
-        if matches!(self.state.mode, Mode::Filter { .. }) {
+        if self.state.is_typing() {
             for c in text.chars().filter(|c| !c.is_control()) {
                 self.state.push_key(Key::char(c));
             }
@@ -437,10 +452,67 @@ impl App {
                 let result = self.term.lend(|| emulate_default_handler(SIGTSTP));
                 self.resume(result);
             }
+            Effect::Submit { id, title, request } => self.queue.submit(id, title, request),
+            Effect::Job(order) => match order {
+                JobOrder::TogglePause(id) => self.queue.toggle_pause(id),
+                JobOrder::Cancel(id) => self.queue.cancel(id),
+                JobOrder::Shift { id, up } => self.queue.shift(id, up),
+                JobOrder::Answer(id, answer) => self.queue.answer(id, answer),
+                JobOrder::Dismiss(id) => self.queue.dismiss(id),
+            },
+            Effect::Compare(old, new) => {
+                let pager = environment("PAGER").unwrap_or_else(|| "less".into());
+                let mut script = OsString::from("diff -ru -- \"$1\" \"$2\" 2>&1 | ");
+                script.push(pager);
+                let mut command = Command::new("/bin/sh");
+                command
+                    .arg("-c")
+                    .arg(script)
+                    .arg("ferruxe")
+                    .arg(old)
+                    .arg(new);
+                self.foreground(command, false);
+            }
+            Effect::Clipboard(text) => self.clipboard(text),
             Effect::Quit { save } => {
                 self.quit = Some(if save { Quit::Save } else { Quit::Discard });
             }
         }
+    }
+
+    /// Through the terminal, which works over SSH, and through the program of
+    /// the desktop, for terminals that ignore it.
+    fn clipboard(&mut self, text: Vec<u8>) {
+        if let Err(e) = term::copy(&text) {
+            return self.notice(Severity::Error, format!("portapapeles: {e}"));
+        }
+        let mut programs: Vec<(&str, &[&str])> = Vec::new();
+        if environment("WAYLAND_DISPLAY").is_some() {
+            programs.push(("wl-copy", &[]));
+        }
+        if environment("DISPLAY").is_some() {
+            programs.push(("xclip", &["-selection", "clipboard"]));
+            programs.push(("xsel", &["--clipboard", "--input"]));
+        }
+        self.mailbox.spawn("clipboard", move |_| {
+            for (program, args) in programs {
+                let child = Command::new(program)
+                    .args(args)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0)
+                    .spawn();
+                let Ok(mut child) = child else { continue };
+                let written = child
+                    .stdin
+                    .take()
+                    .is_some_and(|mut i| i.write_all(&text).is_ok());
+                if child.wait().is_ok_and(|s| s.success()) && written {
+                    return;
+                }
+            }
+        });
     }
 
     fn edit(&mut self, path: &Path) {

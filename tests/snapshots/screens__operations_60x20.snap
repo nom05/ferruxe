@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: h.screen()
+---
+" [1 ferruxe]                          btrfs · 412 GB libres "
+"╭ ~/proyectos/ferruxe ───────╮╭ ~/proyectos/ferruxe ───────╮"
+"│▌  1  docs                 ││▌  1  docs                 │"
+"│   1  enlace               ││   1  enlace               │"
+"│   2  src                  ││   2  src                  │"
+"│   3  Cargo.lock           ││   3  Cargo.lock           │"
+"│   4  Cargo.toml           ││   4  Cargo.toml           │"
+"│   5  copia.tar.zst        ││   5  copia.tar.zst        │"
+"│   6  foto-de-la-her….jpeg ││   6  foto-de-la-her….jpeg │"
+"│   7  malo␛[31m␊nombre     ││   7  malo␛[31m␊nombre     │"
+"│   8  roto                 ││   8  roto                 │"
+"╰────────────────────────────╯╰────────────────────────────╯"
+"╭ Operaciones ─────────────────────────────────────────────╮"
+"│ Copiando    4 ficheros a /…  6.2/14.8 GB  412 MB/s  0:21 │"
+"│ Moviendo    1 fichero a …  6.2 GB · calculando  412 MB/s │"
+"│ En cola     Mover 2 ficheros a ~/Documentos              │"
+"│ Con errores Copiar 1000 ficheros a ~/x         2 errores │"
+"╰──────────────────────────────────────────────────────────╯"
+" OPERACIONES  docs  drwxr-xr-x  nom05:nom05  1/10  nombre ↑ "
+"                                                            "

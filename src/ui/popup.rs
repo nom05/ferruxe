@@ -14,6 +14,25 @@ fn window(buffer: &mut Buffer, area: Rect, title: &str, cx: &Context) -> Rect {
     framed(buffer, area, title, true, cx)
 }
 
+/// A window in the middle, no larger than the screen.
+pub fn centered(
+    buffer: &mut Buffer,
+    area: Rect,
+    (width, height): (u16, u16),
+    title: &str,
+    cx: &Context,
+) -> Rect {
+    let (width, height) = (width.min(area.width), height.min(area.height));
+    let place = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
+    let title = text::truncate_end(title, usize::from(width.saturating_sub(4)));
+    window(buffer, place, &title, cx)
+}
+
 /// What can follow a pending prefix, in columns above the status line.
 pub fn hints(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let hints = cx.state.hints();
@@ -65,13 +84,7 @@ pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
     let arrow = if menu.sort.reverse { '↓' } else { '↑' };
     let width = 32.min(area.width);
     let height = SortKey::ALL.len() as u16 + 3;
-    let place = Rect::new(
-        (area.width - width) / 2,
-        (area.height - height) / 2,
-        width,
-        height,
-    );
-    let inner = window(buffer, place, &format!("Orden {arrow}"), cx);
+    let inner = centered(buffer, area, (width, height), &format!("Orden {arrow}"), cx);
     for (i, key) in SortKey::ALL.iter().enumerate() {
         let y = inner.y + i as u16;
         if i == menu.cursor {

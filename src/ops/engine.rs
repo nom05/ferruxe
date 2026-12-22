@@ -1,0 +1,1486 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, DirBuilder, File};
+use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
+
+use rustix::fs::{Access, AtFlags, CWD, OFlags, accessat};
+use rustix::io::Errno;
+
+use super::control::{Answer, Choice, Conflict, Control};
+use super::copy::{Copied, Copier, Fail, Refused};
+use super::explain;
+use super::journal::{Journal, Step};
+use super::meta::{Losses, Object, Stat, preserve};
+use super::sys::Sys;
+use super::trash::{Info, Trash};
+
+/// Files from this size on are copied one at a time.
+const LARGE: u64 = 4 << 20;
+/// How far ahead of the copy the tree is walked.
+const AHEAD: usize = 100_000;
+/// Errors kept with their text; the rest are only counted.
+const MAX_ERRORS: usize = 1000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Copy,
+    Move,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub mode: Mode,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    Transfer(Vec<Item>),
+    Trash(Vec<PathBuf>),
+    /// For good.
+    Delete(Vec<PathBuf>),
+    Rename {
+        from: PathBuf,
+        to: PathBuf,
+    },
+    /// Symbolic links named `to` that lead to `from`.
+    Link {
+        items: Vec<(PathBuf, PathBuf)>,
+        relative: bool,
+    },
+    MakeDir(PathBuf),
+    /// Undo, or redo what was undone.
+    Invert(Journal),
+}
+
+/// A file that is now somewhere else, for whoever remembers its path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub trashed: bool,
+}
+
+/// What an operation did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    pub steps: Vec<Step>,
+    pub errors: Vec<(PathBuf, String)>,
+    /// How many there were, kept or not.
+    pub failed: u64,
+    pub warnings: Vec<String>,
+    /// Files, links and directories asked for that are where they should.
+    pub done: u64,
+    pub skipped: u64,
+    pub cancelled: bool,
+    /// Left alone because their file system has no trash.
+    pub no_trash: Vec<PathBuf>,
+}
+
+impl Report {
+    pub fn moved(&self) -> impl Iterator<Item = Moved> + '_ {
+        self.steps.iter().filter_map(|step| match step {
+            Step::Move {
+                from, to, added, ..
+            } => Some(Moved {
+                from: from.clone(),
+                to: to.clone(),
+                trashed: added.is_some(),
+            }),
+            _ => None,
+        })
+    }
+
+    /// The first thing that appeared outside the trash.
+    pub fn arrived(&self) -> Option<&Path> {
+        self.steps.iter().find_map(|step| match step {
+            Step::Move {
+                to, added: None, ..
+            } => Some(to.as_path()),
+            Step::Create { path, .. } => Some(path.as_path()),
+            _ => None,
+        })
+    }
+
+    fn fail(&mut self, path: &Path, message: impl Into<String>) {
+        self.failed += 1;
+        if self.errors.len() < MAX_ERRORS {
+            self.errors.push((path.to_path_buf(), message.into()));
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Engine {
+    pub sys: Arc<dyn Sys>,
+    pub trash: Trash,
+    /// Workers for small files.
+    pub threads: usize,
+}
+
+impl Engine {
+    /// Runs an operation to its end. Blocks: call it from a worker.
+    pub fn run(&self, request: &Request, control: &Control) -> Report {
+        let run = Run {
+            sys: &*self.sys,
+            trash: &self.trash,
+            threads: self.threads.max(1),
+            control,
+            refused: Refused::default(),
+            report: Mutex::default(),
+            losses: Mutex::default(),
+        };
+        match request {
+            Request::Transfer(items) => run.transfer(items),
+            Request::Trash(paths) => run.send_to_trash(paths),
+            Request::Delete(paths) => run.delete(paths),
+            Request::Rename { from, to } => run.rename(from, to),
+            Request::Link { items, relative } => run.link(items, *relative),
+            Request::MakeDir(path) => run.make_dir(path),
+            Request::Invert(journal) => run.invert(journal),
+        }
+        let losses = run.losses.into_inner().unwrap_or_else(|e| e.into_inner());
+        let mut report = run.report.into_inner().unwrap_or_else(|e| e.into_inner());
+        report.warnings.extend(losses.describe());
+        report.cancelled = control.is_cancelled();
+        report
+    }
+}
+
+struct Run<'a> {
+    sys: &'a dyn Sys,
+    trash: &'a Trash,
+    threads: usize,
+    control: &'a Control,
+    refused: Refused,
+    report: Mutex<Report>,
+    losses: Mutex<Losses>,
+}
+
+/// An item with nothing left to decide.
+struct Ready {
+    item: Item,
+    stat: Stat,
+    /// Send to the trash what is at the destination.
+    replace: bool,
+}
+
+/// First copy of each file with several names, to link the others to it.
+type Links = HashMap<((u32, u32), u64), PathBuf>;
+
+/// What each worker keeps between files.
+#[derive(Default)]
+struct Scratch {
+    buffer: Vec<u8>,
+    losses: Losses,
+}
+
+/// A copied file at its destination; its source, if it moves, still there.
+struct Landed {
+    ready: Ready,
+    replaced: Option<Box<Step>>,
+    copied: Copied,
+}
+
+enum Placed {
+    Done(Option<Box<Step>>),
+    /// Something took the name meanwhile.
+    Occupied,
+}
+
+/// A directory copied under a temporary name.
+#[derive(Default)]
+struct Tree {
+    /// What was copied, parents first, to delete it when moving.
+    manifest: Vec<(PathBuf, Stat)>,
+    complete: bool,
+    newest: (i64, u32),
+}
+
+fn now() -> (i64, u32) {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or((0, 0), |d| (d.as_secs() as i64, d.subsec_nanos()))
+}
+
+fn temporary(near: &Path) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Relaxed);
+    near.with_file_name(format!(".ferruxe-{}-{n}.part", std::process::id()))
+}
+
+/// `foto (2).jpg`, `datos (2).tar.gz`.
+fn free_name(path: &Path) -> PathBuf {
+    let name = path.file_name().unwrap_or_default().as_bytes();
+    let mut dot = name
+        .iter()
+        .rposition(|&b| b == b'.')
+        .filter(|&i| i > 0)
+        .unwrap_or(name.len());
+    if name[..dot].ends_with(b".tar") && dot > 4 {
+        dot -= 4;
+    }
+    (2u64..)
+        .map(|n| {
+            let mut out = name[..dot].to_vec();
+            out.extend(format!(" ({n})").bytes());
+            out.extend(&name[dot..]);
+            path.with_file_name(OsString::from_vec(out))
+        })
+        .find(|p| Stat::of(p).is_err())
+        .expect("some number is free")
+}
+
+/// The destination is the directory itself or something inside it. Compares
+/// files and not names, so links and bind mounts do not fool it.
+fn inside_itself(from: &Stat, to: &Path) -> bool {
+    let Some(parent) = to.parent().and_then(|p| fs::canonicalize(p).ok()) else {
+        return false;
+    };
+    from.is_dir()
+        && parent
+            .ancestors()
+            .any(|dir| Stat::of(dir).is_ok_and(|s| s.same_file(from)))
+}
+
+/// Errors after which going on makes no sense.
+fn is_fatal(e: &io::Error) -> bool {
+    e.raw_os_error().is_some_and(|code| {
+        matches!(
+            Errno::from_raw_os_error(code),
+            Errno::NOSPC | Errno::DQUOT | Errno::ROFS
+        )
+    })
+}
+
+fn is_code(e: &io::Error, errno: Errno) -> bool {
+    e.raw_os_error() == Some(errno.raw_os_error())
+}
+
+/// Removes our own temporary tree, even with read-only directories in it.
+fn remove_temporary(path: &Path) {
+    let Ok(stat) = Stat::of(path) else { return };
+    if !stat.is_dir() {
+        let _ = fs::remove_file(path);
+        return;
+    }
+    if fs::remove_dir_all(path).is_ok() {
+        return;
+    }
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(entry.path());
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(path);
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Run<'_> {
+    fn report(&self) -> MutexGuard<'_, Report> {
+        lock(&self.report)
+    }
+
+    fn fail(&self, path: &Path, error: &io::Error) {
+        self.report().fail(path, explain(error));
+    }
+
+    fn copier(&self) -> Copier<'_> {
+        Copier {
+            sys: self.sys,
+            control: self.control,
+            refused: &self.refused,
+        }
+    }
+
+    // --- Copy and move ---------------------------------------------------
+
+    fn transfer(&self, items: &[Item]) {
+        let mut todo: VecDeque<(Item, Option<Choice>)> = VecDeque::new();
+        let mut directories = 0;
+        for item in items {
+            match Stat::of(&item.from) {
+                Ok(stat) if inside_itself(&stat, &item.to) => {
+                    self.report()
+                        .fail(&item.from, "no se puede poner dentro de sí mismo");
+                }
+                Ok(stat) => {
+                    if stat.is_dir() {
+                        directories += 1;
+                    } else {
+                        self.control.expect(1, stat.size);
+                    }
+                    todo.push_back((item.clone(), None));
+                }
+                Err(e) => self.fail(&item.from, &e),
+            }
+        }
+        self.control.set_counted(directories == 0);
+
+        let mut links = Links::new();
+        let mut policy: Option<Choice> = None;
+        let mut deferred: HashMap<u64, Item> = HashMap::new();
+        let mut next_id = 0;
+        // Directories merged into others, to remove once they are empty.
+        let mut emptied: Vec<PathBuf> = Vec::new();
+        loop {
+            if self.control.check().is_err() {
+                break;
+            }
+            let answer = if todo.is_empty() && !deferred.is_empty() {
+                self.control.set_counted(true);
+                match self.control.wait_answer() {
+                    Ok(answer) => Some(answer),
+                    Err(_) => break,
+                }
+            } else {
+                self.control.try_answer()
+            };
+            if let Some(answer) = answer {
+                self.settle(answer, &mut policy, &mut deferred, &mut todo);
+                continue;
+            }
+            if todo.is_empty() {
+                break;
+            }
+
+            // As many files as there are in a row, or one directory.
+            let mut batch = Vec::new();
+            let mut tree = None;
+            while let Some((item, choice)) = todo.pop_front() {
+                match self.prepare(item, choice, policy) {
+                    Prepared::Ready(ready) if ready.stat.is_dir() => {
+                        tree = Some(ready);
+                        break;
+                    }
+                    Prepared::Ready(ready) => batch.push(ready),
+                    Prepared::Conflict(item, source, target) => {
+                        next_id += 1;
+                        self.control.add_conflict(Conflict {
+                            id: next_id,
+                            from: item.from.clone(),
+                            to: item.to.clone(),
+                            source,
+                            target,
+                        });
+                        deferred.insert(next_id, item);
+                    }
+                    Prepared::Expand(item, children) => {
+                        if item.mode == Mode::Move {
+                            emptied.push(item.from);
+                        }
+                        for child in children.into_iter().rev() {
+                            todo.push_front((child, None));
+                        }
+                    }
+                    Prepared::Nothing => {}
+                }
+                if batch.len() >= 4096 {
+                    break;
+                }
+            }
+            let mut taken = Vec::new();
+            let batch = self.rename_all(batch, &mut taken);
+            taken.extend(self.copy_files(batch, &mut links));
+            if let Some(ready) = tree
+                && self.control.check().is_ok()
+                && let Some(ready) = self.rename_all(vec![ready], &mut taken).pop()
+            {
+                taken.extend(self.copy_directory(ready, &mut links));
+            }
+            // They are in conflict now: the next round asks.
+            for item in taken {
+                todo.push_front((item, None));
+            }
+        }
+        self.control.set_counted(true);
+        // Children were expanded after their parents.
+        for dir in emptied.iter().rev() {
+            if let Ok(stat) = Stat::of(dir)
+                && fs::remove_dir(dir).is_ok()
+            {
+                self.report().steps.push(Step::RemoveDir {
+                    path: dir.clone(),
+                    stat,
+                });
+            }
+        }
+    }
+
+    fn settle(
+        &self,
+        answer: Answer,
+        policy: &mut Option<Choice>,
+        deferred: &mut HashMap<u64, Item>,
+        todo: &mut VecDeque<(Item, Option<Choice>)>,
+    ) {
+        let conflicts = self.control.conflicts();
+        let mut accept = |conflict: &Conflict| {
+            if conflict.allows(answer.choice)
+                && let Some(item) = deferred.remove(&conflict.id)
+            {
+                self.control.remove_conflict(conflict.id);
+                todo.push_back((item, Some(answer.choice)));
+            }
+        };
+        if answer.all {
+            *policy = Some(answer.choice);
+            conflicts.iter().for_each(accept);
+        } else if let Some(conflict) = conflicts.iter().find(|c| c.id == answer.conflict) {
+            accept(conflict);
+        }
+    }
+
+    fn prepare(&self, mut item: Item, choice: Option<Choice>, policy: Option<Choice>) -> Prepared {
+        let stat = match Stat::of(&item.from) {
+            Ok(stat) => stat,
+            Err(e) => {
+                self.fail(&item.from, &e);
+                return Prepared::Nothing;
+            }
+        };
+        let target = match Stat::of(&item.to) {
+            Ok(target) => target,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Prepared::Ready(Ready {
+                    item,
+                    stat,
+                    replace: false,
+                });
+            }
+            Err(e) => {
+                self.fail(&item.to, &e);
+                return Prepared::Nothing;
+            }
+        };
+        let conflict = Conflict {
+            id: 0,
+            from: item.from.clone(),
+            to: item.to.clone(),
+            source: stat,
+            target,
+        };
+        let Some(choice) = choice.or(policy).filter(|c| conflict.allows(*c)) else {
+            return Prepared::Conflict(item, stat, target);
+        };
+        let replace = match choice {
+            Choice::Skip => false,
+            Choice::Newest => stat.mtime > target.mtime,
+            Choice::Overwrite => true,
+            Choice::Rename => {
+                item.to = free_name(&item.to);
+                return Prepared::Ready(Ready {
+                    item,
+                    stat,
+                    replace: false,
+                });
+            }
+            Choice::Merge => {
+                let entries =
+                    fs::read_dir(&item.from).and_then(Iterator::collect::<io::Result<Vec<_>>>);
+                return match entries {
+                    Ok(entries) => {
+                        let mut names: Vec<OsString> =
+                            entries.into_iter().map(|e| e.file_name()).collect();
+                        names.sort_unstable();
+                        let children = names.iter().map(|name| Item {
+                            from: item.from.join(name),
+                            to: item.to.join(name),
+                            mode: item.mode,
+                        });
+                        let children: Vec<Item> = children.collect();
+                        for child in &children {
+                            if let Ok(stat) = Stat::of(&child.from)
+                                && !stat.is_dir()
+                            {
+                                self.control.expect(1, stat.size);
+                            }
+                        }
+                        Prepared::Expand(item, children)
+                    }
+                    Err(e) => {
+                        self.fail(&item.from, &e);
+                        Prepared::Nothing
+                    }
+                };
+            }
+        };
+        if !replace {
+            self.report().skipped += 1;
+            if !stat.is_dir() {
+                self.control.add_file();
+                self.control.add_bytes(stat.size);
+            }
+            return Prepared::Nothing;
+        }
+        // Replacing a directory that holds the source would take it along.
+        if inside_itself(&target, &item.from) {
+            self.report()
+                .fail(&item.to, "contiene el original: no se sobrescribe");
+            return Prepared::Nothing;
+        }
+        Prepared::Ready(Ready {
+            item,
+            stat,
+            replace,
+        })
+    }
+
+    /// Moves what a rename can move, and gives back the rest. `taken` gets
+    /// those whose name was taken meanwhile.
+    fn rename_all(&self, batch: Vec<Ready>, taken: &mut Vec<Item>) -> Vec<Ready> {
+        let mut rest = Vec::new();
+        for ready in batch {
+            if ready.item.mode == Mode::Copy || self.control.check().is_err() {
+                rest.push(ready);
+                continue;
+            }
+            let Item { from, to, .. } = &ready.item;
+            let note = Trash::info(from).filter(|_| self.trash.holds(from));
+            match self.place(from, to, ready.replace) {
+                Ok(Placed::Done(replaced)) => {
+                    if let Some(note) = &note {
+                        let _ = fs::remove_file(&note.path);
+                    }
+                    let stat = Stat::of(to).unwrap_or(ready.stat);
+                    if !stat.is_dir() {
+                        self.control.add_file();
+                        self.control.add_bytes(stat.size);
+                    }
+                    let mut report = self.report();
+                    report.done += 1;
+                    report.steps.extend(replaced.map(|step| *step));
+                    report.steps.push(Step::Move {
+                        from: from.clone(),
+                        to: to.clone(),
+                        was: ready.stat,
+                        stat,
+                        added: None,
+                        removed: note,
+                    });
+                }
+                Ok(Placed::Occupied) => taken.push(ready.item),
+                Err(e) if is_code(&e, Errno::XDEV) => rest.push(ready),
+                Err(e) => self.fail(from, &e),
+            }
+        }
+        rest
+    }
+
+    /// Gives a file its final name. What was there goes to the trash first,
+    /// and comes back if the name cannot be given after all.
+    fn place(&self, from: &Path, to: &Path, replace: bool) -> io::Result<Placed> {
+        let replaced = if replace && Stat::of(to).is_ok() {
+            let (target, info) = self.trash.put(self.sys, to).map_err(|e| {
+                io::Error::other(format!(
+                    "no se puede guardar en la papelera lo que había: {}",
+                    explain(&e)
+                ))
+            })?;
+            let stat = Stat::of(&target)?;
+            Some((target, info, stat))
+        } else {
+            None
+        };
+        match self.sys.rename(from, to) {
+            Ok(()) => Ok(Placed::Done(replaced.map(|(target, info, stat)| {
+                Box::new(Step::Move {
+                    from: to.to_path_buf(),
+                    to: target,
+                    was: stat,
+                    stat,
+                    added: Some(info),
+                    removed: None,
+                })
+            }))),
+            Err(e) => {
+                if let Some((target, info, _)) = replaced
+                    && self.sys.rename(&target, to).is_ok()
+                {
+                    let _ = fs::remove_file(&info.path);
+                }
+                if is_code(&e, Errno::EXIST) {
+                    return Ok(Placed::Occupied);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Runs `work` on what `feed` hands out: small tasks in several threads,
+    /// large ones in one.
+    fn pool<T: Send>(
+        &self,
+        feed: impl FnOnce(&mut dyn FnMut(T, u64)),
+        work: impl Fn(T, &mut Scratch) + Sync,
+    ) {
+        let work = &work;
+        let ahead = &AtomicUsize::new(0);
+        let drain = move |tasks: &Mutex<Receiver<T>>| {
+            let mut scratch = Scratch::default();
+            loop {
+                let next = lock(tasks).recv();
+                let Ok(task) = next else { break };
+                ahead.fetch_sub(1, Relaxed);
+                work(task, &mut scratch);
+            }
+            lock(&self.losses).merge(scratch.losses);
+        };
+        let (small, small_tasks) = channel();
+        let (large, large_tasks) = channel();
+        let (small_tasks, large_tasks) = (&Mutex::new(small_tasks), &Mutex::new(large_tasks));
+        std::thread::scope(|scope| {
+            for _ in 0..self.threads {
+                scope.spawn(move || drain(small_tasks));
+            }
+            if self.threads > 1 {
+                scope.spawn(move || drain(large_tasks));
+            }
+            feed(&mut |task, size| {
+                // Memory, not speed, is why this has a limit.
+                while ahead.load(Relaxed) >= AHEAD {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                ahead.fetch_add(1, Relaxed);
+                let is_large = size >= LARGE && self.threads > 1;
+                let lane = if is_large { &large } else { &small };
+                let _ = lane.send(task);
+            });
+            drop(small);
+            drop(large);
+        });
+    }
+
+    /// Copies files, each through its temporary. Gives back those whose name
+    /// was taken meanwhile.
+    fn copy_files(&self, batch: Vec<Ready>, links: &mut Links) -> Vec<Item> {
+        if batch.is_empty() {
+            return Vec::new();
+        }
+        let copier = self.copier();
+        let landed: Mutex<Vec<Landed>> = Mutex::default();
+        let occupied: Mutex<Vec<Item>> = Mutex::default();
+        let single = |ready: Ready, first: Option<&Path>, scratch: &mut Scratch| {
+            let Item { from, to, mode } = &ready.item;
+            let part = temporary(to);
+            let linked = first.is_some_and(|f| fs::hard_link(f, &part).is_ok());
+            let copied = if linked {
+                self.control.add_bytes(ready.stat.size);
+                Ok(Copied {
+                    stat: ready.stat,
+                    changed: false,
+                })
+            } else {
+                copier.copy(
+                    from,
+                    &ready.stat,
+                    &part,
+                    *mode == Mode::Move,
+                    &mut scratch.buffer,
+                    &mut scratch.losses,
+                )
+            };
+            let copied = match copied {
+                Ok(copied) => copied,
+                Err(Fail::Cancelled) => return,
+                Err(Fail::Io(e)) => return self.fail(from, &e),
+            };
+            match self.place(&part, to, ready.replace) {
+                Ok(Placed::Done(replaced)) => {
+                    self.control.add_file();
+                    lock(&landed).push(Landed {
+                        ready,
+                        replaced,
+                        copied,
+                    });
+                }
+                Ok(Placed::Occupied) => {
+                    remove_temporary(&part);
+                    lock(&occupied).push(ready.item);
+                }
+                Err(e) => {
+                    remove_temporary(&part);
+                    self.fail(to, &e);
+                }
+            }
+        };
+
+        let mut later = Vec::new();
+        self.pool(
+            |send| {
+                for ready in batch {
+                    if self.control.check().is_err() {
+                        break;
+                    }
+                    if ready.stat.is_file() && ready.stat.links > 1 {
+                        let key = (ready.stat.dev, ready.stat.ino);
+                        if links.contains_key(&key) {
+                            later.push(ready);
+                            continue;
+                        }
+                        links.insert(key, ready.item.to.clone());
+                    }
+                    let size = ready.stat.size;
+                    send(ready, size);
+                }
+            },
+            |ready, scratch| single(ready, None, scratch),
+        );
+        let mut scratch = Scratch::default();
+        for ready in later {
+            if self.control.check().is_err() {
+                break;
+            }
+            let first = links.get(&(ready.stat.dev, ready.stat.ino)).cloned();
+            single(ready, first.as_deref(), &mut scratch);
+        }
+        lock(&self.losses).merge(scratch.losses);
+        self.finish_files(landed.into_inner().unwrap_or_else(|e| e.into_inner()));
+        occupied.into_inner().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Notes the copies, and deletes the sources of what was moved once the
+    /// names of the copies are on the disk.
+    fn finish_files(&self, landed: Vec<Landed>) {
+        let mut synced: HashMap<PathBuf, bool> = HashMap::new();
+        for Landed {
+            ready,
+            replaced,
+            copied,
+        } in landed
+        {
+            let Item { from, to, mode } = ready.item;
+            let stat = Stat::of(&to).unwrap_or(copied.stat);
+            let mut step = Step::Create {
+                path: to.clone(),
+                stat,
+                limit: now().max(copied.stat.mtime),
+            };
+            let mut warning = None;
+            if mode == Mode::Move {
+                let parent = to.parent().unwrap_or(Path::new("/"));
+                let safe = *synced
+                    .entry(parent.to_path_buf())
+                    .or_insert_with(|| self.sync_dir(parent).is_ok());
+                let same =
+                    !copied.changed && Stat::of(&from).is_ok_and(|now| now.unchanged(&copied.stat));
+                let note = Trash::info(&from).filter(|_| self.trash.holds(&from));
+                if !safe {
+                    warning = Some("no se pudo asegurar en el disco: se conserva el original");
+                } else if !same {
+                    warning = Some("cambió durante la copia: se conserva el original");
+                } else if let Err(e) = fs::remove_file(&from) {
+                    self.fail(&from, &e);
+                } else {
+                    if let Some(note) = &note {
+                        let _ = fs::remove_file(&note.path);
+                    }
+                    step = Step::Move {
+                        from: from.clone(),
+                        to,
+                        was: copied.stat,
+                        stat,
+                        added: None,
+                        removed: note,
+                    };
+                }
+            } else if copied.changed {
+                warning = Some("cambió durante la copia");
+            }
+            let mut report = self.report();
+            report.done += 1;
+            report.steps.extend(replaced.map(|step| *step));
+            report.steps.push(step);
+            if let Some(warning) = warning {
+                report
+                    .warnings
+                    .push(format!("{}: {warning}", from.display()));
+            }
+        }
+    }
+
+    fn sync_dir(&self, dir: &Path) -> io::Result<()> {
+        self.sys.sync(&File::open(dir)?)
+    }
+
+    /// Copies a directory under a temporary name and then gives it its own.
+    /// Gives the item back if the name was taken meanwhile.
+    fn copy_directory(&self, ready: Ready, links: &mut Links) -> Option<Item> {
+        let Item { from, to, mode } = &ready.item;
+        let part = temporary(to);
+        self.control.set_counted(false);
+        let tree = match self.copy_tree(from, &ready.stat, &part, links) {
+            Ok(tree) => tree,
+            Err(fail) => {
+                remove_temporary(&part);
+                links.retain(|_, path| !path.starts_with(&part));
+                if let Fail::Io(e) = fail {
+                    self.fail(from, &e);
+                }
+                return None;
+            }
+        };
+        // One call for the whole tree: the alternative is one per file.
+        let durable = *mode == Mode::Copy
+            || File::open(&part)
+                .and_then(|f| self.sys.sync_fs(&f))
+                .inspect_err(|e| self.fail(to, e))
+                .is_ok();
+        let replaced = match self.place(&part, to, ready.replace) {
+            Ok(Placed::Done(replaced)) => replaced,
+            Ok(Placed::Occupied) => {
+                remove_temporary(&part);
+                links.retain(|_, path| !path.starts_with(&part));
+                return Some(ready.item);
+            }
+            Err(e) => {
+                remove_temporary(&part);
+                links.retain(|_, path| !path.starts_with(&part));
+                self.fail(to, &e);
+                return None;
+            }
+        };
+        for path in links.values_mut() {
+            if let Ok(rest) = path.strip_prefix(&part) {
+                *path = to.join(rest);
+            }
+        }
+        let stat = Stat::of(to).unwrap_or(ready.stat);
+        let mut step = Step::Create {
+            path: to.clone(),
+            stat,
+            limit: now().max(tree.newest),
+        };
+        let mut warning = None;
+        if *mode == Mode::Move {
+            let parent = to.parent().unwrap_or(Path::new("/"));
+            if !durable || !tree.complete || self.sync_dir(parent).is_err() {
+                warning = Some("no se ha copiado entero: se conserva el original");
+            } else {
+                let note = Trash::info(from).filter(|_| self.trash.holds(from));
+                let closed = self.closed(&tree.manifest);
+                if let Err(path) = closed {
+                    self.report().warnings.push(format!(
+                        "{}: no tienes permiso para borrarlo: se conserva el original entero",
+                        path.display()
+                    ));
+                } else if self.delete_copied(&tree.manifest, &closed.unwrap_or_default()) {
+                    if let Some(note) = &note {
+                        let _ = fs::remove_file(&note.path);
+                    }
+                    step = Step::Move {
+                        from: from.clone(),
+                        to: to.clone(),
+                        was: ready.stat,
+                        stat,
+                        added: None,
+                        removed: note,
+                    };
+                } else {
+                    warning = Some("cambió durante la copia: se conserva lo que no se ha copiado");
+                }
+            }
+        }
+        let mut report = self.report();
+        report.done += 1;
+        report.steps.extend(replaced.map(|step| *step));
+        report.steps.push(step);
+        if let Some(warning) = warning {
+            report
+                .warnings
+                .push(format!("{}: {warning}", from.display()));
+        }
+        None
+    }
+
+    /// Read-only directories of the tree that must be opened to empty them.
+    /// Only their owner may do that, and not even root on behalf of others:
+    /// the error is the first path that cannot be deleted.
+    fn closed<'m>(
+        &self,
+        manifest: &'m [(PathBuf, Stat)],
+    ) -> Result<Vec<&'m (PathBuf, Stat)>, PathBuf> {
+        let writable = |path: &Path| {
+            let wanted = Access::WRITE_OK | Access::EXEC_OK;
+            accessat(CWD, path, wanted, AtFlags::EACCESS).is_ok()
+        };
+        // The directory that holds the tree was not asked to be moved.
+        if let Some((top, _)) = manifest.first()
+            && !top.parent().is_some_and(writable)
+        {
+            return Err(top.clone());
+        }
+        let mut closed = Vec::new();
+        for item in manifest.iter().filter(|(_, stat)| stat.is_dir()) {
+            let (path, stat) = item;
+            if stat.uid == self.sys.user() {
+                if stat.mode & 0o300 != 0o300 {
+                    closed.push(item);
+                }
+            } else if stat.mode & 0o222 == 0 || !writable(path) {
+                return Err(path.clone());
+            }
+        }
+        Ok(closed)
+    }
+
+    /// Deletes exactly what was copied and has not changed since. `closed`
+    /// are the directories to open first.
+    fn delete_copied(&self, manifest: &[(PathBuf, Stat)], closed: &[&(PathBuf, Stat)]) -> bool {
+        let set_mode = |path: &Path, stat: &Stat, mode: u32| {
+            // Through the directory itself: the name may lead elsewhere now.
+            let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW;
+            let dir = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(flags.bits() as i32)
+                .open(path);
+            if let Ok(dir) = dir
+                && Stat::of_file(&dir).is_ok_and(|now| now.same_file(stat))
+            {
+                let _ = dir.set_permissions(fs::Permissions::from_mode(mode & 0o7777));
+            }
+        };
+        for (path, stat) in closed {
+            set_mode(path, stat, stat.mode | 0o300);
+        }
+        let mut all = true;
+        for (path, stat) in manifest.iter().rev() {
+            let removed = if stat.is_dir() {
+                fs::remove_dir(path).is_ok()
+            } else {
+                Stat::of(path).is_ok_and(|now| now.unchanged(stat)) && fs::remove_file(path).is_ok()
+            };
+            all &= removed;
+        }
+        if !all {
+            for (path, stat) in closed.iter().rev() {
+                set_mode(path, stat, stat.mode);
+            }
+        }
+        all
+    }
+
+    /// Walks and copies at the same time. The error is one that leaves no
+    /// tree at all; those of single files are noted apart.
+    fn copy_tree(
+        &self,
+        from: &Path,
+        stat: &Stat,
+        to: &Path,
+        links: &mut Links,
+    ) -> Result<Tree, Fail> {
+        struct Task {
+            from: PathBuf,
+            to: PathBuf,
+            stat: Stat,
+        }
+        let copier = self.copier();
+        let fatal: Mutex<Option<io::Error>> = Mutex::default();
+        let stop = AtomicBool::new(false);
+        let manifest: Mutex<Vec<(PathBuf, Stat)>> = Mutex::default();
+        let incomplete = AtomicBool::new(false);
+        let failed = |path: &Path, e: io::Error| {
+            incomplete.store(true, Relaxed);
+            if is_fatal(&e) {
+                stop.store(true, Relaxed);
+                lock(&fatal).get_or_insert(e);
+            } else {
+                self.fail(path, &e);
+            }
+        };
+        let copy = |task: Task, scratch: &mut Scratch| {
+            if stop.load(Relaxed) {
+                return;
+            }
+            let copied = copier.copy(
+                &task.from,
+                &task.stat,
+                &task.to,
+                false,
+                &mut scratch.buffer,
+                &mut scratch.losses,
+            );
+            match copied {
+                Ok(copied) => {
+                    self.control.add_file();
+                    if copied.changed {
+                        incomplete.store(true, Relaxed);
+                        self.report()
+                            .warnings
+                            .push(format!("{}: cambió durante la copia", task.from.display()));
+                    }
+                    lock(&manifest).push((task.from, copied.stat));
+                }
+                Err(Fail::Cancelled) => stop.store(true, Relaxed),
+                Err(Fail::Io(e)) => failed(&task.from, e),
+            }
+        };
+
+        // Parents first; metadata goes in the other order, at the end.
+        let mut directories: Vec<(PathBuf, PathBuf, Stat)> = Vec::new();
+        let mut later: Vec<(PathBuf, Task)> = Vec::new();
+        let mut newest = stat.mtime;
+        DirBuilder::new().mode(0o700).create(to)?;
+        self.pool(
+            |send| {
+                let mut stack = vec![(from.to_path_buf(), to.to_path_buf(), *stat)];
+                while let Some((from, to, stat)) = stack.pop() {
+                    if stop.load(Relaxed) || self.control.check().is_err() {
+                        return;
+                    }
+                    let entries = match fs::read_dir(&from) {
+                        Ok(entries) => entries,
+                        Err(e) => {
+                            failed(&from, e);
+                            directories.push((from, to, stat));
+                            continue;
+                        }
+                    };
+                    directories.push((from.clone(), to.clone(), stat));
+                    for entry in entries {
+                        let entry = match entry {
+                            Ok(entry) => entry,
+                            Err(e) => {
+                                failed(&from, e);
+                                break;
+                            }
+                        };
+                        let name = entry.file_name();
+                        let task = |stat| Task {
+                            from: from.join(&name),
+                            to: to.join(&name),
+                            stat,
+                        };
+                        let path = from.join(&name);
+                        let stat = match Stat::of(&path) {
+                            Ok(stat) => stat,
+                            Err(e) => {
+                                failed(&path, e);
+                                continue;
+                            }
+                        };
+                        newest = newest.max(stat.mtime);
+                        if stat.is_dir() {
+                            let to = to.join(&name);
+                            match DirBuilder::new().mode(0o700).create(&to) {
+                                Ok(()) => stack.push((path, to, stat)),
+                                Err(e) => failed(&path, e),
+                            }
+                            continue;
+                        }
+                        self.control.expect(1, stat.size);
+                        if stat.is_file() && stat.links > 1 {
+                            let key = (stat.dev, stat.ino);
+                            if let Some(first) = links.get(&key) {
+                                later.push((first.clone(), task(stat)));
+                                continue;
+                            }
+                            links.insert(key, to.join(&name));
+                        }
+                        send(task(stat), stat.size);
+                    }
+                }
+                self.control.set_counted(true);
+            },
+            copy,
+        );
+        let mut scratch = Scratch::default();
+        for (first, task) in later {
+            if stop.load(Relaxed) || self.control.check().is_err() {
+                break;
+            }
+            if fs::hard_link(&first, &task.to).is_ok() {
+                self.control.add_file();
+                self.control.add_bytes(task.stat.size);
+                lock(&manifest).push((task.from, task.stat));
+            } else {
+                copy(task, &mut scratch);
+            }
+        }
+        if let Some(e) = lock(&fatal).take() {
+            return Err(Fail::Io(e));
+        }
+        self.control.check()?;
+        for (from, to, stat) in directories.iter().rev() {
+            match (File::open(from), File::open(to)) {
+                (Ok(source), Ok(target)) => {
+                    let created = Stat::of_file(&target)?;
+                    preserve(
+                        &Object::File(&source),
+                        stat,
+                        &target,
+                        &created,
+                        &mut scratch.losses,
+                    );
+                }
+                _ => scratch.losses.add("los permisos"),
+            }
+        }
+        lock(&self.losses).merge(scratch.losses);
+        let mut all: Vec<(PathBuf, Stat)> = directories
+            .into_iter()
+            .map(|(from, _, stat)| (from, stat))
+            .collect();
+        all.append(&mut lock(&manifest));
+        Ok(Tree {
+            manifest: all,
+            complete: !incomplete.load(Relaxed),
+            newest,
+        })
+    }
+
+    // --- Trash, delete, create -------------------------------------------
+
+    fn send_to_trash(&self, paths: &[PathBuf]) {
+        self.control.expect(paths.len() as u64, 0);
+        self.control.set_counted(true);
+        for path in paths {
+            if self.control.check().is_err() {
+                return;
+            }
+            if let Err(e) = Stat::of(path) {
+                self.fail(path, &e);
+                continue;
+            }
+            if self.trash.holds(path) {
+                self.report()
+                    .fail(path, "ya está en la papelera: D lo borra para siempre");
+                continue;
+            }
+            let (target, info) = match self.trash.reserve(path) {
+                Ok(place) => place,
+                Err(_) => {
+                    self.report().no_trash.push(path.clone());
+                    continue;
+                }
+            };
+            match self.sys.rename(path, &target) {
+                Ok(()) => {
+                    self.control.add_file();
+                    let Ok(stat) = Stat::of(&target) else {
+                        continue;
+                    };
+                    let mut report = self.report();
+                    report.done += 1;
+                    report.steps.push(Step::Move {
+                        from: path.clone(),
+                        to: target,
+                        was: stat,
+                        stat,
+                        added: Some(info),
+                        removed: None,
+                    });
+                }
+                Err(e) => {
+                    let _ = fs::remove_file(&info.path);
+                    if is_code(&e, Errno::XDEV) {
+                        self.report().no_trash.push(path.clone());
+                    } else {
+                        self.fail(path, &e);
+                    }
+                }
+            }
+        }
+    }
+
+    fn delete(&self, paths: &[PathBuf]) {
+        self.control.expect(paths.len() as u64, 0);
+        self.control.set_counted(true);
+        for path in paths {
+            let note = Trash::info(path).filter(|_| self.trash.holds(path));
+            match self.delete_one(path) {
+                Ok(true) => {
+                    if let Some(note) = note {
+                        let _ = fs::remove_file(note.path);
+                    }
+                    self.control.add_file();
+                    self.report().done += 1;
+                }
+                Ok(false) => return,
+                Err(e) => self.fail(path, &e),
+            }
+        }
+    }
+
+    /// False when cancelled. Links are removed and never followed.
+    fn delete_one(&self, path: &Path) -> io::Result<bool> {
+        if self.control.check().is_err() {
+            return Ok(false);
+        }
+        if !Stat::of(path)?.is_dir() {
+            fs::remove_file(path)?;
+            return Ok(true);
+        }
+        for entry in fs::read_dir(path)? {
+            let entry = entry?;
+            if self.control.check().is_err() {
+                return Ok(false);
+            }
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        }
+        fs::remove_dir(path)?;
+        Ok(true)
+    }
+
+    fn rename(&self, from: &Path, to: &Path) {
+        let result = self.sys.rename(from, to).and_then(|()| Stat::of(to));
+        match result {
+            Ok(stat) => {
+                let mut report = self.report();
+                report.done += 1;
+                report.steps.push(Step::Move {
+                    from: from.to_path_buf(),
+                    to: to.to_path_buf(),
+                    was: stat,
+                    stat,
+                    added: None,
+                    removed: None,
+                });
+            }
+            Err(e) if is_code(&e, Errno::EXIST) => self.fail(to, &e),
+            Err(e) => self.fail(from, &e),
+        }
+    }
+
+    fn created(&self, path: &Path) {
+        if let Ok(stat) = Stat::of(path) {
+            let mut report = self.report();
+            report.done += 1;
+            report.steps.push(Step::Create {
+                path: path.to_path_buf(),
+                stat,
+                limit: now(),
+            });
+        }
+    }
+
+    fn make_dir(&self, path: &Path) {
+        match fs::create_dir(path) {
+            Ok(()) => self.created(path),
+            Err(e) => self.fail(path, &e),
+        }
+    }
+
+    fn link(&self, items: &[(PathBuf, PathBuf)], relative: bool) {
+        for (from, to) in items {
+            let target = if relative {
+                relative_path(from, to).unwrap_or_else(|| from.clone())
+            } else {
+                from.clone()
+            };
+            let result = Stat::of(from).and_then(|_| std::os::unix::fs::symlink(target, to));
+            match result {
+                Ok(()) => self.created(to),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => self.fail(from, &e),
+                Err(e) => self.fail(to, &e),
+            }
+        }
+    }
+
+    // --- Undo ------------------------------------------------------------
+
+    fn invert(&self, journal: &Journal) {
+        if let Err(why) = journal.check() {
+            self.report()
+                .fail(Path::new(""), format!("{why}: no se ha tocado nada"));
+            return;
+        }
+        let mut done = Vec::new();
+        for step in journal.steps.iter().rev() {
+            match self.undo(step) {
+                Ok(step) => done.push(step),
+                Err((path, e)) => {
+                    self.fail(&path, &e);
+                    // Put back what was undone, so that all or nothing is.
+                    let mut stuck = false;
+                    let mut left = Vec::new();
+                    for step in done.iter().rev() {
+                        if stuck || self.undo(step).is_err() {
+                            stuck = true;
+                            left.insert(0, step.clone());
+                        }
+                    }
+                    let mut report = self.report();
+                    if stuck {
+                        report.warnings.push("deshecho solo en parte".into());
+                    }
+                    report.steps = left;
+                    return;
+                }
+            }
+        }
+        let mut report = self.report();
+        report.done = done.len() as u64;
+        report.steps = done;
+    }
+
+    fn undo(&self, step: &Step) -> Result<Step, (PathBuf, io::Error)> {
+        match step {
+            Step::Move {
+                from,
+                to,
+                stat,
+                added,
+                removed,
+                ..
+            } => {
+                let here = |e| (to.clone(), e);
+                if let Some(note) = removed {
+                    write_note(note).map_err(here)?;
+                }
+                if let Err(e) = self.relocate(to, from) {
+                    if let Some(note) = removed {
+                        let _ = fs::remove_file(&note.path);
+                    }
+                    return Err(here(e));
+                }
+                if let Some(note) = added {
+                    let _ = fs::remove_file(&note.path);
+                }
+                Ok(Step::Move {
+                    from: to.clone(),
+                    to: from.clone(),
+                    was: *stat,
+                    stat: Stat::of(from).map_err(here)?,
+                    added: removed.clone(),
+                    removed: added.clone(),
+                })
+            }
+            Step::Create { path, stat, .. } => {
+                let here = |e| (path.clone(), e);
+                let (target, info) = self.trash.put_apart(self.sys, path).map_err(here)?;
+                Ok(Step::Move {
+                    from: path.clone(),
+                    was: *stat,
+                    stat: Stat::of(&target).map_err(here)?,
+                    to: target,
+                    added: Some(info),
+                    removed: None,
+                })
+            }
+            Step::RemoveDir { path, stat } => {
+                let here = |e| (path.clone(), e);
+                fs::create_dir(path).map_err(here)?;
+                let dir = File::open(path).map_err(here)?;
+                let created = Stat::of_file(&dir).map_err(here)?;
+                let mut losses = Losses::default();
+                preserve(&Object::File(&dir), stat, &dir, &created, &mut losses);
+                Ok(Step::MakeDir {
+                    path: path.clone(),
+                    stat: Stat::of(path).map_err(here)?,
+                })
+            }
+            Step::MakeDir { path, stat } => {
+                fs::remove_dir(path).map_err(|e| (path.clone(), e))?;
+                Ok(Step::RemoveDir {
+                    path: path.clone(),
+                    stat: *stat,
+                })
+            }
+        }
+    }
+
+    /// Moves to a name that is free, copying if it is in another file system.
+    fn relocate(&self, from: &Path, to: &Path) -> io::Result<()> {
+        match self.sys.rename(from, to) {
+            Err(e) if is_code(&e, Errno::XDEV) => {}
+            other => return other,
+        }
+        // A transfer of its own, whose notes stay out of this report.
+        let engine = Run {
+            sys: self.sys,
+            trash: self.trash,
+            threads: self.threads,
+            control: self.control,
+            refused: Refused::default(),
+            report: Mutex::default(),
+            losses: Mutex::default(),
+        };
+        engine.transfer(&[Item {
+            from: from.to_path_buf(),
+            to: to.to_path_buf(),
+            mode: Mode::Move,
+        }]);
+        let report = engine
+            .report
+            .into_inner()
+            .unwrap_or_else(|e| e.into_inner());
+        if self.control.is_cancelled() && report.steps.is_empty() {
+            return Err(io::Error::other("cancelado"));
+        }
+        match report.steps.last() {
+            Some(Step::Move { .. }) => Ok(()),
+            _ => {
+                let why = report.errors.first().map(|(_, e)| e.clone());
+                let why = why.or(report.warnings.first().cloned());
+                Err(io::Error::other(why.unwrap_or("no se pudo mover".into())))
+            }
+        }
+    }
+}
+
+enum Prepared {
+    Ready(Ready),
+    Conflict(Item, Stat, Stat),
+    Expand(Item, Vec<Item>),
+    Nothing,
+}
+
+fn write_note(note: &Info) -> io::Result<()> {
+    use std::io::Write;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&note.path)?
+        .write_all(&note.text)
+}
+
+/// The way from the directory of `link` to `target`, through real paths.
+fn relative_path(target: &Path, link: &Path) -> Option<PathBuf> {
+    let base = fs::canonicalize(link.parent()?).ok()?;
+    let target = fs::canonicalize(target.parent()?)
+        .ok()?
+        .join(target.file_name()?);
+    let common = base
+        .components()
+        .zip(target.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out = PathBuf::new();
+    for _ in base.components().skip(common) {
+        out.push("..");
+    }
+    out.extend(target.components().skip(common));
+    if out.as_os_str().is_empty() {
+        out.push(OsStr::new("."));
+    }
+    Some(out)
+}
+
+/// Paths without those that lie inside others of the same list.
+pub fn outermost(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let all: HashSet<PathBuf> = paths.iter().cloned().collect();
+    paths
+        .into_iter()
+        .filter(|p| !p.ancestors().skip(1).any(|a| all.contains(a)))
+        .collect()
+}

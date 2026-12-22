@@ -1,4 +1,4 @@
-//! What survives between sessions: tabs, histories and marks.
+//! What survives between sessions: tabs, histories, marks and registers.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 pub struct State {
     pub active_tab: usize,
     pub marks: BTreeMap<char, Mark>,
+    pub registers: BTreeMap<char, Vec<Held>>,
     pub tabs: Vec<TabState>,
 }
 
@@ -24,6 +25,16 @@ pub struct Mark {
     pub dir: PathBuf,
     #[serde(with = "path")]
     pub file: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Held {
+    #[serde(with = "path")]
+    pub path: PathBuf,
+    #[serde(with = "path")]
+    pub name: PathBuf,
+    pub trashed: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +184,14 @@ mod tests {
                 }],
                 ..Default::default()
             }],
+            registers: BTreeMap::from([(
+                '"',
+                vec![Held {
+                    path: odd.clone(),
+                    name: "n".into(),
+                    trashed: true,
+                }],
+            )]),
             ..Default::default()
         };
         state.marks.insert(

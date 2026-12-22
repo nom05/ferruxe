@@ -1,6 +1,7 @@
 //! Draws the state. It never changes it.
 
 mod icons;
+mod jobs;
 mod list;
 mod palette;
 mod popup;
@@ -34,8 +35,8 @@ struct Context<'a> {
 }
 
 impl Context<'_> {
-    fn time(&self, entry: &Entry) -> String {
-        Timestamp::new(entry.mtime.0, entry.mtime.1 as i32)
+    fn time(&self, mtime: (i64, u32)) -> String {
+        Timestamp::new(mtime.0, mtime.1 as i32)
             .ok()
             .and_then(|t| {
                 let time = t.to_zoned_datetime(self.zone.clone());
@@ -101,8 +102,13 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
         list::parent(buffer, rect(r), cx);
     }
     let tab = state.current_tab();
+    let mut typing = None;
     for (i, r) in &layout.panes {
-        list::pane(buffer, rect(*r), &tab.panes[*i], *i == tab.active, cx);
+        let at = list::pane(buffer, rect(*r), &tab.panes[*i], *i == tab.active, cx);
+        typing = typing.or(at);
+    }
+    if let Some(r) = layout.jobs {
+        jobs::panel(buffer, rect(r), cx);
     }
     if let Some(r) = layout.preview {
         preview::render(buffer, rect(r), cx);
@@ -113,10 +119,18 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     if state.show_hints {
         popup::hints(buffer, area, cx);
     }
-    if let Mode::Menu(menu) = &state.mode {
-        popup::sort(buffer, area, menu, cx);
+    match &state.mode {
+        Mode::Menu(menu) => popup::sort(buffer, area, menu, cx),
+        Mode::Confirm(question) => jobs::question(buffer, area, question, cx),
+        Mode::Conflict { conflict, .. } => jobs::conflict(buffer, area, conflict, cx),
+        Mode::Errors { job, top } => {
+            if let Some(job) = state.job(*job) {
+                jobs::errors(buffer, area, job, *top, cx);
+            }
+        }
+        _ => {}
     }
-    cursor
+    cursor.or(typing)
 }
 
 fn framed(buffer: &mut Buffer, area: Rect, title: &str, active: bool, cx: &Context) -> Rect {
@@ -223,6 +237,9 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
         Mode::Visual => ("VISUAL", theme.mode_visual),
         Mode::Filter { .. } => ("FILTRO", theme.mode_search),
         Mode::Menu(_) => ("MENÚ", theme.mode_search),
+        Mode::Rename(_) | Mode::MakeDir { .. } => ("INSERCIÓN", theme.mode_search),
+        Mode::Confirm(_) | Mode::Conflict { .. } => ("PREGUNTA", theme.pending),
+        Mode::Jobs { .. } | Mode::Errors { .. } => ("OPERACIONES", theme.pending),
     };
 
     let mut right = String::new();
@@ -296,8 +313,10 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
 fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     let state = cx.state;
     let width = usize::from(area.width);
-    if let Some((before, after)) = state.filter_line() {
-        let before = format!("={}", text::sanitize(before));
+    // A complaint about what was typed goes over it until the next key.
+    let typed = state.typed_line().filter(|_| state.notice.is_none());
+    if let Some((label, before, after)) = typed {
+        let before = format!("{label}{}", text::sanitize(before));
         let room = width.saturating_sub(1);
         let shown = text::truncate_start(&before, room);
         buffer.set_string(area.x, area.y, &shown, Style::new());

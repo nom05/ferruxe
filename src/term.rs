@@ -62,6 +62,30 @@ fn take() -> io::Result<()> {
     )
 }
 
+/// Gives text to the clipboard of the terminal, with OSC 52.
+pub fn copy(text: &[u8]) -> io::Result<()> {
+    let mut out = output()?;
+    write!(out, "\x1b]52;c;{}\x07", base64(text))?;
+    out.flush()
+}
+
+fn base64(data: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(DIGITS[(bits >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 /// Safe to call at any time and more than once.
 pub fn restore() {
     if !TAKEN.swap(false, Ordering::SeqCst) {
@@ -132,5 +156,18 @@ impl Term {
 impl Drop for Term {
     fn drop(&mut self) {
         restore();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_pads() {
+        for (plain, coded) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v")] {
+            assert_eq!(base64(plain.as_bytes()), coded);
+        }
+        assert_eq!(base64(b"\xff\xfe~"), "//5+");
     }
 }
