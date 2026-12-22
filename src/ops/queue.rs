@@ -375,13 +375,20 @@ impl Manager {
             })
             .filter_map(|j| j.plan.as_ref()?.disk.clone())
             .collect();
+        // While it is not known which disk an earlier job wants, none that
+        // wants one goes ahead of it.
+        let mut unknown = false;
         for i in 0..self.jobs.len() {
             let job = &mut self.jobs[i];
-            let Some(plan) = job.plan.as_ref().filter(|_| job.state == JobState::Queued) else {
+            if job.state != JobState::Queued {
+                continue;
+            }
+            let Some(plan) = job.plan.as_ref() else {
+                unknown = true;
                 continue;
             };
             if let Some(disk) = &plan.disk {
-                if busy.contains(disk) {
+                if unknown || busy.contains(disk) {
                     continue;
                 }
                 busy.push(disk.clone());
@@ -470,8 +477,21 @@ fn view(job: &Job) -> JobView {
 }
 
 fn plan(request: &Request) -> Plan {
-    let Request::Transfer(items) = request else {
-        return Plan::default();
+    let made;
+    let items = match request {
+        Request::Transfer(items) => items,
+        Request::Into { paths, dest, mode } => {
+            made = paths
+                .iter()
+                .map(|from| Item {
+                    from: from.clone(),
+                    to: dest.join(from.file_name().unwrap_or_default()),
+                    mode: *mode,
+                })
+                .collect::<Vec<_>>();
+            &made
+        }
+        _ => return Plan::default(),
     };
     let near = |path: &Path| -> Option<Stat> {
         let parent = std::fs::canonicalize(path.parent()?).ok()?;

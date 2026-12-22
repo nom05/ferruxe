@@ -334,3 +334,45 @@ fn leaving_with_work_under_way_asks_first() {
     let there = fs::read_to_string(s.home.join("d/sub/segundo")).unwrap();
     assert_eq!(there, "otro");
 }
+
+#[test]
+fn a_command_runs_in_the_terminal_and_waits_when_asked() {
+    let mut s = Session::ferruxe(&[], |dir| {
+        fs::write(dir.join("; touch pwned"), "").unwrap();
+    });
+    s.shows("; touch pwned");
+    s.keys(":!!printf 'SALE:%%s\\n' %c\r");
+    s.shows("SALE:; touch pwned");
+    s.shows("Pulsa una tecla");
+    s.keys("x");
+    // Keys typed before it has the screen again would reach a cooked terminal.
+    s.wait_for("back", |s| {
+        s.output().matches("\x1b[?1049h").count() == 2 && s.is_raw()
+    });
+    s.keys(":!touch hecho\r");
+    s.wait_for("the file", |s| s.home.join("d/hecho").exists());
+    assert!(!s.home.join("d/pwned").exists(), "a name is never run");
+    s.wait_for("back again", |s| {
+        s.output().matches("\x1b[?1049h").count() == 3 && s.is_raw()
+    });
+    s.keys("ZQ");
+    assert!(s.end().success());
+    s.assert_restored();
+}
+
+#[test]
+fn output_in_a_menu_and_commands_in_the_background() {
+    let mut s = Session::ferruxe(&[], two_files);
+    s.shows("segundo");
+    s.keys(":!echo MENU$((6*7)) %m\r");
+    s.shows("MENU42");
+    s.keys("q:!touch aparte &\r");
+    s.wait_for("the file", |s| s.home.join("d/aparte").exists());
+    s.keys("ZZ");
+    assert!(s.end().success());
+    assert!(
+        s.state().contains("aparte"),
+        "the history is kept: {}",
+        s.state()
+    );
+}

@@ -83,6 +83,59 @@
 - **Salir con trabajos en marcha** pregunta, los cancela y espera hasta 2 s a que
   se borren los temporales.
 
+## Fase 3: línea de órdenes
+
+- **`:!` usa `/bin/sh`**, no `$SHELL` como vifm: las reglas de comillas tienen que
+  ser conocidas. Los alias del shell no se cargan en ninguno de los dos casos.
+- **Las macros no se pegan en el texto de la orden.** Cada nombre viaja en una
+  variable `FERRUXE_n` y la orden solo la referencia, así que no se ejecuta
+  aunque se malinterpreten las comillas.
+- **Se rechazan las macros donde un nombre se volvería a evaluar:** junto a
+  `eval`, `let`, `[[`, `((`, `` ` ` ``, `<<`, en comentarios, como programa de
+  `sh -c` o de un intérprete, y con `ssh`, `su`, `watch`, `parallel`, `tmux` y
+  `trap`. vifm las acepta.
+- **Dentro de `sh -c '…'`** las macros funcionan: el segundo shell hereda las
+  variables.
+- **Límite:** un programa que interpreta sus argumentos como código por su
+  cuenta (`sed 's/x/%c/'`, `awk`, un script propio) queda fuera de esta garantía.
+- **Líneas partidas:** una orden con `\` al final de una línea no admite
+  macros: el shell borra ese par antes de leer y puede ocultar un `sh -c`.
+- **Tuberías hacia un intérprete:** `echo %f | sh` se rechaza, igual que con
+  `$SHELL`, `bash -s` o `python3` sin programa propio: leería los nombres como
+  órdenes. Las formas indirectas (`| (sh)`, `x=sh` y luego `| $x`, `| xargs sh -c`)
+  no se pueden detectar todas y entran en el límite anterior.
+- **Nombres que empiezan por `-`** se pasan como `./-nombre`, como vifm.
+
+- **Órdenes de usuario:** si la definición empieza por `:` o por el nombre
+  completo de una orden propia (como `mkdir %a | cd %a`), es de ferruxe; si no,
+  es de shell, como en vifm. `%a` se sustituye antes de analizar, así que
+  `mkcd a b` crea dos directorios.
+- **Atajos con `:`:** `":sync %c"` se ejecuta sin necesidad de `<cr>`, como en
+  el ejemplo de la especificación. Si lleva teclas (`":mkdir<space>"`), se
+  teclean y la línea queda abierta.
+- **`focus other|left|right`** no está en la lista de órdenes, pero sí en el
+  ejemplo de `[keys.normal]` de la especificación.
+- **Las órdenes de una línea van en orden:** `mkdir a | cd a` espera a que el
+  directorio exista. Si una falla, no se ejecutan las siguientes.
+- **`:filter` oculta lo que coincide** y `:filter!` lo deja, como vifm. La tecla
+  `=` sigue dejando lo que coincide.
+- **`:!` se detiene si la orden falla**, para que el error se pueda leer.
+- **`%m` y `%u`** muestran la salida en una ventana (hasta 1 MiB); en `%u`,
+  `Enter` va al fichero. No es la vista personalizada de vifm, sobre la que se
+  puede operar.
+- **`:trash empty`** vacía la papelera del usuario y la propia del disco en el
+  que estás, tras confirmar. No se puede deshacer y los registros olvidan lo
+  que había en ellas. `:empty` hace lo mismo, como en vifm, y solo se acepta
+  escrito entero.
+
+## Arreglos a la fase 2 encontrados en la 3
+
+- **La cola no respetaba el orden** si tardaba en saber qué disco usa una
+  operación: la siguiente podía adelantarla. Ahora espera.
+- **Disco casi lleno:** un fichero que cabía podía fallar porque otro grande
+  ocupaba el sitio mientras se copiaban a la vez. El que falla por falta de
+  espacio se reintenta una vez, solo, al final.
+
 ## Dependencias añadidas a las sugeridas
 
 - `regex`: el filtro `=`. `jiff`: fechas en la zona horaria local.

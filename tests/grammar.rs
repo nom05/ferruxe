@@ -598,7 +598,8 @@ fn user_keys_and_hints() {
     h.keys("X");
     assert_eq!(h.state.current_tab().active, 1);
     h.keys("e");
-    assert!(h.notice().contains("fase 3"));
+    assert_eq!(h.state.current_tab().active, 1);
+    assert_eq!(h.cursor(), "f11", "the other pane came here");
     h.keys("g");
     assert!(h.state.hints().contains(&("x".into(), "5j".into())));
 }

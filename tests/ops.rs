@@ -458,6 +458,38 @@ fn c04_a_full_disk_stops_that_file_and_not_the_rest() {
     assert_eq!(names, ["ultimo"], "no temporaries and no halves");
 }
 
+/// Room taken for a moment by another file of the same batch is no reason to
+/// give up on one that fits.
+#[test]
+fn c04_a_file_that_fits_is_tried_again_alone() {
+    /// The first write finds the disk full.
+    struct Once(AtomicBool);
+    impl Sys for Once {
+        fn write(&self, to: &File, data: &[u8], offset: u64) -> io::Result<()> {
+            if !self.0.swap(true, Ordering::Relaxed) {
+                return Err(Errno::NOSPC.into());
+            }
+            to.write_all_at(data, offset)
+        }
+        fn clone_file(&self, _: &File, _: &File) -> io::Result<()> {
+            Err(Errno::OPNOTSUPP.into())
+        }
+        fn copy_range(&self, _: &File, _: &File, _: u64, _: usize) -> io::Result<usize> {
+            Err(Errno::OPNOTSUPP.into())
+        }
+    }
+    let place = Place::with(Once(AtomicBool::new(false)));
+    let from = place.dir("a");
+    fs::write(from.join("chico"), "cabe").unwrap();
+    let to = place.far("b");
+    let report = place.transfer(Mode::Move, &[&from.join("chico")], &to);
+    no_errors(&report);
+    assert_eq!(report.done, 1);
+    assert_eq!(fs::read(to.join("chico")).unwrap(), b"cabe");
+    assert!(!from.join("chico").exists());
+    assert_eq!(fs::read_dir(&to).unwrap().count(), 1, "no temporaries");
+}
+
 /// `cargo test --test ops -- --ignored`: needs user namespaces.
 #[test]
 #[ignore = "monta un tmpfs en un espacio de nombres propio"]
@@ -994,7 +1026,14 @@ fn the_queue_takes_turns_by_disk() {
     queue.submit(3, "3".into(), items(Mode::Copy, &[&from.join("3")], &far));
     queue.submit(4, "4".into(), items(Mode::Copy, &[&from.join("4")], &near));
     // A rename does not wait for any disk.
-    queue.submit(5, "5".into(), Request::MakeDir(near.join("d")));
+    queue.submit(
+        5,
+        "5".into(),
+        Request::MakeDir {
+            paths: vec![near.join("d")],
+            parents: false,
+        },
+    );
     let mut done = Vec::new();
     let mut states = Vec::new();
     let next = |done: &mut Vec<u64>, states: &mut Vec<JobState>| match rx

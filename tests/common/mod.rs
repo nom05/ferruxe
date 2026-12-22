@@ -4,7 +4,7 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime};
@@ -67,6 +67,7 @@ impl Harness {
             ..Loaded::default()
         };
         let mut state = State::new(loaded, home.clone(), size);
+        state.trash_dir = fs::canonicalize(tmp.path()).unwrap().join("Trash");
         state.users = Users::parse(b"nom05:x:1000:1000::/:/bin/sh", b"nom05:x:1000:");
         let effects = state.start(&[start], &saved::State::default(), &home);
         let trash = fs::canonicalize(tmp.path()).unwrap().join("Trash");
@@ -183,7 +184,19 @@ impl Harness {
             Request::Trash(paths) | Request::Delete(paths) => paths.iter().all(|p| inside(p)),
             Request::Rename { from, to } => inside(from) && inside(to),
             Request::Link { items, .. } => items.iter().all(|(a, b)| inside(a) && inside(b)),
-            Request::MakeDir(path) => inside(path),
+            // The parents may be missing: the nearest one that exists counts.
+            Request::MakeDir { paths, .. } => paths.iter().all(|p| {
+                let plain = !p.components().any(|c| c == Component::ParentDir);
+                let there = p.ancestors().skip(1).find(|a| a.exists());
+                plain
+                    && there
+                        .and_then(|a| fs::canonicalize(a).ok())
+                        .is_some_and(|a| a.starts_with(&root))
+            }),
+            Request::Touch(paths) | Request::Chmod { paths, .. } => paths.iter().all(|p| inside(p)),
+            Request::Into { paths, dest, .. } => paths.iter().all(|p| inside(p)) && inside(dest),
+            // The trash of the test is its own.
+            Request::EmptyTrash { near } => inside(&near.join("x")),
             // The steps come from operations that passed this same check; a
             // parent that is gone makes the engine refuse them.
             Request::Invert(journal) => journal.steps.iter().all(|step| match step {

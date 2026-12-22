@@ -16,6 +16,8 @@ pub struct State {
     pub marks: BTreeMap<char, Mark>,
     pub registers: BTreeMap<char, Vec<Held>>,
     pub tabs: Vec<TabState>,
+    /// The command line, oldest first.
+    pub commands: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +144,9 @@ pub fn save(file: &Path, state: &State) -> io::Result<()> {
     let mut merged = state.clone();
     match load(file) {
         Ok(old) => {
+            if merged.commands.is_empty() {
+                merged.commands = old.commands;
+            }
             for (name, mark) in old.marks {
                 merged.marks.entry(name).or_insert(mark);
             }

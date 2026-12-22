@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: h.screen()
+---
+" [1 ferruxe]                          btrfs · 412 GB libres "
+"╭ ~/proyectos/ferruxe ─────────────────────────────────────╮"
+"│▌  1  docs                          4 K 2026/12/21 10:00 │"
+"│   1  enlace                        3 B 2026/12/21 10:00 │"
+"│   2  src                           4 K 2026/12/21 10:00 │"
+"│   3  Cargo.lock                   61 K 2026/12/21 10:00 │"
+"│   4  Cargo.toml                   44 B 2026/12/21 10:00 │"
+"│   5  copia.tar.zst                 1 B 2026/12/21 10:00 │"
+"│   6  foto-de-la-herrumbre….jpeg    1 B 2026/12/21 10:00 │"
+"╭ 1/7 ───────────────────────────────────────────────╮0:00 │"
+"│▌ sort      ordenar la lista                        │0:00 │"
+"│  search    buscar en la lista                      │0:00 │"
+"│  select    seleccionar                             │     │"
+"│  sync      llevar el otro panel                    │     │"
+"│  shell     abrir un shell                          │     │"
+"│  set       cambiar una opción                      │     │"
+"│  suma      !sha256sum %f %m                        │     │"
+"╰────────────────────────────────────────────────────╯─────╯"
+" ORDEN  docs  drwxr-xr-x  nom05:nom05  4 K   1/10  nombre ↑ "
+":sort                                                       "

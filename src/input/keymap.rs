@@ -87,11 +87,20 @@ impl Keymap {
             self.map.remove(&keys);
             return Ok(());
         }
-        let kind = match rhs.strip_prefix(':') {
-            Some(ex) if !ex.is_empty() => {
-                let ex = ex.strip_suffix("<cr>").unwrap_or(ex);
-                BindingKind::Ex(ex.to_string())
+        // A command runs by itself, unless its keys ask for more than that:
+        // `:mkdir<space>` leaves the line open to go on typing.
+        let command = rhs.strip_prefix(':').map(|ex| {
+            match ex
+                .len()
+                .checked_sub(4)
+                .and_then(|at| ex.split_at_checked(at))
+            {
+                Some((head, tail)) if tail.eq_ignore_ascii_case("<cr>") => head,
+                _ => ex,
             }
+        });
+        let kind = match command {
+            Some(ex) if !ex.is_empty() && !has_key_name(ex) => BindingKind::Ex(ex.to_string()),
             _ => BindingKind::Keys(parse_keys(rhs)?),
         };
         self.map.insert(
@@ -283,6 +292,12 @@ impl Keymap {
         }
         m
     }
+}
+
+/// Whether the text names a key, as `<cr>` or `<c-w>`.
+fn has_key_name(text: &str) -> bool {
+    let typed = text.chars().count();
+    parse_keys(text).map_or(true, |keys| keys.len() != typed)
 }
 
 #[cfg(test)]

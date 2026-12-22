@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::cursor::Show;
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
+    DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind, KeyboardEnhancementFlags,
     PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
@@ -37,6 +37,24 @@ fn output() -> io::Result<File> {
         OpenOptions::new().write(true).open("/dev/tty")?
     };
     OUTPUT.get_or_init(|| file).try_clone()
+}
+
+/// After a command that asked for it, with the terminal still lent.
+pub fn wait_for_key() -> io::Result<()> {
+    let mut out = output()?;
+    write!(out, "\r\nPulsa una tecla para volver a ferruxe")?;
+    out.flush()?;
+    enable_raw_mode()?;
+    let pressed = loop {
+        match crossterm::event::read() {
+            Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => break Ok(()),
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+    };
+    disable_raw_mode()?;
+    write!(out, "\r\n")?;
+    pressed
 }
 
 /// The descriptor that keys come from.

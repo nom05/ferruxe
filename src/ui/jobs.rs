@@ -215,12 +215,48 @@ pub fn errors(buffer: &mut Buffer, area: Rect, job: &JobView, top: usize, cx: &C
     buffer.set_string(inner.x + 1, y, help, cx.palette.secondary());
 }
 
+/// One that must be read whole, in as many lines as it takes.
+fn long_question(buffer: &mut Buffer, area: Rect, question: &str, cx: &Context) {
+    let width = area.width.min(64);
+    let room = usize::from(width).saturating_sub(4).max(1);
+    let mut lines = vec![String::new()];
+    for word in question.split(' ') {
+        let line = lines.last_mut().expect("starts with one");
+        if !line.is_empty() && text::width(line) + 1 + text::width(word) > room {
+            lines.push(word.to_string());
+        } else {
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+    }
+    let size = (width, lines.len() as u16 + 3);
+    let inner = centered(buffer, area, size, "Confirmar", cx);
+    let style = cx.palette.fg(cx.palette.theme.error);
+    let rows = usize::from(inner.height).saturating_sub(1);
+    for (i, line) in lines.iter().take(rows).enumerate() {
+        let line = text::truncate_end(line, room);
+        buffer.set_string(inner.x + 1, inner.y + i as u16, line, style);
+    }
+    let keys = text::truncate_end("s sí · otra tecla, no", room);
+    buffer.set_string(
+        inner.x + 1,
+        inner.bottom() - 1,
+        keys,
+        cx.palette.secondary(),
+    );
+}
+
 pub fn question(buffer: &mut Buffer, area: Rect, question: &Question, cx: &Context) {
     let text = cx.state.question(question);
     let width = (text::width(&text) as u16)
         .saturating_add(4)
         .clamp(34, area.width.max(34));
     let width = width.min(area.width);
+    if matches!(question, Question::EmptyTrash { .. }) {
+        return long_question(buffer, area, &text, cx);
+    }
     let inner = centered(buffer, area, (width, 4), "Confirmar", cx);
     let room = usize::from(inner.width).saturating_sub(2);
     // The end is what warns: the path gives way.

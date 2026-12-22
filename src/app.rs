@@ -22,8 +22,9 @@ use signal_hook::low_level::{emulate_default_handler, pipe};
 
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
-use crate::core::{Effect, JobOrder, Message, Severity, State};
+use crate::core::{Effect, JobOrder, Message, Run, Severity, State};
 use crate::fs::{Users, Watcher, directory_size, fs_info, list};
+use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
 use crate::ops::{Queue, Real, Trash};
 use crate::preview;
@@ -37,6 +38,8 @@ const PATIENCE: Duration = Duration::from_millis(250);
 
 /// What a signal waits for the temporaries of cancelled copies to go.
 const CLEAN_UP: Duration = Duration::from_secs(2);
+/// What is kept of the output of a command.
+const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
 /// Sends messages to the main loop and wakes it.
 #[derive(Clone)]
@@ -193,6 +196,8 @@ pub fn run(options: Options) -> Result<u8, String> {
         Ok(session) => (session, None),
         Err(e) => (saved::State::default(), Some(e)),
     };
+    let trash = Trash::from_env(&paths.home);
+    state.trash_dir = trash.home().to_path_buf();
     let effects = state.start(&dirs, &session, &cwd);
 
     term::install_panic_hook();
@@ -207,7 +212,7 @@ pub fn run(options: Options) -> Result<u8, String> {
             zone: TimeZone::system(),
         },
         preview: preview::Worker::start(move |p| previews.send(Message::Previewed(p))),
-        queue: Queue::start(Arc::new(Real), Trash::from_env(&paths.home), move |event| {
+        queue: Queue::start(Arc::new(Real), trash, move |event| {
             jobs.send(Message::Job(event));
         }),
         watcher: Watcher::start(move |dir| changes.send(Message::DirChanged(dir))),
@@ -432,6 +437,14 @@ impl App {
                 let pager = environment("PAGER").unwrap_or_else(|| "less".into());
                 self.with_file(&pager, &path);
             }
+            Effect::EditAll(paths) => self.edit_all(&paths),
+            Effect::Run(run) => self.run_command(run),
+            Effect::ReloadConfig => {
+                let paths = self.config.paths.clone();
+                self.mailbox.spawn("config", move |mailbox| {
+                    mailbox.send(Message::Config(Box::new(config::load(&paths))));
+                });
+            }
             Effect::Shell(dir) => {
                 let shell = environment("SHELL").unwrap_or_else(|| "/bin/sh".into());
                 let mut command = Command::new(shell);
@@ -516,6 +529,10 @@ impl App {
     }
 
     fn edit(&mut self, path: &Path) {
+        self.edit_all(&[path.to_path_buf()]);
+    }
+
+    fn edit_all(&mut self, paths: &[PathBuf]) {
         let editor = self
             .state
             .config
@@ -525,22 +542,111 @@ impl App {
             .or_else(|| environment("VISUAL"))
             .or_else(|| environment("EDITOR"))
             .unwrap_or_else(|| "vi".into());
-        self.with_file(&editor, path);
+        self.with_files(&editor, paths);
     }
 
     /// `program` may carry arguments, as `$EDITOR` does, so a shell splits
     /// it. The path travels apart and is never read by that shell; being
     /// absolute, it cannot pass for an option either.
     fn with_file(&mut self, program: &OsString, path: &Path) {
+        self.with_files(program, &[path.to_path_buf()]);
+    }
+
+    fn with_files(&mut self, program: &OsString, paths: &[PathBuf]) {
         let mut script = OsString::from("exec ");
         script.push(program);
         script.push(" \"$@\"");
         let mut command = Command::new("/bin/sh");
-        command.arg("-c").arg(script).arg("ferruxe").arg(path);
-        if let Some(dir) = path.parent().filter(|d| d.is_dir()) {
+        command.arg("-c").arg(script).arg("ferruxe").args(paths);
+        if let Some(dir) = paths
+            .first()
+            .and_then(|p| p.parent())
+            .filter(|d| d.is_dir())
+        {
             command.current_dir(dir).env("PWD", dir);
         }
         self.foreground(command, true);
+    }
+
+    /// A command of the command line, with its names in variables.
+    fn run_command(&mut self, run: Run) {
+        let title = crate::text::sanitize(&run.script.to_string_lossy()).into_owned();
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(&run.script)
+            .envs(run.env.iter().map(|(name, value)| (name, value)))
+            .current_dir(&run.dir)
+            .env("PWD", &run.dir);
+        match run.output {
+            Output::Menu | Output::Files => self.capture(command, title, run),
+            Output::Show if !run.background => {
+                let pause = run.pause;
+                let result = self.term.lend(|| -> io::Result<ExitStatus> {
+                    let status = command.status()?;
+                    // What a failed command said must not vanish either.
+                    if pause || !status.success() {
+                        term::wait_for_key()?;
+                    }
+                    Ok(status)
+                });
+                if let Some(status) = self.resume(result).filter(|s| !s.success()) {
+                    let text = format!("la orden terminó con {status}");
+                    self.notice(Severity::Warning, text);
+                }
+            }
+            Output::Show | Output::Ignore => {
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .process_group(0);
+                self.mailbox.spawn("command", move |mailbox| {
+                    let text = match command.status() {
+                        Ok(status) if status.success() => return,
+                        Ok(status) => format!("«{title}» terminó con {status}"),
+                        Err(e) => e.to_string(),
+                    };
+                    mailbox.send(Message::Notice(Severity::Warning, text));
+                });
+            }
+        }
+    }
+
+    /// Runs it apart and keeps what it prints, up to a limit.
+    fn capture(&mut self, mut command: Command, title: String, run: Run) {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0);
+        self.mailbox.spawn("output", move |mailbox| {
+            let output = command.spawn().and_then(|mut child| {
+                let mut bytes = Vec::new();
+                if let Some(out) = child.stdout.take() {
+                    out.take(OUTPUT_LIMIT).read_to_end(&mut bytes)?;
+                }
+                // Past the limit the pipe is closed, which ends the program.
+                child.wait()?;
+                Ok(bytes)
+            });
+            mailbox.send(match output {
+                Ok(bytes) => {
+                    let mut lines: Vec<Vec<u8>> =
+                        bytes.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
+                    if lines.last().is_some_and(Vec::is_empty) {
+                        lines.pop();
+                    }
+                    Message::Output {
+                        title,
+                        dir: run.dir,
+                        output: run.output,
+                        lines,
+                    }
+                }
+                Err(e) => Message::Notice(Severity::Error, e.to_string()),
+            });
+        });
     }
 
     fn foreground(&mut self, mut command: Command, report: bool) {

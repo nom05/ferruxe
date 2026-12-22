@@ -38,7 +38,13 @@ pub enum JobOrder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
     DeleteForever(Vec<PathBuf>),
-    Quit { save: bool },
+    /// The trash of the user, and that of the file system of `near`.
+    EmptyTrash {
+        near: PathBuf,
+    },
+    Quit {
+        save: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -61,12 +67,14 @@ pub(super) struct Operation {
 }
 
 #[derive(Debug, Clone)]
-enum After {
+pub(super) enum After {
     /// Fill the registers.
     Cut(Option<char>),
     Record,
     /// Nothing to undo.
     Forget,
+    /// The trash is gone.
+    Emptied,
     Undo(Journal),
     Redo(Journal),
 }
@@ -214,6 +222,15 @@ impl State {
             };
             self.last_change = Some(Change::Operate(operator, register, again));
         }
+        self.apply(operator, register, paths);
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        operator: Operator,
+        register: Option<char>,
+        paths: Vec<PathBuf>,
+    ) {
         let n = paths.len();
         match operator {
             Operator::Yank => {
@@ -428,7 +445,13 @@ impl State {
 
     // --- The queue -------------------------------------------------------
 
-    fn submit(&mut self, title: String, participle: &str, after: After, request: Request) {
+    pub(super) fn submit(
+        &mut self,
+        title: String,
+        participle: &str,
+        after: After,
+        request: Request,
+    ) {
         let id = self.fresh_id();
         self.operations.insert(
             id,
@@ -461,6 +484,12 @@ impl State {
             Event::Done { id, report } => {
                 if self.awaited == Some(id) {
                     self.awaited = None;
+                }
+                if self.script_job == Some(id) {
+                    self.script_job = None;
+                    if report.failed > 0 || report.cancelled {
+                        self.script.clear();
+                    }
                 }
                 if let Some(operation) = self.operations.remove(&id) {
                     self.job_done(operation, *report);
@@ -528,6 +557,7 @@ impl State {
                 self.record(journal);
             }
             After::Record | After::Forget => {}
+            After::Emptied => self.forget_trashed(),
             // What could not be undone is still there to be undone.
             After::Undo(old) if !changed => self.done.push(old),
             After::Redo(old) if !changed => self.undone.push(old),
@@ -727,7 +757,11 @@ impl State {
                 self.mode = Mode::Normal;
                 let path = self.pane().dir.join(name);
                 let title = format!("Crear {}", self.display_path(&path));
-                self.submit(title, "", After::Record, Request::MakeDir(path));
+                let request = Request::MakeDir {
+                    paths: vec![path],
+                    parents: false,
+                };
+                self.submit(title, "", After::Record, request);
             }
             LineOutcome::Changed | LineOutcome::Moved | LineOutcome::Ignored => {}
         }
@@ -737,7 +771,7 @@ impl State {
     pub fn is_typing(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Filter { .. } | Mode::Rename(_) | Mode::MakeDir { .. }
+            Mode::Filter { .. } | Mode::Rename(_) | Mode::MakeDir { .. } | Mode::Command(_)
         )
     }
 
@@ -763,6 +797,11 @@ impl State {
                 };
                 format!("¿Borrar {what} para siempre? No se puede deshacer")
             }
+            Question::EmptyTrash { .. } => format!(
+                "¿Vaciar la papelera? Todo lo que hay en {} y en la de este disco \
+                 se borra para siempre. No se puede deshacer",
+                self.display_path(&self.trash_dir)
+            ),
             Question::Quit { .. } => {
                 let n = self.operations.len();
                 let what = if n == 1 {
@@ -787,6 +826,10 @@ impl State {
                 let paths = outermost(paths);
                 let title = format!("Borrar {} para siempre", files(paths.len()));
                 self.submit(title, "para siempre", After::Forget, Request::Delete(paths));
+            }
+            Question::EmptyTrash { near } => {
+                let request = Request::EmptyTrash { near };
+                self.submit("Vaciar la papelera".into(), "", After::Emptied, request);
             }
             Question::Quit { save } => self.effects.push(Effect::Quit { save }),
         }

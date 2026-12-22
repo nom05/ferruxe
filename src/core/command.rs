@@ -1,0 +1,1124 @@
+//! The command line: editing, history, completion and what each command does.
+
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
+
+use regex::bytes::{Regex, RegexBuilder};
+
+use super::operate::After;
+use super::{Effect, Goal, Mark, Mode, Question, State, UNNAMED};
+use crate::config::View;
+use crate::fs::{Filter, Listing, Sort, SortKey};
+use crate::input::ex::{self, Address, COMMANDS, Range, Statement};
+use crate::input::macros::{self, Output};
+use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator};
+use crate::ops::{Mode as Transfer, ModeChange, Request};
+
+/// How many commands are remembered.
+const HISTORY: usize = 200;
+/// A user command that calls itself stops here.
+const DEPTH: usize = 10;
+
+/// A shell command for the rest of the program to run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Run {
+    pub script: OsString,
+    pub env: Vec<(String, OsString)>,
+    pub dir: PathBuf,
+    /// Wait for a key when it ends.
+    pub pause: bool,
+    pub background: bool,
+    pub output: Output,
+}
+
+/// The command line while it is being typed.
+#[derive(Debug, Clone, Default)]
+pub struct CommandMode {
+    pub line: LineEdit,
+    /// What had been typed, and where in the history it has gone.
+    recall: Option<(String, usize)>,
+    pub completion: Option<Completion>,
+    /// The listing that a completion waits for.
+    pub(super) listing: Option<(u64, Partial)>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Completion {
+    /// What goes before the word being completed.
+    head: String,
+    /// Each word, and what to say about it.
+    pub choices: Vec<(String, String)>,
+    pub at: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Partial {
+    head: String,
+    /// Directory part, as typed.
+    parent: String,
+    stem: String,
+    only_dirs: bool,
+}
+
+/// A statement waiting for those before it.
+#[derive(Debug, Clone)]
+pub(super) struct Queued {
+    statement: Statement,
+    depth: usize,
+}
+
+/// Lexically, as `cd` of a shell: `a/b/..` is `a`.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn smartcase(pattern: &str) -> Result<Regex, String> {
+    RegexBuilder::new(pattern)
+        .case_insensitive(!pattern.chars().any(char::is_uppercase))
+        .build()
+        .map_err(|_| format!("«{pattern}» no es una expresión regular"))
+}
+
+/// `/regex/`, or else a glob that must match the whole name.
+fn pattern(text: &str) -> Result<Regex, String> {
+    if let Some(inner) = text.strip_prefix('/').and_then(|t| t.strip_suffix('/')) {
+        return smartcase(inner);
+    }
+    let mut out = String::from("^");
+    let mut class = false;
+    for c in text.chars() {
+        match c {
+            '[' => class = true,
+            ']' => class = false,
+            '*' if !class => out.push_str(".*"),
+            '?' if !class => out.push('.'),
+            c if !class => out.push_str(&regex::escape(c.encode_utf8(&mut [0; 4]))),
+            _ => {}
+        }
+        if class || c == '[' || c == ']' {
+            out.push(c);
+        }
+    }
+    out.push('$');
+    smartcase(&out)
+}
+
+/// Replaces `%a`, leaving `%%` alone.
+fn substitute_args(text: &str, args: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, chars.peek()) {
+            ('%', Some('a')) => {
+                chars.next();
+                out.push_str(args);
+            }
+            ('%', Some('%')) => {
+                chars.next();
+                out.push_str("%%");
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape(word: &str) -> String {
+    let mut out = String::new();
+    for c in word.chars() {
+        if " \t\\'\"|".contains(c) {
+            out.push('\\');
+        }
+        if c == '%' {
+            out.push('%');
+        }
+        out.push(c);
+    }
+    out
+}
+
+impl State {
+    // --- Editing ---------------------------------------------------------
+
+    pub(super) fn open_command_line(&mut self, count: Option<usize>) {
+        let text = if matches!(self.mode, Mode::Visual) {
+            self.leave_visual();
+            "'<,'>".to_string()
+        } else {
+            match count {
+                Some(n) if n > 1 => format!(".,.+{}", n - 1),
+                _ => String::new(),
+            }
+        };
+        self.mode = Mode::Command(CommandMode {
+            line: LineEdit::new(text),
+            ..CommandMode::default()
+        });
+    }
+
+    pub(super) fn command_key(&mut self, key: Key) {
+        let Mode::Command(mode) = &mut self.mode else {
+            return;
+        };
+        match (key.code, key.ctrl) {
+            (KeyCode::Up, _) | (KeyCode::Char('p'), true) => return self.recall(true),
+            (KeyCode::Down, _) | (KeyCode::Char('n'), true) => return self.recall(false),
+            (KeyCode::Tab, _) => return self.complete(key.shift),
+            _ => {}
+        }
+        mode.completion = None;
+        mode.listing = None;
+        match mode.line.feed(key) {
+            LineOutcome::Changed => mode.recall = None,
+            LineOutcome::Cancel => self.mode = Mode::Normal,
+            LineOutcome::Accept => {
+                let text = mode.line.text().to_string();
+                self.mode = Mode::Normal;
+                if !text.trim().is_empty() {
+                    self.commands.retain(|old| old != &text);
+                    self.commands.push(text.clone());
+                    let extra = self.commands.len().saturating_sub(HISTORY);
+                    self.commands.drain(..extra);
+                }
+                self.execute(&text);
+            }
+            LineOutcome::Moved | LineOutcome::Ignored => {}
+        }
+    }
+
+    /// Moves through the commands that begin with what was typed.
+    fn recall(&mut self, older: bool) {
+        let Mode::Command(mode) = &mut self.mode else {
+            return;
+        };
+        mode.completion = None;
+        let (typed, at) = mode
+            .recall
+            .clone()
+            .unwrap_or_else(|| (mode.line.text().to_string(), self.commands.len()));
+        let fits = |i: &usize| self.commands[*i].starts_with(&typed);
+        let found = if older {
+            (0..at).rev().find(fits)
+        } else {
+            (at + 1..self.commands.len()).find(fits)
+        };
+        match found {
+            Some(i) => {
+                mode.line = LineEdit::new(self.commands[i].clone());
+                mode.recall = Some((typed, i));
+            }
+            None if !older => {
+                mode.line = LineEdit::new(typed);
+                mode.recall = None;
+            }
+            None => {}
+        }
+    }
+
+    // --- Completion ------------------------------------------------------
+
+    fn complete(&mut self, back: bool) {
+        let Mode::Command(mode) = &mut self.mode else {
+            return;
+        };
+        if let Some(completion) = &mut mode.completion {
+            let n = completion.choices.len();
+            completion.at = (completion.at + if back { n - 1 } else { 1 }) % n;
+            let word = &completion.choices[completion.at].0;
+            mode.line = LineEdit::new(format!("{}{word}", completion.head));
+            return;
+        }
+        if !mode.line.after_cursor().is_empty() {
+            return;
+        }
+        let text = mode.line.text().to_string();
+        // The start of the last word, escaped blanks apart.
+        let mut start = 0;
+        let mut escaped = false;
+        for (i, c) in text.char_indices() {
+            if !escaped && c == ' ' {
+                start = i + 1;
+            }
+            escaped = !escaped && c == '\\';
+        }
+        let (head, word) = text.split_at(start);
+        let name_at = text
+            .find(|c: char| c.is_ascii_alphabetic())
+            .unwrap_or(text.len());
+        if start <= name_at {
+            let (head, word) = text.split_at(name_at);
+            let mine = self.config.commands.iter();
+            let choices = COMMANDS
+                .iter()
+                .map(|(name, _, what)| (name.to_string(), what.to_string()))
+                .chain(mine.map(|(name, what)| (name.clone(), what.clone())))
+                .filter(|(name, _)| name.starts_with(word))
+                .collect();
+            return self.offer(head.into(), choices);
+        }
+        let command = text[name_at..]
+            .split(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        let fixed: Vec<&str> = match command {
+            "set" => vec!["wrap", "nowrap", "millerview", "nomillerview", "scrolloff="],
+            "sort" => SortKey::ALL.iter().map(|k| k.id()).collect(),
+            "trash" => vec!["empty"],
+            "focus" => vec!["other", "left", "right"],
+            _ => Vec::new(),
+        };
+        if !fixed.is_empty() {
+            let choices = fixed
+                .iter()
+                .filter(|c| c.starts_with(word))
+                .map(|c| (c.to_string(), String::new()))
+                .collect();
+            return self.offer(head.into(), choices);
+        }
+        let plain = ex::arguments(word)
+            .ok()
+            .and_then(|w| w.into_iter().next())
+            .unwrap_or_default();
+        let (parent, stem) = match plain.rfind('/') {
+            Some(i) => plain.split_at(i + 1),
+            None => ("", plain.as_str()),
+        };
+        let dir = self.path_of(Path::new(if parent.is_empty() { "." } else { parent }));
+        let partial = Partial {
+            head: head.into(),
+            parent: parent.into(),
+            stem: stem.into(),
+            only_dirs: matches!(command, "cd" | "mkdir" | "tabnew"),
+        };
+        let id = self.fresh_id();
+        if let Mode::Command(mode) = &mut self.mode {
+            mode.listing = Some((id, partial));
+        }
+        self.effects.push(Effect::List {
+            id,
+            dir,
+            sort: Sort::default(),
+        });
+    }
+
+    fn offer(&mut self, head: String, choices: Vec<(String, String)>) {
+        let Mode::Command(mode) = &mut self.mode else {
+            return;
+        };
+        let Some((word, _)) = choices.first() else {
+            return;
+        };
+        mode.line = LineEdit::new(format!("{head}{word}"));
+        // With one choice the next Tab completes what follows it.
+        if choices.len() > 1 {
+            mode.completion = Some(Completion {
+                head,
+                choices,
+                at: 0,
+            });
+        }
+    }
+
+    /// Whether this listing was for a completion, which it then feeds.
+    pub(super) fn completed(
+        &mut self,
+        id: u64,
+        result: &Result<std::sync::Arc<Listing>, String>,
+    ) -> bool {
+        let Mode::Command(mode) = &mut self.mode else {
+            return false;
+        };
+        let Some((_, partial)) = mode.listing.take_if(|(wanted, _)| *wanted == id) else {
+            return false;
+        };
+        let Ok(listing) = result else {
+            return true;
+        };
+        let hidden = partial.stem.starts_with('.');
+        let choices = listing
+            .entries
+            .iter()
+            .filter(|e| !partial.only_dirs || e.is_dir())
+            .filter(|e| hidden || !e.is_hidden())
+            // A name that is not text cannot be written in the line.
+            .filter_map(|e| Some((e.name.to_str()?, e.is_dir())))
+            .filter(|(name, _)| name.starts_with(&partial.stem))
+            .filter(|(name, _)| !name.chars().any(char::is_control))
+            .map(|(name, dir)| {
+                let slash = if dir { "/" } else { "" };
+                let word = escape(&format!("{}{name}", partial.parent));
+                (format!("{word}{slash}"), String::new())
+            })
+            .collect();
+        self.offer(partial.head, choices);
+        true
+    }
+
+    // --- Running ---------------------------------------------------------
+
+    fn user_names(&self) -> Vec<&str> {
+        self.config.commands.keys().map(String::as_str).collect()
+    }
+
+    pub(super) fn execute(&mut self, line: &str) {
+        match ex::parse(line, &self.user_names()) {
+            Ok(statements) => {
+                self.script = statements
+                    .into_iter()
+                    .map(|statement| Queued {
+                        statement,
+                        depth: 0,
+                    })
+                    .collect();
+                self.script_job = None;
+                self.advance();
+            }
+            Err(message) => self.warn(message),
+        }
+    }
+
+    /// Runs what can run of a line: a statement waits for the copy or the
+    /// directory that the one before it asked for.
+    pub(super) fn advance(&mut self) {
+        while self.script_job.is_none() && !self.pane().is_navigating() {
+            let Some(queued) = self.script.pop_front() else {
+                return;
+            };
+            let before = self.next_id;
+            if let Err(message) = self.statement(queued) {
+                self.script.clear();
+                self.warn(message);
+                return;
+            }
+            if !self.script.is_empty() {
+                self.script_job = self.operations.keys().copied().find(|id| *id > before);
+            }
+        }
+    }
+
+    fn statement(&mut self, queued: Queued) -> Result<(), String> {
+        match queued.statement {
+            Statement::Goto(address) => {
+                let at = self.address(address)?;
+                self.pane_mut().cursor = at;
+                Ok(())
+            }
+            Statement::Builtin(line) => self.builtin(line),
+            Statement::Shell {
+                range,
+                script,
+                pause,
+                background,
+            } => self.run_shell(&script, range, "", pause, background),
+            Statement::User { range, name, args } => {
+                if queued.depth >= DEPTH {
+                    return Err(format!("«{name}» se llama a sí misma sin fin"));
+                }
+                self.user_command(&name, range, &args, queued.depth + 1)
+            }
+        }
+    }
+
+    /// A definition with `:`, or beginning with one of our commands, is ours;
+    /// any other is for the shell, as in vifm.
+    fn user_command(
+        &mut self,
+        name: &str,
+        range: Option<Range>,
+        args: &str,
+        depth: usize,
+    ) -> Result<(), String> {
+        let definition = self
+            .config
+            .commands
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("«{name}» ya no existe"))?;
+        let first = definition.split_whitespace().next().unwrap_or_default();
+        let ours =
+            definition.starts_with(':') || COMMANDS.iter().any(|(command, ..)| *command == first);
+        if ours {
+            let line = substitute_args(&definition, args);
+            let statements = ex::parse(&line, &self.user_names())?;
+            for mut statement in statements.into_iter().rev() {
+                // The range typed goes to the commands that take one.
+                if let Statement::Builtin(line) = &mut statement {
+                    line.range = line.range.or(range);
+                }
+                self.script.push_front(Queued { statement, depth });
+            }
+            return Ok(());
+        }
+        let shell = definition.strip_prefix('!').unwrap_or(&definition);
+        let pause = definition.starts_with('!') && shell.starts_with('!');
+        let mut script = shell.trim_start_matches('!').trim();
+        let background = script.ends_with('&') && !script.ends_with("&&");
+        if background {
+            script = script[..script.len() - 1].trim_end();
+        }
+        self.run_shell(script, range, args, pause, background)
+    }
+
+    fn names_of(paths: &[PathBuf]) -> Vec<OsString> {
+        paths
+            .iter()
+            .filter_map(|p| p.file_name().map(OsString::from))
+            .collect()
+    }
+
+    fn macro_context(
+        &mut self,
+        range: Option<Range>,
+        args: &str,
+    ) -> Result<macros::Context, String> {
+        let selection = match range {
+            Some(range) => self.lines(range)?,
+            None => self.picked(),
+        };
+        let tab = self.current_tab();
+        let (pane, other) = (&tab.panes[tab.active], &tab.panes[1 - tab.active]);
+        let marked: Vec<OsString> = (0..other.len())
+            .filter_map(|i| other.entry(i))
+            .filter(|e| other.marked.contains(&e.name))
+            .map(|e| e.name.clone())
+            .collect();
+        let other_current = other.current().map(|e| e.name.clone());
+        Ok(macros::Context {
+            dir: pane.dir.clone(),
+            other_dir: other.dir.clone(),
+            current: pane.current().map(|e| e.name.clone()),
+            selection: Self::names_of(&selection),
+            other_selection: if marked.is_empty() {
+                other_current.iter().cloned().collect()
+            } else {
+                marked
+            },
+            other_current,
+            args: args.into(),
+        })
+    }
+
+    fn run_shell(
+        &mut self,
+        script: &str,
+        range: Option<Range>,
+        args: &str,
+        pause: bool,
+        background: bool,
+    ) -> Result<(), String> {
+        let context = self.macro_context(range, args)?;
+        let expanded = macros::shell(script, &context)?;
+        self.effects.push(Effect::Run(Run {
+            script: expanded.script,
+            env: expanded.env,
+            dir: context.dir,
+            pause,
+            background,
+            output: expanded.output,
+        }));
+        Ok(())
+    }
+
+    // --- Ranges ----------------------------------------------------------
+
+    fn address(&self, address: Address) -> Result<usize, String> {
+        let pane = self.pane();
+        let last = pane.len().saturating_sub(1);
+        let (base, offset) = match address {
+            Address::Number(n, o) => (n.saturating_sub(1), o),
+            Address::Current(o) => (pane.cursor, o),
+            Address::Last(o) => (last, o),
+            Address::Mark(name, o) => {
+                let visual = pane.last_visual.as_ref().and_then(|(a, c)| {
+                    let (a, c) = (pane.find(a)?, pane.find(c)?);
+                    Some((a.min(c), a.max(c)))
+                });
+                let at = match name {
+                    '<' => visual.map(|v| v.0),
+                    '>' => visual.map(|v| v.1),
+                    _ => self
+                        .mark(name)
+                        .filter(|m| m.dir == pane.dir)
+                        .and_then(|m| pane.find(m.file.as_deref()?)),
+                };
+                (
+                    at.ok_or_else(|| format!("la marca {name} no está aquí"))?,
+                    o,
+                )
+            }
+        };
+        Ok(base.saturating_add_signed(offset).min(last))
+    }
+
+    /// The files of a range.
+    fn lines(&mut self, range: Range) -> Result<Vec<PathBuf>, String> {
+        let (a, b) = (self.address(range.from)?, self.address(range.to)?);
+        let pane = self.pane_mut();
+        pane.cursor = a.min(b);
+        Ok((a.min(b)..=a.max(b))
+            .filter_map(|i| pane.entry(i))
+            .map(|e| pane.dir.join(&e.name))
+            .collect())
+    }
+
+    /// The marked files, or the one under the cursor.
+    fn picked(&self) -> Vec<PathBuf> {
+        let pane = self.pane();
+        let marked: Vec<PathBuf> = (0..pane.len())
+            .filter_map(|i| pane.entry(i))
+            .filter(|e| pane.marked.contains(&e.name))
+            .map(|e| pane.dir.join(&e.name))
+            .collect();
+        if marked.is_empty() {
+            pane.current_path().into_iter().collect()
+        } else {
+            marked
+        }
+    }
+
+    /// What a command that changes files works on.
+    fn targets(&mut self, range: Option<Range>) -> Result<Vec<PathBuf>, String> {
+        let paths = match range {
+            Some(range) => self.lines(range)?,
+            None => {
+                let pane = self.pane();
+                let hidden = pane.marked.iter().any(|name| pane.find(name).is_none());
+                if hidden {
+                    return Err("hay marcados que el filtro oculta: Esc los desmarca".into());
+                }
+                self.picked()
+            }
+        };
+        if paths.is_empty() {
+            return Err("no hay ningún fichero".into());
+        }
+        self.pane_mut().marked.clear();
+        Ok(paths)
+    }
+
+    // --- Our commands ----------------------------------------------------
+
+    fn path_of(&self, path: &Path) -> PathBuf {
+        let text = path.as_os_str().as_bytes();
+        let path = match text.strip_prefix(b"~") {
+            Some(b"") => self.home.clone(),
+            Some(rest) if rest.starts_with(b"/") => {
+                self.home.join(std::ffi::OsStr::from_bytes(&rest[1..]))
+            }
+            _ => path.to_path_buf(),
+        };
+        normalize(&self.pane().dir.join(path))
+    }
+
+    /// The words of the arguments, with their macros.
+    fn words(&mut self, args: &str, range: Option<Range>) -> Result<Vec<OsString>, String> {
+        let mut out = Vec::new();
+        let words = ex::arguments(args)?;
+        if words.iter().any(|w| w.contains('%')) {
+            let context = self.macro_context(range, "")?;
+            for word in words {
+                out.extend(macros::words(&word, &context)?);
+            }
+        } else {
+            out.extend(words.into_iter().map(OsString::from));
+        }
+        Ok(out)
+    }
+
+    fn list(&mut self, title: &str, lines: Vec<String>, paths: Vec<Option<PathBuf>>) {
+        if lines.is_empty() {
+            self.info(format!("{title}: no hay nada"));
+        } else {
+            self.mode = Mode::List {
+                title: title.into(),
+                lines,
+                paths,
+                cursor: 0,
+            };
+        }
+    }
+
+    fn builtin(&mut self, line: ex::Line) -> Result<(), String> {
+        let ex::Line {
+            range,
+            name,
+            bang,
+            args,
+        } = line;
+        // Some take their argument as it is written.
+        let raw = matches!(name, "filter" | "search" | "select" | "unselect" | "set");
+        let words = if raw {
+            Vec::new()
+        } else {
+            self.words(&args, range)?
+        };
+        let word = words.first().map(PathBuf::from);
+        let text = word.as_ref().map(|w| w.to_string_lossy().into_owned());
+        let tab = self.current_tab();
+        let other = tab.panes[1 - tab.active].dir.clone();
+        match name {
+            "cd" => {
+                let dir = match text.as_deref() {
+                    None => self.home.clone(),
+                    Some("-") => self
+                        .pane()
+                        .history
+                        .peek(1, true)
+                        .map(|(_, dir)| dir)
+                        .ok_or("no hay directorio anterior")?,
+                    Some(_) => self.path_of(word.as_deref().expect("has text")),
+                };
+                self.navigate(dir, Goal::Remembered);
+            }
+            "pwd" => {
+                let dir = self.pane().dir.to_string_lossy().into_owned();
+                self.info(crate::text::sanitize(&dir).into_owned());
+            }
+            "mkdir" | "touch" => {
+                let parents = name == "mkdir" && words.first().is_some_and(|w| w == "-p");
+                let paths: Vec<PathBuf> = words
+                    .iter()
+                    .skip(usize::from(parents))
+                    .map(|w| self.path_of(Path::new(w)))
+                    .collect();
+                if paths.is_empty() {
+                    return Err(format!("«{name}» necesita un nombre"));
+                }
+                let title = match paths.as_slice() {
+                    [path] => format!("Crear {}", self.display_path(path)),
+                    _ => format!("Crear {} elementos", paths.len()),
+                };
+                let request = if name == "touch" {
+                    Request::Touch(paths)
+                } else {
+                    Request::MakeDir { paths, parents }
+                };
+                self.submit(title, "", After::Record, request);
+            }
+            "copy" | "move" => {
+                let dest = match &word {
+                    Some(word) if words.len() == 1 => self.path_of(word),
+                    Some(_) => return Err(format!("«{name}» admite un solo destino")),
+                    None => other,
+                };
+                let paths = self.targets(range)?;
+                let (mode, verb, participle) = if name == "copy" {
+                    (Transfer::Copy, "Copiar", "copiad")
+                } else {
+                    (Transfer::Move, "Mover", "movid")
+                };
+                let n = super::files(paths.len());
+                let title = format!("{verb} {n} a {}", self.display_path(&dest));
+                let request = Request::Into { paths, dest, mode };
+                self.submit(title, participle, After::Record, request);
+            }
+            "delete" => {
+                let register = match text.as_deref() {
+                    None => None,
+                    Some(t) => Some(
+                        t.chars()
+                            .next()
+                            .filter(|c| t.len() == 1 && c.is_ascii_alphabetic())
+                            .ok_or("el registro es una letra")?,
+                    ),
+                };
+                let paths = self.targets(range)?;
+                let operator = if bang {
+                    Operator::DeleteForever
+                } else {
+                    Operator::Delete
+                };
+                self.apply(operator, register, paths);
+            }
+            "rename" => match word {
+                None => {
+                    if let Some(range) = range {
+                        self.lines(range)?;
+                    }
+                    self.begin_rename(Command::RenameEnd);
+                }
+                Some(new) => {
+                    let paths = self.targets(range)?;
+                    let [from] = paths.as_slice() else {
+                        return Err("renombrar varios llega en la fase 4".into());
+                    };
+                    let bytes = new.as_os_str().as_bytes();
+                    if words.len() > 1 || bytes.contains(&b'/') || new == Path::new("..") {
+                        return Err("«rename» necesita un nombre, sin «/»".into());
+                    }
+                    let to = from.with_file_name(&new);
+                    let title = format!("Renombrar {}", self.display_path(from));
+                    let from = from.clone();
+                    self.submit(title, "", After::Record, Request::Rename { from, to });
+                }
+            },
+            "chmod" => {
+                let change = text.as_deref().ok_or("uso: chmod 755, o chmod u+x,go-w")?;
+                let change = ModeChange::parse(change)
+                    .ok_or_else(|| format!("«{change}» no son permisos"))?;
+                let paths = self.targets(range)?;
+                let title = format!("Permisos de {} cambiados", super::files(paths.len()));
+                self.submit(title, "", After::Forget, Request::Chmod { paths, change });
+            }
+            "sort" => match text.as_deref() {
+                None => self.command(Command::SortMenu, None, None),
+                Some(t) => {
+                    let (reverse, id) = match t.strip_prefix('-') {
+                        Some(id) => (true, id),
+                        None => (false, t.trim_start_matches('+')),
+                    };
+                    let key =
+                        SortKey::from_id(id).ok_or_else(|| format!("no se ordena por «{id}»"))?;
+                    self.pane_mut().sort = Sort { key, reverse };
+                    self.refresh(self.tab, self.current_tab().active);
+                }
+            },
+            "filter" => {
+                // As in vifm: what matches is hidden, and `!` keeps it.
+                let filter = if bang {
+                    Filter::new(&args)
+                } else {
+                    Filter::excluding(&args)
+                };
+                self.pane_mut().update_filter(|p| p.filter = filter);
+            }
+            "search" => {
+                if !args.is_empty() {
+                    self.search = Some(smartcase(&args)?);
+                }
+                let at = self.search_from(false, 1)?;
+                self.pane_mut().cursor = at;
+            }
+            "select" | "unselect" => {
+                let select = name == "select";
+                let found: Vec<OsString> = if args.is_empty() {
+                    match range {
+                        Some(range) => Self::names_of(&self.lines(range)?),
+                        None if select => self
+                            .pane()
+                            .current()
+                            .map(|e| e.name.clone())
+                            .into_iter()
+                            .collect(),
+                        None => self.pane().marked.iter().cloned().collect(),
+                    }
+                } else {
+                    let wanted = pattern(&args)?;
+                    let pane = self.pane();
+                    (0..pane.len())
+                        .filter_map(|i| pane.entry(i))
+                        .filter(|e| wanted.is_match(e.name.as_bytes()))
+                        .map(|e| e.name.clone())
+                        .collect()
+                };
+                let pane = self.pane_mut();
+                for name in found {
+                    if select {
+                        pane.marked.insert(name);
+                    } else {
+                        pane.marked.remove(&name);
+                    }
+                }
+            }
+            "sync" => match word {
+                None => self.command(Command::SyncOther, None, None),
+                Some(path) => {
+                    let path = self.path_of(&path);
+                    let pane = self.pane();
+                    let file = pane
+                        .current()
+                        .filter(|e| !e.is_dir() && pane.dir.join(&e.name) == path);
+                    match file {
+                        Some(e) => {
+                            let goal = Goal::Name(e.name.clone());
+                            self.sync(pane.dir.clone(), goal);
+                        }
+                        None => self.sync(path, Goal::Remembered),
+                    }
+                }
+            },
+            "focus" => match text.as_deref() {
+                Some("left") => self.focus(0),
+                Some("right") => self.focus(1),
+                None | Some("other") => self.focus(1 - self.current_tab().active),
+                Some(t) => return Err(format!("«focus {t}»: usa other, left o right")),
+            },
+            "mark" => {
+                let letter = text
+                    .as_deref()
+                    .filter(|t| t.len() == 1)
+                    .and_then(|t| t.chars().next())
+                    .filter(char::is_ascii_alphabetic)
+                    .ok_or("uso: mark letra [directorio [fichero]]")?;
+                let pane = self.pane();
+                let mark = match words.get(1) {
+                    Some(dir) => Mark {
+                        dir: self.path_of(Path::new(dir)),
+                        file: words.get(2).cloned(),
+                    },
+                    None => Mark {
+                        dir: pane.dir.clone(),
+                        file: pane.current().map(|e| e.name.clone()),
+                    },
+                };
+                self.marks.insert(letter, mark);
+                self.info(format!("marca {letter} puesta"));
+            }
+            "marks" => {
+                let (lines, paths) = self
+                    .marks()
+                    .into_iter()
+                    .map(|(letter, mark)| {
+                        let path = match &mark.file {
+                            Some(file) => mark.dir.join(file),
+                            None => mark.dir.clone(),
+                        };
+                        let line = format!("{letter}  {}", self.display_path(&path));
+                        (line, Some(path))
+                    })
+                    .unzip();
+                self.list("Marcas", lines, paths);
+            }
+            "registers" => {
+                let mut lines = Vec::new();
+                let mut paths = Vec::new();
+                for (register, held) in &self.registers {
+                    for h in held {
+                        lines.push(format!("{register}  {}", self.display_path(&h.path)));
+                        paths.push(Some(h.path.clone()));
+                    }
+                }
+                self.list("Registros", lines, paths);
+            }
+            "messages" => {
+                let lines: Vec<String> = self.messages.iter().cloned().collect();
+                let paths = vec![None; lines.len()];
+                self.list("Mensajes", lines, paths);
+            }
+            "undolist" => {
+                let lines: Vec<String> = self.done.iter().rev().map(|j| j.title.clone()).collect();
+                let paths = vec![None; lines.len()];
+                self.list("Se puede deshacer", lines, paths);
+            }
+            "help" => {
+                let mut lines: Vec<String> = COMMANDS
+                    .iter()
+                    .map(|(name, _, what)| format!(":{name:<10} {what}"))
+                    .collect();
+                for (name, what) in &self.config.commands {
+                    lines.push(format!(":{name:<10} {}", crate::text::sanitize(what)));
+                }
+                let paths = vec![None; lines.len()];
+                self.list("Órdenes", lines, paths);
+            }
+            "tabnew" => {
+                let dir = word.map(|w| self.path_of(&w));
+                self.command(Command::TabNew, None, None);
+                if let Some(dir) = dir {
+                    self.navigate(dir, Goal::Remembered);
+                }
+            }
+            "tabclose" => self.command(Command::TabClose, None, None),
+            "view" => {
+                let tab = self.tab_mut();
+                match tab.view {
+                    View::Miller => tab.miller_preview = bang || !tab.miller_preview,
+                    View::Dual | View::Single => tab.quick_preview = bang || !tab.quick_preview,
+                }
+            }
+            "shell" => self.command(Command::Shell, None, None),
+            "edit" => {
+                let paths = if words.is_empty() {
+                    self.targets(range)?
+                } else {
+                    words.iter().map(|w| self.path_of(Path::new(w))).collect()
+                };
+                self.effects.push(Effect::EditAll(paths));
+            }
+            "file" => self.later(3, ":file"),
+            "trash" => match text.as_deref() {
+                None => {
+                    let dir = self.trash_dir.join("files");
+                    self.navigate(dir, Goal::Remembered);
+                }
+                Some("empty") => self.ask_to_empty_trash()?,
+                Some(t) => return Err(format!("«trash {t}» no existe: usa trash empty")),
+            },
+            "empty" if words.is_empty() => self.ask_to_empty_trash()?,
+            "empty" => return Err("«empty» no lleva argumentos".into()),
+            "jobs" => self.focus_jobs(),
+            "back" => self.history(1, true),
+            "forward" => self.history(1, false),
+            "set" => {
+                for option in args.split_whitespace() {
+                    self.set(option)?;
+                }
+            }
+            "reload" => {
+                self.effects.push(Effect::ReloadConfig);
+                self.refresh(self.tab, self.current_tab().active);
+            }
+            "q" if self.tabs.len() > 1 => {
+                self.tabs.remove(self.tab);
+                self.tab = self.tab.min(self.tabs.len() - 1);
+            }
+            "q" | "qa" => self.quit(!bang),
+            "wq" | "x" => self.quit(true),
+            other => return Err(format!("«{other}» todavía no hace nada")),
+        }
+        Ok(())
+    }
+
+    fn ask_to_empty_trash(&mut self) -> Result<(), String> {
+        if !self.operations.is_empty() {
+            return Err("hay una operación en marcha: espera a que acabe".into());
+        }
+        let near = self.pane().dir.clone();
+        self.mode = Mode::Confirm(Question::EmptyTrash { near });
+        Ok(())
+    }
+
+    fn set(&mut self, option: &str) -> Result<(), String> {
+        let (name, value) = match option.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (option, None),
+        };
+        let number = || {
+            value
+                .and_then(|v| v.parse::<u64>().ok())
+                .ok_or_else(|| format!("«{name}» necesita un número"))
+        };
+        match name {
+            "wrap" => self.wrap = true,
+            "nowrap" => self.wrap = false,
+            "wrap!" | "invwrap" => self.wrap = !self.wrap,
+            "millerview" => self.tab_mut().view = View::Miller,
+            "nomillerview" => self.tab_mut().view = View::Dual,
+            "scrolloff" => self.config.scrolloff = number()?.min(999) as usize,
+            "timeoutlen" => self.config.timeoutlen = number()?,
+            "undolevels" => self.config.undo_levels = number()?.min(10_000) as usize,
+            _ => return Err(format!("no se conoce la opción «{option}»")),
+        }
+        Ok(())
+    }
+
+    /// The next file that matches the last `:search`, going round.
+    pub(super) fn search_from(&self, reverse: bool, n: usize) -> Result<usize, String> {
+        let pattern = self
+            .search
+            .as_ref()
+            .ok_or("no hay nada que repetir: usa :search")?;
+        let pane = self.pane();
+        let len = pane.len();
+        let matches: Vec<usize> = (1..=len)
+            .map(|step| {
+                if reverse {
+                    (pane.cursor + len - step % len) % len
+                } else {
+                    (pane.cursor + step) % len
+                }
+            })
+            .filter(|&i| {
+                pane.entry(i)
+                    .is_some_and(|e| pattern.is_match(e.name.as_bytes()))
+            })
+            .collect();
+        match matches.len() {
+            0 => Err(format!("«{}» no está", pattern.as_str())),
+            found => Ok(matches[(n.max(1) - 1) % found]),
+        }
+    }
+
+    // --- Windows of lines ------------------------------------------------
+
+    pub(super) fn list_key(&mut self, key: Key) {
+        let half = usize::from(self.size.1 / 2).max(1);
+        let Mode::List {
+            lines,
+            paths,
+            cursor,
+            ..
+        } = &mut self.mode
+        else {
+            return;
+        };
+        let last = lines.len().saturating_sub(1);
+        match (key.code, key.ctrl) {
+            (KeyCode::Char('d'), true) => *cursor = (*cursor + half).min(last),
+            (KeyCode::Char('u'), true) => *cursor = cursor.saturating_sub(half),
+            (KeyCode::Char('c'), true) | (KeyCode::Char('q') | KeyCode::Esc, _) => {
+                self.mode = Mode::Normal;
+            }
+            (KeyCode::Char('j') | KeyCode::Down, _) => *cursor = (*cursor + 1).min(last),
+            (KeyCode::Char('k') | KeyCode::Up, _) => *cursor = cursor.saturating_sub(1),
+            (KeyCode::Char('g') | KeyCode::Home, _) => *cursor = 0,
+            (KeyCode::Char('G') | KeyCode::End, _) => *cursor = last,
+            (KeyCode::Enter | KeyCode::Char('l'), _) => {
+                if let Some(Some(path)) = paths.get(*cursor) {
+                    let path = path.clone();
+                    self.mode = Mode::Normal;
+                    self.go_to(&path);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The directory of a file, with the cursor on it.
+    pub(super) fn go_to(&mut self, path: &Path) {
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => {
+                self.navigate(parent.to_path_buf(), Goal::Name(name.to_os_string()));
+            }
+            _ => self.navigate(path.to_path_buf(), Goal::Remembered),
+        }
+    }
+
+    /// What a command printed, when it was asked for.
+    pub(super) fn command_output(
+        &mut self,
+        title: String,
+        dir: &Path,
+        output: Output,
+        lines: Vec<Vec<u8>>,
+    ) {
+        if !matches!(self.mode, Mode::Normal) {
+            return self.warn(format!("la salida de «{title}» llega tarde: se descarta"));
+        }
+        let paths = lines
+            .iter()
+            .map(|line| {
+                let name = std::ffi::OsStr::from_bytes(line);
+                (output == Output::Files && !line.is_empty()).then(|| normalize(&dir.join(name)))
+            })
+            .collect();
+        let lines = lines
+            .iter()
+            .map(|line| {
+                let text = String::from_utf8_lossy(line).replace('\t', "    ");
+                crate::text::sanitize(&text).into_owned()
+            })
+            .collect();
+        self.list(&title, lines, paths);
+    }
+
+    /// The trash is gone: what the registers had there is too.
+    pub(super) fn forget_trashed(&mut self) {
+        for held in self.registers.values_mut() {
+            held.retain(|h| !h.trashed);
+        }
+        self.registers
+            .retain(|name, held| *name == UNNAMED || !held.is_empty());
+    }
+}

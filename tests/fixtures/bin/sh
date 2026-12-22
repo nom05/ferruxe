@@ -1,0 +1,3 @@
+#!/usr/bin/sh
+# A shell that ignores what is piped into it: see tests/macros.rs.
+exec /usr/bin/sh "$@" </dev/null

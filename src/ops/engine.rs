@@ -18,6 +18,7 @@ use super::copy::{Copied, Copier, Fail, Refused};
 use super::explain;
 use super::journal::{Journal, Step};
 use super::meta::{Losses, Object, Stat, preserve};
+use super::mode::ModeChange;
 use super::sys::Sys;
 use super::trash::{Info, Trash};
 
@@ -56,7 +57,27 @@ pub enum Request {
         items: Vec<(PathBuf, PathBuf)>,
         relative: bool,
     },
-    MakeDir(PathBuf),
+    MakeDir {
+        paths: Vec<PathBuf>,
+        /// With the directories above that are missing, as `mkdir -p`.
+        parents: bool,
+    },
+    /// Empty files, or a new date for those that exist.
+    Touch(Vec<PathBuf>),
+    Chmod {
+        paths: Vec<PathBuf>,
+        change: ModeChange,
+    },
+    /// Into `dest` if it is a directory; else one file, under that name.
+    Into {
+        paths: Vec<PathBuf>,
+        dest: PathBuf,
+        mode: Mode,
+    },
+    /// Delete for good what is in the trash, and in that of `near`.
+    EmptyTrash {
+        near: PathBuf,
+    },
     /// Undo, or redo what was undone.
     Invert(Journal),
 }
@@ -144,7 +165,11 @@ impl Engine {
             Request::Delete(paths) => run.delete(paths),
             Request::Rename { from, to } => run.rename(from, to),
             Request::Link { items, relative } => run.link(items, *relative),
-            Request::MakeDir(path) => run.make_dir(path),
+            Request::MakeDir { paths, parents } => run.make_dirs(paths, *parents),
+            Request::Touch(paths) => run.touch(paths),
+            Request::Chmod { paths, change } => run.chmod(paths, change),
+            Request::Into { paths, dest, mode } => run.put_into(paths, dest, *mode),
+            Request::EmptyTrash { near } => run.empty_trash(near),
             Request::Invert(journal) => run.invert(journal),
         }
         let losses = run.losses.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -675,7 +700,9 @@ impl Run<'_> {
         let copier = self.copier();
         let landed: Mutex<Vec<Landed>> = Mutex::default();
         let occupied: Mutex<Vec<Item>> = Mutex::default();
-        let single = |ready: Ready, first: Option<&Path>, scratch: &mut Scratch| {
+        // Those that found no room while others were taking it.
+        let crowded: Mutex<Vec<Ready>> = Mutex::default();
+        let single = |ready: Ready, first: Option<&Path>, scratch: &mut Scratch, alone: bool| {
             let Item { from, to, mode } = &ready.item;
             let part = temporary(to);
             let linked = first.is_some_and(|f| fs::hard_link(f, &part).is_ok());
@@ -698,6 +725,9 @@ impl Run<'_> {
             let copied = match copied {
                 Ok(copied) => copied,
                 Err(Fail::Cancelled) => return,
+                Err(Fail::Io(e)) if !alone && is_fatal(&e) && !is_code(&e, Errno::ROFS) => {
+                    return lock(&crowded).push(ready);
+                }
                 Err(Fail::Io(e)) => return self.fail(from, &e),
             };
             match self.place(&part, to, ready.replace) {
@@ -739,15 +769,22 @@ impl Run<'_> {
                     send(ready, size);
                 }
             },
-            |ready, scratch| single(ready, None, scratch),
+            |ready, scratch| single(ready, None, scratch, false),
         );
         let mut scratch = Scratch::default();
+        let again = std::mem::take(&mut *lock(&crowded));
+        for ready in again {
+            if self.control.check().is_err() {
+                break;
+            }
+            single(ready, None, &mut scratch, true);
+        }
         for ready in later {
             if self.control.check().is_err() {
                 break;
             }
             let first = links.get(&(ready.stat.dev, ready.stat.ino)).cloned();
-            single(ready, first.as_deref(), &mut scratch);
+            single(ready, first.as_deref(), &mut scratch, true);
         }
         lock(&self.losses).merge(scratch.losses);
         self.finish_files(landed.into_inner().unwrap_or_else(|e| e.into_inner()));
@@ -1273,10 +1310,115 @@ impl Run<'_> {
         }
     }
 
-    fn make_dir(&self, path: &Path) {
-        match fs::create_dir(path) {
-            Ok(()) => self.created(path),
-            Err(e) => self.fail(path, &e),
+    fn make_dirs(&self, paths: &[PathBuf], parents: bool) {
+        for path in paths {
+            // With `-p` the missing ones above are made first, each one a
+            // step, so that undo takes them all away.
+            let mut missing: Vec<&Path> = path
+                .ancestors()
+                .skip(1)
+                .take_while(|p| parents && Stat::of(p).is_err())
+                .collect();
+            missing.reverse();
+            if !(parents && path.is_dir()) {
+                missing.push(path);
+            }
+            for dir in missing {
+                if let Err(e) = fs::create_dir(dir) {
+                    self.fail(dir, &e);
+                    break;
+                }
+                self.created(dir);
+            }
+        }
+    }
+
+    fn touch(&self, paths: &[PathBuf]) {
+        for path in paths {
+            let new = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path);
+            match new {
+                Ok(_) => self.created(path),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    let now = SystemTime::now();
+                    let times = fs::FileTimes::new().set_accessed(now).set_modified(now);
+                    match File::open(path).and_then(|f| f.set_times(times)) {
+                        Ok(()) => self.report().done += 1,
+                        Err(e) => self.fail(path, &e),
+                    }
+                }
+                Err(e) => self.fail(path, &e),
+            }
+        }
+    }
+
+    fn chmod(&self, paths: &[PathBuf], change: &ModeChange) {
+        for path in paths {
+            let result = fs::metadata(path).and_then(|m| {
+                let mode = change.apply(m.permissions().mode() & 0o7777);
+                fs::set_permissions(path, fs::Permissions::from_mode(mode))
+            });
+            match result {
+                Ok(()) => self.report().done += 1,
+                Err(e) => self.fail(path, &e),
+            }
+        }
+    }
+
+    fn put_into(&self, paths: &[PathBuf], dest: &Path, mode: Mode) {
+        let is_dir = fs::metadata(dest).is_ok_and(|m| m.is_dir());
+        if !is_dir && paths.len() > 1 {
+            return self.report().fail(dest, "no es un directorio");
+        }
+        let items: Vec<Item> = paths
+            .iter()
+            .map(|from| Item {
+                from: from.clone(),
+                to: match from.file_name() {
+                    Some(name) if is_dir => dest.join(name),
+                    _ => dest.to_path_buf(),
+                },
+                mode,
+            })
+            .collect();
+        self.transfer(&items);
+    }
+
+    /// Only what is inside `files` and `info`, and never through a link.
+    fn empty_trash(&self, near: &Path) {
+        for trash in self.trash.to_empty(near) {
+            for name in ["files", "info"] {
+                let dir = trash.join(name);
+                if !Stat::of(&dir).is_ok_and(|s| s.is_dir()) {
+                    continue;
+                }
+                let entries = match fs::read_dir(&dir) {
+                    Ok(entries) => entries,
+                    Err(e) => {
+                        self.fail(&dir, &e);
+                        continue;
+                    }
+                };
+                for entry in entries.flatten() {
+                    // The note of a file that could not go stays with it.
+                    let kept = name == "info"
+                        && entry
+                            .path()
+                            .file_stem()
+                            .is_some_and(|f| Stat::of(&trash.join("files").join(f)).is_ok());
+                    if kept {
+                        continue;
+                    }
+                    match self.delete_one(&entry.path()) {
+                        Ok(true) if name == "files" => self.report().done += 1,
+                        Ok(true) => {}
+                        Ok(false) => return,
+                        Err(e) => self.fail(&entry.path(), &e),
+                    }
+                }
+            }
         }
     }
 

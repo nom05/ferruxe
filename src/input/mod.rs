@@ -1,9 +1,11 @@
 //! Turns keys into actions. Pure: no I/O, no terminal, no file list.
 
 mod action;
+pub mod ex;
 mod key;
 mod keymap;
 mod line;
+pub mod macros;
 mod parser;
 
 pub use action::{Action, CharCommand, Command, Motion, Operator, Target};

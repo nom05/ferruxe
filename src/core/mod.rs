@@ -1,6 +1,7 @@
 //! The state and how it changes. Pure: it takes keys and messages and gives
 //! back effects for others to carry out.
 
+mod command;
 pub mod layout;
 mod operate;
 mod pane;
@@ -19,6 +20,7 @@ use crate::input::{
 };
 use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
+pub use command::{CommandMode, Completion, Run};
 use layout::Layout;
 use operate::{Change, Operation};
 pub use operate::{Held, JobOrder, Question, Rename, UNNAMED, files, shown};
@@ -41,6 +43,10 @@ pub enum Effect {
     /// Open with the editor, or hand over to `--choose-file`.
     Open(PathBuf),
     Edit(PathBuf),
+    EditAll(Vec<PathBuf>),
+    /// A shell command of the command line.
+    Run(Run),
+    ReloadConfig,
     Page(PathBuf),
     Shell(PathBuf),
     Terminal(PathBuf),
@@ -82,6 +88,13 @@ pub enum Message {
     Config(Box<Loaded>),
     Notice(Severity, String),
     Job(Event),
+    /// What a command with `%m` or `%u` printed.
+    Output {
+        title: String,
+        dir: PathBuf,
+        output: crate::input::macros::Output,
+        lines: Vec<Vec<u8>>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +175,15 @@ pub enum Mode {
         job: u64,
         top: usize,
     },
+    Command(CommandMode),
+    /// A window of lines: marks, messages, the output of a command.
+    List {
+        title: String,
+        lines: Vec<String>,
+        /// Where `Enter` goes on each line.
+        paths: Vec<Option<PathBuf>>,
+        cursor: usize,
+    },
 }
 
 pub struct State {
@@ -206,6 +228,14 @@ pub struct State {
     /// Keys handled so far.
     typed: u64,
     effects: Vec<Effect>,
+    /// Where the trash of the user is.
+    pub trash_dir: PathBuf,
+    commands: Vec<String>,
+    messages: VecDeque<String>,
+    search: Option<regex::bytes::Regex>,
+    /// What is left of a command line, and what it waits for.
+    script: VecDeque<command::Queued>,
+    script_job: Option<u64>,
 }
 
 impl State {
@@ -245,6 +275,12 @@ impl State {
             settling: None,
             typed: 0,
             effects: Vec::new(),
+            trash_dir: PathBuf::new(),
+            commands: Vec::new(),
+            messages: VecDeque::new(),
+            search: None,
+            script: VecDeque::new(),
+            script_job: None,
         };
         state.configure(loaded);
         state
@@ -261,6 +297,7 @@ impl State {
                 },
             );
         }
+        self.commands.clone_from(&saved.commands);
         for (name, held) in &saved.registers {
             let held = held.iter().filter(|h| h.path.is_absolute());
             self.registers.insert(
@@ -307,6 +344,7 @@ impl State {
                 })
                 .collect(),
             tabs: self.tabs.iter().map(save_tab).collect(),
+            commands: self.commands.clone(),
             registers: self
                 .registers
                 .iter()
@@ -411,6 +449,8 @@ impl State {
         let settling = |p: &Pending| self.settling == Some(p.id);
         pane.is_navigating()
             || self.awaited.is_some()
+            || !self.script.is_empty()
+            || matches!(&self.mode, Mode::Command(m) if m.listing.is_some())
             || pane.pending.as_ref().is_some_and(settling)
     }
 
@@ -446,8 +486,10 @@ impl State {
             Mode::Jobs { .. } => self.jobs_key(key),
             Mode::Conflict { .. } => self.conflict_key(key),
             Mode::Errors { .. } => self.errors_key(key),
+            Mode::Command(_) => self.command_key(key),
+            Mode::List { .. } => self.list_key(key),
         }
-        self.finish();
+        self.settle();
         Some(std::mem::take(&mut self.effects))
     }
 
@@ -456,7 +498,7 @@ impl State {
         self.show_hints = false;
         let outcomes = self.parser.timeout();
         self.run(outcomes);
-        self.finish();
+        self.settle();
         std::mem::take(&mut self.effects)
     }
 
@@ -475,9 +517,7 @@ impl State {
                         self.typeahead.push_front((key, true));
                     }
                 }
-                Outcome::Ex { command, .. } => {
-                    self.later(3, &format!(":{command}"));
-                }
+                Outcome::Ex { command, .. } => self.execute(&command),
                 Outcome::Invalid(keys) => {
                     self.warn(format!("«{keys}» no es una orden"));
                 }
@@ -556,10 +596,7 @@ impl State {
                 let (c, backward) = self.last_find.ok_or("no hay ningún f ni F que repetir")?;
                 self.find(c, backward != reverse, n, alone)?
             }
-            Motion::SearchNext { reverse } => {
-                let key = if reverse { "N" } else { "n" };
-                return Err(format!("«{key}» repite :search, que llega en la fase 3"));
-            }
+            Motion::SearchNext { reverse } => self.search_from(reverse, n)?,
             Motion::Mark(name) => {
                 let mark = self
                     .mark(name)
@@ -882,7 +919,7 @@ impl State {
             Command::Suspend => self.effects.push(Effect::Suspend),
             Command::OpenBackground => self.later(3, "gb"),
             Command::FuzzyFind => self.later(3, "/"),
-            Command::CommandLine => self.later(3, ":"),
+            Command::CommandLine => self.open_command_line(count),
             Command::Put | Command::PutMove | Command::LinkAbsolute | Command::LinkRelative => {
                 self.put(command, register);
             }
@@ -1056,7 +1093,17 @@ impl State {
 
     pub fn message(&mut self, message: Message) -> Vec<Effect> {
         match message {
-            Message::Listed { id, result } => self.listed(id, result),
+            Message::Listed { id, result } => {
+                if !self.completed(id, &result) {
+                    self.listed(id, result);
+                }
+            }
+            Message::Output {
+                title,
+                dir,
+                output,
+                lines,
+            } => self.command_output(title, &dir, output, lines),
             Message::FsInfo { dir, info } => {
                 for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
                     if pane.dir == dir {
@@ -1122,7 +1169,7 @@ impl State {
             Message::Notice(severity, text) => self.notice = Some((severity, text)),
             Message::Job(event) => self.job_event(event),
         }
-        self.finish();
+        self.settle();
         std::mem::take(&mut self.effects)
     }
 
@@ -1239,6 +1286,8 @@ impl State {
     fn list_failed(&mut self, tab: usize, pane: usize, pending: Pending, error: &str) {
         let text = format!("{}: {error}", self.display_path(&pending.dir));
         self.notice = Some((Severity::Error, text));
+        // The rest of a command line was meant for that directory.
+        self.script.clear();
         let never_listed = self.tabs[tab].panes[pane].listing.is_none();
         if !pending.climb && !never_listed {
             return;
@@ -1268,6 +1317,21 @@ impl State {
     }
 
     // --- After every change ----------------------------------------------
+
+    fn settle(&mut self) {
+        if !self.script.is_empty() {
+            self.advance();
+        }
+        if let Some((_, text)) = &self.notice
+            && self.messages.back() != Some(text)
+        {
+            self.messages.push_back(text.clone());
+            if self.messages.len() > 100 {
+                self.messages.pop_front();
+            }
+        }
+        self.finish();
+    }
 
     fn request_parent(&mut self, tab: usize, pane: usize) {
         let Some(dir) = self.tabs[tab].panes[pane]
@@ -1419,6 +1483,7 @@ impl State {
         let (label, line) = match &self.mode {
             Mode::Filter { line } => ("=", line),
             Mode::MakeDir { line } => ("crear directorio: ", line),
+            Mode::Command(mode) => (":", &mode.line),
             _ => return None,
         };
         Some((label, line.before_cursor(), line.after_cursor()))

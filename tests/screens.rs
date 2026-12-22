@@ -215,3 +215,19 @@ fn screen_rename_and_question() {
         insta::assert_snapshot!(format!("question_{width}x{height}"), h.screen());
     }
 }
+
+#[test]
+fn screen_command_line() {
+    let config = "[commands]\nsuma = \"!sha256sum %f %m\"\n";
+    for (width, height) in [(90, 30), (60, 20)] {
+        let mut h = project((width, height), config);
+        h.keys(":s<tab>");
+        insta::assert_snapshot!(format!("completion_{width}x{height}"), h.screen());
+        h.keys("<esc>:marks<cr>");
+        h.keys("<esc>ma:marks<cr>");
+        insta::assert_snapshot!(format!("list_{width}x{height}"), h.screen());
+        h.state.trash_dir = h.home.join(".local/share/Trash");
+        h.keys("<esc>:trash<space>empty<cr>");
+        insta::assert_snapshot!(format!("empty_trash_{width}x{height}"), h.screen());
+    }
+}

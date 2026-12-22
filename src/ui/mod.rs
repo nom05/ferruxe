@@ -2,6 +2,7 @@
 
 mod icons;
 mod jobs;
+mod lines;
 mod list;
 mod palette;
 mod popup;
@@ -121,6 +122,17 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     }
     match &state.mode {
         Mode::Menu(menu) => popup::sort(buffer, area, menu, cx),
+        Mode::List {
+            title,
+            lines,
+            cursor,
+            ..
+        } => lines::list(buffer, area, title, lines, *cursor, cx),
+        Mode::Command(command) => {
+            if let Some(completion) = &command.completion {
+                lines::completion(buffer, area, completion, cx);
+            }
+        }
         Mode::Confirm(question) => jobs::question(buffer, area, question, cx),
         Mode::Conflict { conflict, .. } => jobs::conflict(buffer, area, conflict, cx),
         Mode::Errors { job, top } => {
@@ -236,7 +248,8 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
         Mode::Normal => ("NORMAL", theme.mode_normal),
         Mode::Visual => ("VISUAL", theme.mode_visual),
         Mode::Filter { .. } => ("FILTRO", theme.mode_search),
-        Mode::Menu(_) => ("MENÚ", theme.mode_search),
+        Mode::Menu(_) | Mode::List { .. } => ("MENÚ", theme.mode_search),
+        Mode::Command(_) => ("ORDEN", theme.mode_search),
         Mode::Rename(_) | Mode::MakeDir { .. } => ("INSERCIÓN", theme.mode_search),
         Mode::Confirm(_) | Mode::Conflict { .. } => ("PREGUNTA", theme.pending),
         Mode::Jobs { .. } | Mode::Errors { .. } => ("OPERACIONES", theme.pending),

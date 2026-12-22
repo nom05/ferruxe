@@ -10,6 +10,8 @@ use super::list::Entry;
 pub struct Filter {
     text: String,
     regex: Option<Regex>,
+    /// Hide what matches, as `:filter` does.
+    excluding: bool,
 }
 
 impl Filter {
@@ -27,6 +29,14 @@ impl Filter {
         Self {
             text: text.to_string(),
             regex,
+            excluding: false,
+        }
+    }
+
+    pub fn excluding(text: &str) -> Self {
+        Self {
+            excluding: true,
+            ..Self::new(text)
         }
     }
 
@@ -47,7 +57,7 @@ impl Filter {
             .filter(|(_, e)| {
                 self.regex
                     .as_ref()
-                    .is_none_or(|r| r.is_match(e.name.as_bytes()))
+                    .is_none_or(|r| r.is_match(e.name.as_bytes()) != self.excluding)
             })
             .map(|(i, _)| i as u32)
             .collect()

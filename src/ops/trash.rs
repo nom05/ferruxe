@@ -46,6 +46,11 @@ impl Trash {
         }
     }
 
+    /// The trash of the user.
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     pub fn from_env(home: &Path) -> Self {
         let data = std::env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -71,6 +76,34 @@ impl Trash {
                 || (dir.file_name() == Some(OsStr::new(&self.uid.to_string()))
                     && dir.parent().and_then(Path::file_name) == Some(OsStr::new(".Trash")))
         })
+    }
+
+    /// The trashes that a `:trash empty` in `near` would empty: the one of
+    /// the user and, on another file system, the one of its top directory.
+    pub fn to_empty(&self, near: &Path) -> Vec<PathBuf> {
+        let mut found = vec![self.home.clone()];
+        let Ok(near) = fs::canonicalize(near) else {
+            return found;
+        };
+        let Ok(disk) = Stat::of(&near).map(|s| s.dev) else {
+            return found;
+        };
+        for dir in near.ancestors() {
+            if self.ceiling.as_deref().is_some_and(|c| !dir.starts_with(c))
+                || Stat::of(dir).map_or(true, |s| s.dev != disk)
+            {
+                break;
+            }
+            let shared = dir.join(".Trash").join(self.uid.to_string());
+            let own = dir.join(format!(".Trash-{}", self.uid));
+            for trash in [shared, own] {
+                let mine = Stat::of(&trash).is_ok_and(|s| s.is_dir() && s.uid == self.uid);
+                if mine && trash != self.home {
+                    found.push(trash);
+                }
+            }
+        }
+        found
     }
 
     /// The trash that a file can reach with a rename.
