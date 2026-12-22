@@ -16,7 +16,10 @@ Gestor de ficheros TUI con la gramática de vifm. `docs/SPEC.md` manda.
 
 ## Reglas
 
-- Responde y documenta en español; código e identificadores, en inglés.
+- Responde y documenta en español; código e identificadores, en inglés. El
+  README principal va en inglés y el manual en español e inglés (sección 12).
+- Desde la fase 5, ningún texto para el usuario va en el código: va en los
+  cuatro catálogos de `locales/`. Lo que cambie para él, también en el manual.
 - Trabaja por fases (`docs/plan/fase-N.md`) sin adelantar trabajo. Al acabar una,
   para, resume y espera el visto bueno.
 - Primero la prueba y después el código. El identificador del criterio va en el

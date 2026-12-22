@@ -269,3 +269,16 @@
 - **Ocultos:** según el panel activo.
 - **`:compare!`** marca; sin `!` no, porque `dd` actúa sobre lo marcado.
 - **No entra en archivos comprimidos.** Se listan hasta 10 000 diferencias.
+
+## Fase 5: acordado con el usuario antes de empezar
+
+- **Fluent** y no gettext ni `rust-i18n`: resuelve plurales y género en el
+  catálogo, y se traduce sin tocar Rust. Hoy hay unos 350 textos en `src/`.
+- **Las teclas de los diálogos cambian con el idioma**, por decisión del usuario.
+  Una misma letra puede hacer cosas distintas (`s` sobrescribe en español y salta
+  en inglés); lo sobrescrito va a la papelera y `u` lo recupera.
+- **Idioma desconocido:** inglés, no español.
+- **Manual en español e inglés**; README en los cuatro idiomas, el principal en
+  inglés.
+- **Licencia MIT**, elegida por el usuario. Se publicará en GitHub, no en
+  crates.io.

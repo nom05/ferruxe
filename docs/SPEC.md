@@ -1,6 +1,6 @@
 # ferruxe: gestor de ficheros TUI con la gramática de vifm
 
-Eres un experto en aplicaciones TUI en Rust, amante de Vim y de vifm. Vas a construir **ferruxe** siguiendo Spec-Driven Development: este documento es la especificación y manda sobre tus preferencias. Responde y documenta en español; el código y sus identificadores van en inglés.
+Eres un experto en aplicaciones TUI en Rust, amante de Vim y de vifm. Vas a construir **ferruxe** siguiendo Spec-Driven Development: este documento es la especificación y manda sobre tus preferencias. Responde y documenta en español, salvo lo que diga la sección 12; el código y sus identificadores van en inglés.
 
 ## 0. Cómo trabajar
 
@@ -45,12 +45,13 @@ Un solo paquete con biblioteca y binario. Módulos:
 | `preview` | Texto con colores, imágenes, visores externos | Cancelable |
 | `ui` | Dibuja el estado | No modifica el estado |
 | `config` | TOML, temas, importador de vifmrc | Los errores llevan fichero y línea |
+| `i18n` | Catálogos y elección de idioma (sección 12) | Puro: recibe el entorno, no lo lee |
 
 El hilo principal repite: recibir evento (tecla, mensaje o reloj), actualizar `core`, lanzar efectos y dibujar solo si algo cambió. Los trabajadores se comunican por canales. Usa hilos normales, sin runtime asíncrono, salvo que justifiques lo contrario en `docs/DECISIONS.md`.
 
 Dependencias sugeridas: `ratatui`, `crossterm`, `rustix`, `notify`, `syntect`, `ratatui-image`, `nucleo`, `serde`, `toml`. Para pruebas: `insta` y `tempfile`.
 
-**No uses `libxcp`:** su licencia es GPL-3.0 y condicionaría la del proyecto. No elijas licencia por tu cuenta; deja `publish = false`.
+**No uses `libxcp`:** su licencia es GPL-3.0 y condicionaría la del proyecto. La licencia del proyecto es **MIT**, elegida por el usuario. Mantén `publish = false`: no se publica en crates.io.
 
 Requisitos transversales:
 
@@ -257,7 +258,7 @@ Trata `EXDEV`, `EINVAL`, `ENOSYS`, `EOPNOTSUPP` y `EPERM` como «no admitido, pr
 
 ### Conflictos
 
-Opciones: sobrescribir, saltar, renombrar, mantener el más reciente, fusionar (directorios) y comparar. En mayúscula, la opción vale para todos los conflictos del trabajo. Un conflicto sin resolver no detiene el resto. Lo sobrescrito va a la papelera, para poder deshacer.
+Opciones: sobrescribir, saltar, renombrar, mantener el más reciente, fusionar (directorios) y comparar. La tecla de cada una depende del idioma (sección 12). En mayúscula, la opción vale para todos los conflictos del trabajo. Un conflicto sin resolver no detiene el resto. Lo sobrescrito va a la papelera, para poder deshacer.
 
 ### Papelera y deshacer
 
@@ -334,6 +335,7 @@ view = "miller"            # miller | dual
 miller = [2, 6, 4]
 number = "relative"        # relative | absolute | none
 scrolloff = 4
+language = "auto"          # auto | es | en | fr | gl
 theme = "papercolor-dark"
 icons = "nerd"
 columns = ["name", "size", "perms", "mtime"]
@@ -401,4 +403,65 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 3. **Sustituir a vifm.** Línea de órdenes, buscador difuso, reglas de apertura y preview, imágenes e importador. *Hecha cuando* pasan todas las I y las pruebas de seguridad de macros.
 4. **Ir más allá.** Renombrado en bloque con `$EDITOR` (detectando ciclos y colisiones antes de tocar nada), archivos comprimidos como carpetas de solo lectura y comparación de directorios.
 
-Empieza ahora por la fase 1: lee la referencia, escribe `docs/plan/fase-1.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
+5. **Darlo a conocer.** Traducción a cuatro idiomas, manual, README y licencia (sección 12), en ese orden: el manual documenta los textos definitivos. *Hecha cuando* pasan todas las L y las M.
+
+Las fases 1 a 4 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
+
+## 12. Idiomas, manual y README
+
+### Idiomas
+
+Español de España (`es`), inglés (`en`), francés (`fr`) y galego (`gl`).
+
+- **Fluent**, con un fichero `.ftl` por idioma en `locales/`, incluido en el binario. Desactiva los caracteres de aislamiento Unicode que Fluent pone alrededor de las variables: descuadran la terminal.
+- **Elección:** `[ui] language`; si es `auto`, la primera no vacía de `LC_ALL`, `LC_MESSAGES` y `LANG`. Cualquier otro idioma, `C` y `POSIX` dan inglés. Cambiar la opción se aplica al guardar.
+- **Mensajes completos:** ninguna frase se monta con trozos. Los plurales y el género los resuelve cada catálogo.
+- **El idioma vive en el estado.** `ops`, `fs`, `preview` y los demás trabajadores devuelven datos, no frases. No hay idioma global: las pruebas usan varios a la vez.
+- **Se traduce todo lo que ve el usuario:** pantallas, avisos, descripciones de teclas y órdenes, errores de configuración, `--help` y el informe del importador. Un error del sistema sin traducción propia se enseña como llega.
+- **No se traducen** los nombres de órdenes, las opciones, las claves de TOML ni las teclas de la gramática modal.
+- **Los nombres de fichero** siguen pasando por `text::sanitize`, también dentro de un mensaje.
+
+**Teclas de los diálogos.** Cambian con el idioma y se definen en el catálogo, junto a su texto. Son letras ASCII minúsculas, sin repetirse dentro de un diálogo; la mayúscula sigue valiendo para todos los conflictos.
+
+| Opción | es | en | fr | gl |
+| --- | --- | --- | --- | --- |
+| Sobrescribir | `s` | `o` overwrite | `e` écraser | `s` sobrescribir |
+| Saltar | `t` | `s` skip | `i` ignorer | `o` omitir |
+| Renombrar | `r` | `r` rename | `r` renommer | `r` renomear |
+| Más reciente | `m` | `n` newest | `p` plus récent | `m` máis recente |
+| Fusionar | `f` | `m` merge | `f` fusionner | `f` fusionar |
+| Comparar | `c` | `c` compare | `c` comparer | `c` comparar |
+| Sí, al confirmar | `s` | `y` | `o` | `s` |
+
+`y` confirma en todos los idiomas. Ninguna otra tecla confirma.
+
+El usuario revisa el galego, y el francés un amigo suyo. Hasta entonces, el README avisa de que el francés está sin revisar.
+
+| Id | Criterio |
+| --- | --- |
+| L-01 | Los cuatro catálogos tienen los mismos mensajes, atributos y variables, y ninguno da error al formatear |
+| L-02 | El idioma se elige como se ha dicho, también con `es_ES.UTF-8`, `C` y uno desconocido |
+| L-03 | En cada idioma y diálogo las teclas no se repiten, y cada una hace lo que dice su texto en pantalla |
+| L-04 | Una prueba recorre `src/` y no encuentra textos para el usuario fuera de los catálogos |
+| L-05 | Los plurales son correctos con 0, 1 y 2 en los cuatro idiomas (en francés, 0 es singular) |
+| L-06 | Los diálogos caben en 60×20 en los cuatro idiomas, sin recortar ninguna opción |
+| L-07 | R-04 y R-06 siguen dentro de su meta, medidos |
+
+### Manual
+
+En `docs/manual/es/` y `docs/manual/en/`, en Markdown que se lea bien en GitHub, sin generador. Cubre instalación, primeros pasos, gramática, paneles y vistas, operaciones, papelera y deshacer, conflictos, línea de órdenes y macros, buscador, archivos comprimidos, comparación, configuración completa, temas, venir de vifm y solución de problemas. Dice también lo que ferruxe no hace.
+
+### README y licencia
+
+- `README.md` en inglés, con `README.es.md`, `README.fr.md` y `README.gl.md` enlazados arriba. Son breves: qué es, captura, instalación, primeros pasos, la función `fe` y enlace al manual. Lo demás del README actual pasa al manual.
+- **Instalación** desde GitHub con `cargo install --git`, indicando la versión mínima de Rust y la fuente Nerd Font (o `icons = "ascii"`).
+- `LICENSE` con el texto de MIT, a nombre de `nom05`, y `license = "MIT"` en `Cargo.toml`.
+- El repositorio será `github.com/nom05/ferruxe`; lo crea y configura el usuario. Su correo personal no aparece en ningún fichero ni commit. No publiques, ni crees remotos, ni pidas que se pegue un token en la conversación.
+
+| Id | Criterio |
+| --- | --- |
+| M-01 | Una prueba comprueba que los dos manuales nombran todas las órdenes, atajos de fábrica, claves de configuración, macros y opciones de arranque |
+| M-02 | Los dos manuales tienen las mismas páginas y secciones, y los enlaces internos del manual y los README llevan a algo que existe |
+| M-03 | Los ejemplos de `config.toml` del manual y los README se cargan sin errores |
+| M-04 | Los pasos de instalación funcionan desde un clon limpio; desde GitHub, cuando exista el repositorio |
+| M-05 | Las licencias de las dependencias son compatibles con distribuir ferruxe bajo MIT |
