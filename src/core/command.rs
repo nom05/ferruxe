@@ -272,7 +272,15 @@ impl State {
             .next()
             .unwrap_or_default();
         let fixed: Vec<&str> = match command {
-            "set" => vec!["wrap", "nowrap", "millerview", "nomillerview", "scrolloff="],
+            "set" => vec![
+                "wrap",
+                "nowrap",
+                "millerview",
+                "nomillerview",
+                "dotfiles",
+                "nodotfiles",
+                "scrolloff=",
+            ],
             "sort" => SortKey::ALL.iter().map(|k| k.id()).collect(),
             "trash" => vec!["empty"],
             "focus" => vec!["other", "left", "right"],
@@ -946,7 +954,7 @@ impl State {
                 };
                 self.effects.push(Effect::EditAll(paths));
             }
-            "file" => self.later(3, ":file"),
+            "file" => self.ask_programs(super::Purpose::Menu),
             "trash" => match text.as_deref() {
                 None => {
                     let dir = self.trash_dir.join("files");
@@ -1005,6 +1013,13 @@ impl State {
             "wrap!" | "invwrap" => self.wrap = !self.wrap,
             "millerview" => self.tab_mut().view = View::Miller,
             "nomillerview" => self.tab_mut().view = View::Dual,
+            // Of the active pane, like `za`.
+            "dotfiles" => self.pane_mut().update_filter(|p| p.show_hidden = true),
+            "nodotfiles" => self.pane_mut().update_filter(|p| p.show_hidden = false),
+            "dotfiles!" | "invdotfiles" => {
+                self.pane_mut()
+                    .update_filter(|p| p.show_hidden = !p.show_hidden);
+            }
             "scrolloff" => self.config.scrolloff = number()?.min(999) as usize,
             "timeoutlen" => self.config.timeoutlen = number()?,
             "undolevels" => self.config.undo_levels = number()?.min(10_000) as usize,

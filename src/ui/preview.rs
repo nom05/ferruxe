@@ -1,6 +1,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
+use ratatui::widgets::Widget;
 
 use super::{Context, framed, title_room};
 use crate::fs::Entry;
@@ -36,6 +37,7 @@ pub fn render(buffer: &mut Buffer, area: Rect, cx: &Context) {
                 }
             }
         }
+        Body::Image(picture) => ratatui_image::Image::new(&picture.0).render(inner, buffer),
         Body::Card(kind) => card(buffer, inner, kind, &preview.entry, cx),
         Body::Failed(error) => {
             let error = text::sanitize(error);

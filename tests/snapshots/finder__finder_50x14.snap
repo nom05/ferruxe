@@ -1,0 +1,18 @@
+---
+source: tests/finder.rs
+expression: h.screen()
+---
+" [1 p]                      btrfs · 412 GB libres "
+"╭ ~/p · 2/7 ─────────────────────────────────────╮"
+"│▌  src/ui/mod.rs                               │"
+"│   src/main.rs                                 │"
+"│                                                │"
+"│                                                │"
+"│                                                │"
+"│                                                │"
+"│                                                │"
+"│                                                │"
+"│                                                │"
+"╰────────────────────────────────────────────────╯"
+" BUSCAR  docs  drwxr-xr-x  nom05:no 1/4  nombre ↑ "
+"buscar: mrs                                       "

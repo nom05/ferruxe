@@ -771,7 +771,11 @@ impl State {
     pub fn is_typing(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Filter { .. } | Mode::Rename(_) | Mode::MakeDir { .. } | Mode::Command(_)
+            Mode::Filter { .. }
+                | Mode::Rename(_)
+                | Mode::MakeDir { .. }
+                | Mode::Command(_)
+                | Mode::Find(_)
         )
     }
 

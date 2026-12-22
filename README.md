@@ -1,9 +1,9 @@
 # ferruxe
 
-Gestor de ficheros para la terminal con la gramática de vifm. En construcción:
-ya permite moverse, ver, editar, copiar, mover, renombrar, borrar a la papelera y
-deshacer. La línea de órdenes, el buscador y las reglas de apertura llegan en la
-fase 3.
+Gestor de ficheros para la terminal con la gramática de vifm: moverse, copiar,
+mover, renombrar, borrar a la papelera y deshacer, línea de órdenes, buscador
+difuso, reglas de apertura y vista previa (también de imágenes) e importador de
+`vifmrc`. Solo Linux.
 
 ```sh
 cargo build --release      # deja el binario en target/release/ferruxe
@@ -48,6 +48,65 @@ function fe
     return $code
 end
 ```
+
+## Venir de vifm
+
+```sh
+ferruxe import-vifmrc            # enseña el config.toml y el informe
+ferruxe import-vifmrc --write    # lo guarda; pregunta si ya hay uno
+```
+
+Lee `~/.config/vifm/vifmrc` (o la ruta que le des) y **no ejecuta nada de él**.
+El informe dice, con su número de línea, lo que no se ha traducido y por qué.
+Léelo: si tenías `fileviewer` para imágenes o para todos los ficheros, tapan la
+vista previa propia.
+
+## Órdenes y buscador
+
+`:` abre la línea de órdenes, con historial y `<tab>`: `:mkdir`, `:touch`,
+`:sort`, `:set`, `:!orden %f`, `:!!orden` (espera una tecla), `:file`, `:empty`
+(vacía la papelera, con confirmación)… `:mkcd` se define así:
+
+```toml
+[commands]
+mkcd = "mkdir %a | cd %a"
+```
+
+`/` busca en el árbol desde el directorio actual. `Intro` va al fichero,
+`Ctrl-v` además lo marca, `Ctrl-q` deja los resultados como lista, `Ctrl-h`
+enseña ocultos e ignorados por git.
+
+## Ficheros ocultos
+
+`za` los muestra u oculta en el panel activo, igual que `:set dotfiles`,
+`:set nodotfiles` y `:set dotfiles!`. Para fijar cómo se arranca:
+
+```toml
+[ui]
+dotfiles = true
+```
+
+Sin esa línea, cada panel se recupera como se dejó.
+
+## Apertura y vista previa
+
+```toml
+[[open]]
+name = "Con zathura"          # lo que enseña :file
+match = ["*.pdf", "application/pdf"]
+run = "zathura %f"
+background = true
+
+[[preview]]
+match = ["*.pdf", "application/pdf"]
+run = "pdftotext -nopgbrk %c -"
+```
+
+Se usa la primera regla cuyo programa esté instalado. Sin regla, el texto va al
+editor y lo demás a `xdg-open`. `gb` abre en segundo plano.
+
+Las imágenes se dibujan con gráficos de kitty (kitty, Ghostty), iTerm2 o sixel
+según el terminal, y con medios bloques en los demás; `[ui] images` lo fuerza.
 
 ## Configuración
 

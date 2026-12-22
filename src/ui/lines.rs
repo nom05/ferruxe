@@ -7,6 +7,7 @@ use ratatui::style::Style;
 use super::Context;
 use super::popup::centered;
 use crate::core::Completion;
+use crate::open::Launch;
 use crate::text;
 
 /// The first line shown so that the chosen one is in view.
@@ -45,6 +46,19 @@ pub fn list(
         let line = text::truncate_end(line, usize::from(inner.width.saturating_sub(3)));
         buffer.set_string(inner.x + 2, y, line, Style::new());
     }
+}
+
+/// A line of the menu of `:file`.
+pub fn program(launch: &Launch) -> String {
+    let label = match launch {
+        Launch::Rule(rule) => match &rule.name {
+            Some(name) => format!("{name}: {}", rule.run),
+            None => rule.run.clone(),
+        },
+        Launch::Editor => "editor".into(),
+        Launch::System => "xdg-open".into(),
+    };
+    text::sanitize(&label).into_owned()
 }
 
 /// Above the status line, each choice with what it does.

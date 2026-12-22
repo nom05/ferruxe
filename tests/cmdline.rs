@@ -286,3 +286,84 @@ fn mkcd_with_parents_and_blanks() {
     run(&mut h, "mkcd 'mi carpeta/nueva'");
     assert_eq!(h.dir(), "~/d/mi carpeta/nueva", "{}", h.notice());
 }
+
+fn with_hidden(config: &str) -> Harness {
+    Harness::new((100, 30), config, |home| {
+        write(&home.join("d/.oculto"), "");
+        write(&home.join("d/visible"), "");
+        home.join("d")
+    })
+}
+
+/// How many entries each pane of the tab shows.
+fn shown(h: &Harness) -> [usize; 2] {
+    let panes = &h.state.current_tab().panes;
+    [panes[0].len(), panes[1].len()]
+}
+
+#[test]
+fn set_dotfiles_shows_and_hides_in_the_active_pane() {
+    let mut h = with_hidden("");
+    assert_eq!(h.state.pane().len(), 1);
+    for (option, count) in [
+        ("dotfiles", 2),
+        ("nodotfiles", 1),
+        ("dotfiles!", 2),
+        ("invdotfiles", 1),
+    ] {
+        run(&mut h, &format!("set {option}"));
+        assert_eq!(h.state.pane().len(), count, "{option}: {}", h.notice());
+    }
+}
+
+#[test]
+fn dotfiles_in_the_configuration_rules_over_the_saved_session() {
+    let h = with_hidden("[ui]\ndotfiles = true\n");
+    assert_eq!(shown(&h)[h.state.current_tab().active], 2);
+    // What a session saved with them hidden.
+    let mut saved = h.state.snapshot();
+    for tab in &mut saved.tabs {
+        tab.panes.iter_mut().for_each(|p| p.hidden = false);
+    }
+    let restored = |config: &str, hidden: bool| {
+        let mut saved = saved.clone();
+        for tab in &mut saved.tabs {
+            tab.panes.iter_mut().for_each(|p| p.hidden = hidden);
+        }
+        let (config, _) = ferruxe::config::parse(config, "c".as_ref(), &h.home);
+        let loaded = ferruxe::config::Loaded {
+            config,
+            ..Default::default()
+        };
+        let mut state = ferruxe::core::State::new(loaded, h.home.clone(), (100, 30));
+        state.start(&[], &saved, &h.home);
+        state.pane().show_hidden
+    };
+    assert!(restored("[ui]\ndotfiles = true\n", false));
+    assert!(!restored("[ui]\ndotfiles = false\n", true));
+    // Without the key, what was saved.
+    assert!(restored("", true));
+    assert!(!restored("", false));
+}
+
+#[test]
+fn a_reloaded_configuration_applies_a_new_dotfiles() {
+    let mut h = with_hidden("");
+    let reload = |h: &mut Harness, text: &str| {
+        let (config, _) = ferruxe::config::parse(text, "c".as_ref(), &h.home);
+        let loaded = ferruxe::config::Loaded {
+            config,
+            ..Default::default()
+        };
+        let effects = h
+            .state
+            .message(ferruxe::core::Message::Config(Box::new(loaded)));
+        h.carry_out(effects);
+    };
+    reload(&mut h, "[ui]\ndotfiles = true\n");
+    assert_eq!(h.state.pane().len(), 2);
+    // Saving the file again for something else leaves `za` alone.
+    h.keys("za");
+    reload(&mut h, "[ui]\ndotfiles = true\nscrolloff = 2\n");
+    assert_eq!(h.state.pane().len(), 1);
+}

@@ -1,7 +1,10 @@
 //! Previews, computed in a worker that forgets a request as soon as a newer
 //! one arrives.
 
+mod ansi;
+mod external;
 mod highlight;
+mod picture;
 
 use std::fs::OpenOptions;
 use std::io::{self, Read};
@@ -12,10 +15,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::time::Duration;
 
-use crate::config::Rgb;
+use crate::config::{Rgb, Rule};
 use crate::fs::{Entry, Sort, list};
 use crate::text;
 pub use highlight::Highlighter;
+pub use picture::{Picture, picker};
+pub use ratatui_image::picker::{Picker, ProtocolType as Protocol};
 
 /// Moving through a list must not start one preview per file.
 const DEBOUNCE: Duration = Duration::from_millis(50);
@@ -29,9 +34,12 @@ const TAB: usize = 4;
 pub struct Request {
     pub path: PathBuf,
     pub entry: Entry,
-    /// Lines on the screen.
+    /// Columns and lines of the preview.
+    pub width: u16,
     pub height: usize,
     pub show_hidden: bool,
+    /// The `[[preview]]` rules.
+    pub viewers: Arc<[Rule]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -54,6 +62,7 @@ pub struct Branch {
 pub enum Body {
     Text(Vec<Line>),
     Tree(Vec<Branch>),
+    Image(Picture),
     /// A file with nothing to show but its description.
     Card(&'static str),
     Failed(String),
@@ -72,15 +81,36 @@ pub fn compute(
     highlighter: &mut Option<Highlighter>,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Preview> {
+    compute_with(request, highlighter, None, cancelled)
+}
+
+/// `compute` in a terminal where images can be drawn.
+pub fn compute_with(
+    request: &Request,
+    highlighter: &mut Option<Highlighter>,
+    picker: Option<&Picker>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Preview> {
     use crate::fs::Kind;
     let entry = &request.entry;
     let kind = match &entry.link {
         Some(link) => link.kind,
         None => Some(entry.kind),
     };
+    let viewed = match kind {
+        Some(Kind::Dir | Kind::File) if !request.viewers.is_empty() => {
+            let search = crate::open::search_path();
+            let is_dir = kind == Some(Kind::Dir);
+            crate::open::rules_for(&request.path, is_dir, &request.viewers, &search)
+                .next()
+                .and_then(|rule| external::view(request, &rule.run, cancelled))
+        }
+        _ => None,
+    };
     let body = match kind {
+        _ if viewed.is_some() => Ok(viewed.expect("checked")),
         Some(Kind::Dir) => tree(request, cancelled),
-        Some(Kind::File) => file(request, highlighter, cancelled),
+        Some(Kind::File) => file(request, highlighter, picker, cancelled),
         Some(Kind::Fifo) => Ok(Body::Card("tubería")),
         Some(Kind::Socket) => Ok(Body::Card("socket")),
         Some(Kind::CharDevice | Kind::BlockDevice) => Ok(Body::Card("dispositivo")),
@@ -145,20 +175,35 @@ fn tree(request: &Request, cancelled: &dyn Fn() -> bool) -> io::Result<Body> {
 fn file(
     request: &Request,
     highlighter: &mut Option<Highlighter>,
+    picker: Option<&Picker>,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Body> {
     // Non-blocking, in case the path became a FIFO since it was listed.
-    let file = OpenOptions::new()
+    let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
         .open(&request.path)?;
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() {
         return Ok(Body::Card("ya no es un fichero"));
     }
     let mut data = Vec::new();
-    file.take(MAX_BYTES).read_to_end(&mut data)?;
+    (&mut file).take(MAX_BYTES).read_to_end(&mut data)?;
     if data.is_empty() {
         return Ok(Body::Card("fichero vacío"));
+    }
+    // SVG is text and is shown as such.
+    if infer::is_image(&data) {
+        let picture = picker
+            .filter(|_| meta.len() <= picture::MAX_FILE && !cancelled())
+            .and_then(|picker| {
+                let mut rest = Vec::new();
+                file.take(picture::MAX_FILE).read_to_end(&mut rest).ok()?;
+                data.extend(rest);
+                let height = u16::try_from(request.height).unwrap_or(u16::MAX);
+                picture::load(&data, picker, request.width, height)
+            });
+        return Ok(picture.map_or(Body::Card("imagen"), Body::Image));
     }
     if is_binary(&data) {
         return Ok(Body::Card("binario"));
@@ -187,7 +232,7 @@ fn file(
 }
 
 /// NUL bytes, or too much that is not UTF-8 and yet not Latin-1 text.
-fn is_binary(data: &[u8]) -> bool {
+pub(crate) fn is_binary(data: &[u8]) -> bool {
     let head = &data[..data.len().min(8192)];
     if head.contains(&0) {
         return true;
@@ -206,7 +251,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(done: impl Fn(Preview) + Send + 'static) -> Self {
+    pub fn start(picker: Option<Picker>, done: impl Fn(Preview) + Send + 'static) -> Self {
         let (requests, inbox) = mpsc::channel::<(u64, Request)>();
         let latest = Arc::new(AtomicU64::new(0));
         let current = latest.clone();
@@ -224,7 +269,10 @@ impl Worker {
                     }
                     let (id, request) = next;
                     let cancelled = || current.load(Ordering::Relaxed) != id;
-                    if let Some(preview) = compute(&request, &mut highlighter, &cancelled) {
+                    let picker = picker.as_ref();
+                    if let Some(preview) =
+                        compute_with(&request, &mut highlighter, picker, &cancelled)
+                    {
                         done(preview);
                     }
                 }
@@ -259,8 +307,10 @@ mod tests {
         let request = Request {
             path: dir.join(name),
             entry,
+            width: 40,
             height: 5,
             show_hidden: false,
+            viewers: Arc::from([]),
         };
         compute(&request, &mut None, &|| false).unwrap().body
     }
@@ -322,15 +372,17 @@ mod tests {
         }
         let entries = list(tmp.path(), Sort::default()).unwrap().entries;
         let (tx, rx) = mpsc::channel();
-        let worker = Worker::start(move |p| {
+        let worker = Worker::start(None, move |p| {
             let _ = tx.send(p);
         });
         for entry in entries {
             worker.request(Request {
                 path: tmp.path().join(&entry.name),
                 entry,
+                width: 40,
                 height: 5,
                 show_hidden: false,
+                viewers: Arc::from([]),
             });
         }
         let first = rx.recv_timeout(Duration::from_secs(10)).unwrap();

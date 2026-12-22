@@ -163,6 +163,17 @@ fn stat(dir: BorrowedFd<'_>, name: &CStr, flags: AtFlags) -> Option<rustix::fs::
     .ok()
 }
 
+/// One file, as it would appear in its directory. `None` when it is gone.
+pub fn entry(path: &Path) -> Option<Entry> {
+    let name = path.file_name()?;
+    let full = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let found = stat(rustix::fs::CWD, &full, AtFlags::SYMLINK_NOFOLLOW)?;
+    let kind = FileType::from_raw_mode(u32::from(found.stx_mode));
+    let mut entry = read_entry(rustix::fs::CWD, full, kind);
+    entry.name = name.to_os_string();
+    Some(entry)
+}
+
 /// A file whose metadata cannot be read is still listed, with what the
 /// directory says about it.
 fn read_entry(dir: BorrowedFd<'_>, name: CString, listed: FileType) -> Entry {

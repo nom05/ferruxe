@@ -1,6 +1,6 @@
 use std::os::unix::ffi::OsStrExt;
 
-use crate::config::{Icons, Rgb, Theme};
+use crate::config::{IconSet, Icons, Rgb, Theme};
 use crate::fs::{Entry, Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,10 +111,20 @@ fn classify(entry: &Entry) -> (char, char, Class) {
 }
 
 /// The icon, if they are on, and the color of the name.
-pub fn look(entry: &Entry, icons: Icons, theme: &Theme) -> (Option<char>, Rgb) {
+pub fn look(entry: &Entry, icons: Icons, rules: &IconSet, theme: &Theme) -> (Option<char>, Rgb) {
     let (nerd, ascii, class) = classify(entry);
     let icon = match icons {
-        Icons::Nerd => Some(nerd),
+        Icons::Nerd => {
+            // The order of `config::CLASSES`.
+            let kind = match class {
+                Class::Directory => Some(0),
+                Class::Executable => Some(1),
+                Class::Link => Some(3),
+                _ => (entry.kind == Kind::File).then_some(2),
+            };
+            let own = rules.icon(&entry.name, entry.is_dir(), kind);
+            Some(own.unwrap_or(nerd))
+        }
         Icons::Ascii => Some(ascii),
         Icons::None => None,
     };

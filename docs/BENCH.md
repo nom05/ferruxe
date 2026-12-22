@@ -21,6 +21,21 @@ Metas: R-04 menos de 100 ms, R-05 menos de 16 ms (p99), R-06 menos de 50 ms. Se
 cumplen las tres. R-05 mide la copia en marcha: lo que se escribe en los 250 ms
 siguientes a `p` espera a su resultado, a propósito (véase `DECISIONS.md`).
 
+Al acabar la fase 3, con la configuración de fábrica:
+
+```
+R-06 arranque, primer fotograma                      mediana    2.20 ms   p99    7.54 ms
+R-06 arranque, lista visible                         mediana    2.34 ms   p99    7.70 ms
+R-04 abrir 100 000 entradas                          mediana   43.22 ms   p99   55.49 ms
+Tecla j/k con 100 000 entradas                       mediana    0.33 ms   p99    1.25 ms
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.15 ms   p99    0.23 ms
+R-05 tecla mientras se copian 2 GB                   mediana    0.11 ms   p99    0.37 ms
+```
+
+Buscador difuso, 202 040 entradas en `/tmp`, caché caliente (no tiene meta):
+primeros resultados a los 2,5 ms, árbol completo a los 164 ms, cada consulta
+entre 7 y 31 ms, fuera del hilo de la interfaz.
+
 ## Copia (2026-12-22, `scripts/bench.sh`)
 
 Cinco repeticiones más una de calentamiento, alternando quién va primero. «Con

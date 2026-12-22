@@ -57,6 +57,17 @@ pub fn wait_for_key() -> io::Result<()> {
     pressed
 }
 
+/// Pixels of a cell, or a usual size when the terminal does not say.
+pub fn cell_size() -> (u16, u16) {
+    output()
+        .and_then(|out| Ok(rustix::termios::tcgetwinsize(&out)?))
+        .ok()
+        .filter(|s| s.ws_col > 0 && s.ws_row > 0)
+        .map(|s| (s.ws_xpixel / s.ws_col, s.ws_ypixel / s.ws_row))
+        .filter(|&(width, height)| width > 0 && height > 0)
+        .unwrap_or((10, 20))
+}
+
 /// The descriptor that keys come from.
 pub fn input() -> io::Result<OwnedFd> {
     let stdin = io::stdin();

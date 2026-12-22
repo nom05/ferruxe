@@ -2,6 +2,7 @@ use std::process::ExitCode;
 
 use ferruxe::app;
 use ferruxe::cli::{self, Invocation};
+use ferruxe::import;
 
 fn main() -> ExitCode {
     let result = match cli::parse(std::env::args_os().skip(1)) {
@@ -14,6 +15,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Ok(Invocation::Run(options)) => app::run(options),
+        Ok(Invocation::Import(options)) => import::run(&options).map(|()| 0),
         Err(e) => Err(e),
     };
     match result {

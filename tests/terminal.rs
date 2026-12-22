@@ -376,3 +376,69 @@ fn output_in_a_menu_and_commands_in_the_background() {
         s.state()
     );
 }
+
+#[test]
+fn the_fuzzy_finder_searches_in_the_background_and_goes_there() {
+    let mut s = Session::ferruxe(&["--cwd-file", "../cwd"], |dir| {
+        two_files(dir);
+        fs::create_dir(dir.join(".oculto")).unwrap();
+        fs::write(dir.join(".oculto/aguja"), "").unwrap();
+    });
+    s.shows("segundo");
+    s.keys("/");
+    s.shows("BUSCAR");
+    // `<c-h>` shows the hidden files; Enter waits for the answer.
+    s.keys("\x08aguja\r");
+    s.shows("NORMAL");
+    s.keys("ZZ");
+    assert!(s.end().success());
+    s.assert_restored();
+    let cwd = fs::read(s.home.join("cwd")).unwrap();
+    assert_eq!(
+        OsStr::from_bytes(&cwd),
+        s.home.join("d/.oculto").as_os_str()
+    );
+}
+
+#[test]
+fn a_rule_opens_the_file_and_another_previews_it() {
+    let mut s = Session::ferruxe(&[], |dir| {
+        fs::write(dir.join("nota.x"), "contenido\n").unwrap();
+        let config = dir.parent().unwrap().join(".config/ferruxe");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("config.toml"),
+            "[[preview]]\nmatch = [\"*.x\"]\nrun = \"echo VISTA$((6*7))\"\n\
+             [[open]]\nmatch = [\"*.x\"]\nrun = \"!!echo ABIERTO %c\"\n",
+        )
+        .unwrap();
+    });
+    s.shows("VISTA42");
+    s.keys("\r");
+    s.shows("ABIERTO nota.x");
+    s.shows("Pulsa una tecla");
+    s.keys("x");
+    s.wait_for("back", |s| {
+        s.output().matches("\x1b[?1049h").count() == 2 && s.is_raw()
+    });
+    s.keys("ZQ");
+    assert!(s.end().success());
+    s.assert_restored();
+}
+
+#[test]
+fn an_image_reaches_the_terminal_as_graphics() {
+    let mut s = Session::ferruxe(&[], |dir| {
+        image::RgbImage::from_pixel(64, 64, image::Rgb([200, 0, 0]))
+            .save(dir.join("foto.png"))
+            .unwrap();
+        let config = dir.parent().unwrap().join(".config/ferruxe");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("config.toml"), "[ui]\nimages = \"kitty\"\n").unwrap();
+    });
+    // The start of a graphics command of kitty.
+    s.shows("\x1b_G");
+    s.keys("ZQ");
+    assert!(s.end().success());
+    s.assert_restored();
+}

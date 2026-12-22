@@ -22,10 +22,12 @@ use signal_hook::low_level::{emulate_default_handler, pipe};
 
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
-use crate::core::{Effect, JobOrder, Message, Run, Severity, State};
+use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State};
+use crate::find;
 use crate::fs::{Users, Watcher, directory_size, fs_info, list};
 use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
+use crate::open;
 use crate::ops::{Queue, Real, Trash};
 use crate::preview;
 use crate::term::{self, Term};
@@ -128,6 +130,7 @@ struct App {
     screen: Screen,
     mailbox: Mailbox,
     preview: preview::Worker,
+    finder: find::Worker,
     queue: Queue,
     watcher: Watcher,
     config: ConfigWatch,
@@ -201,7 +204,14 @@ pub fn run(options: Options) -> Result<u8, String> {
     let effects = state.start(&dirs, &session, &cwd);
 
     term::install_panic_hook();
+    // Read once: the thread that draws pictures keeps it.
+    let picker = preview::picker(
+        state.config.images,
+        |name| std::env::var(name).ok(),
+        term::cell_size(),
+    );
     let previews = mailbox.clone();
+    let finds = mailbox.clone();
     let changes = mailbox.clone();
     let jobs = mailbox.clone();
     let mut app = App {
@@ -211,7 +221,8 @@ pub fn run(options: Options) -> Result<u8, String> {
             depth: Depth::from_env(),
             zone: TimeZone::system(),
         },
-        preview: preview::Worker::start(move |p| previews.send(Message::Previewed(p))),
+        preview: preview::Worker::start(picker, move |p| previews.send(Message::Previewed(p))),
+        finder: find::Worker::start(move |found| finds.send(Message::Found(found))),
         queue: Queue::start(Arc::new(Real), trash, move |event| {
             jobs.send(Message::Job(event));
         }),
@@ -415,6 +426,8 @@ impl App {
             }),
             Effect::Preview(request) => self.preview.request(request),
             Effect::CancelPreview => self.preview.cancel(),
+            Effect::Find(query) => self.finder.ask(query),
+            Effect::FindStop => self.finder.stop(),
             Effect::Watch(mut dirs) => {
                 dirs.extend(self.config.dirs.iter().cloned());
                 self.watcher.watch(dirs);
@@ -429,9 +442,10 @@ impl App {
                         }
                     }
                 } else {
-                    self.edit(&path);
+                    self.ask_programs(path, Purpose::Open);
                 }
             }
+            Effect::Programs { path, purpose } => self.ask_programs(path, purpose),
             Effect::Edit(path) => self.edit(&path),
             Effect::Page(path) => {
                 let pager = environment("PAGER").unwrap_or_else(|| "less".into());
@@ -525,6 +539,19 @@ impl App {
                     return;
                 }
             }
+        });
+    }
+
+    /// Looking at the file and for the programs may be slow.
+    fn ask_programs(&mut self, path: PathBuf, purpose: Purpose) {
+        let rules = self.state.config.open.clone();
+        self.mailbox.spawn("programs", move |mailbox| {
+            let choices = open::choices(&path, &rules, &open::search_path());
+            mailbox.send(Message::Resolved {
+                path,
+                purpose,
+                choices,
+            });
         });
     }
 

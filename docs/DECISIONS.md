@@ -147,3 +147,81 @@
 - **I-01:** la especificación habla de 5 marcas (`b h t m D`), pero
   `docs/reference/vifmrc` tiene 10. La fase 3 importará las 10
   (`b h t m D r d R p w`), con el visto bueno del usuario.
+
+### Buscador difuso
+
+- **`Ctrl-v`** va al fichero y lo deja marcado, como `t`, y cierra el buscador.
+  Las marcas son de un directorio, así que no se pueden marcar varios
+  resultados de sitios distintos.
+- **`.gitignore`** se aplica dentro de un repositorio de git, como en `rg` y
+  `fd`. `Ctrl-h` quita a la vez todos los filtros: ocultos, `.gitignore` e
+  `.ignore`. Los enlaces no se siguen.
+- **Llegar al resultado:** si el fichero está oculto, el panel pasa a mostrar
+  ocultos; el filtro `=` se quita.
+- **`Ctrl-h`** alterna ocultos en el buscador, así que ahí no borra: para eso
+  está la tecla de borrar.
+- **Límite:** se enseñan los 1000 mejores resultados; el título dice cuántos
+  coinciden y `Ctrl-q` lista esos 1000.
+- La búsqueda sigue la sintaxis de `fzf` (`^`, `$`, `!`, `'`),
+  que trae `nucleo-matcher` (MPL-2.0).
+
+### Apertura y vista previa
+
+- **Qué patrón es cada cosa:** con `/` dentro es un tipo MIME; terminado en `/`
+  es un glob de directorios; el resto, un glob sobre el nombre, sin distinguir
+  mayúsculas. `*[^/]` es «cualquier fichero», como en vifm.
+- **Tipo MIME:** se mira el contenido (`infer`) y la extensión (`mime_guess`);
+  vale cualquiera de los dos.
+- **Programa instalado:** se comprueba la primera palabra de `run`. En
+  `bash -c '…'` eso es `bash`, como en vifm.
+- **`run`** usa las mismas macros que la línea de órdenes, con sus mismas
+  garantías. `!!` al principio espera una tecla, `&` al final o `background =
+  true` lo lanzan aparte, y `%i` también. `name` es opcional y es lo que enseña
+  `:file`.
+- **Sin regla:** texto al editor y lo demás a `xdg-open`, según el contenido.
+- **`:file`** abre un menú con las reglas cuyo programa existe y, al final, la
+  salida por defecto. `gb` usa la primera, en segundo plano.
+- **Visores:** se deja de leer (y se matan) en cuanto llenan la pantalla. Si el
+  programa falta o falla sin escribir nada, se ve la vista previa normal. De
+  los colores ANSI se aplican texto, negrita y cursiva; el fondo se ignora y
+  las demás secuencias se descartan.
+
+### Imágenes
+
+- **No se pregunta al terminal** qué protocolo entiende: la consulta espera
+  hasta 2 s si no hay respuesta y compite con las teclas. Se deduce del entorno:
+  kitty y Ghostty, gráficos de kitty; iTerm2 y WezTerm, el de iTerm2; `foot` y
+  `mlterm`, sixel; el resto, y dentro de `tmux` o `screen`, medios bloques.
+  `[ui] images` (`auto`, `kitty`, `iterm2`, `sixel`, `blocks`, `none`) lo fuerza
+  y se lee al arrancar.
+- **`libchafa` queda fuera** (`ratatui-image` sin sus funciones por defecto).
+- **Límites:** ficheros de hasta 32 MiB y 256 MiB al decodificar; lo demás se
+  describe. Formatos: PNG, JPEG, GIF (primer fotograma), WebP y BMP. SVG se ve
+  como texto.
+- Una regla `[[preview]]` que case con la imagen tiene preferencia.
+
+### Importador
+
+- **Se importan las 10 marcas.** Si una lleva a un fichero, queda su directorio.
+- **`if`:** lo que no se puede saber sin ejecutar no se adivina: se salta el
+  bloque entero y cada línea va al informe. `||` tampoco se evalúa. Se juzga
+  con el entorno y los programas de quien importa.
+- **Atajos equivalentes:** se comparan por lo que hacen. Si la tecla de fábrica
+  ya lo hace, no se escribe; si es otra tecla, se le asignan las de fábrica.
+- **`command`** con un buscador (`term(… fzf …)`) es el buscador propio, y los
+  atajos que lo llaman también.
+- **`fileviewer` y `filetype`** sin macro de fichero reciben `%c` al final,
+  como hace vifm. `%S` pasa a `!!`; `%s` y `%q` se quitan; `FUSE_MOUNT` no se
+  traduce.
+- **`set classify`** se convierte en `[[icon]]` (`match` o `type`, e `icon` de
+  una columna). No hay sufijos ni expresiones regulares.
+- **`--write`** escribe entero o nada, y pregunta antes de sustituir; sin
+  respuesta es que no.
+
+### Ficheros ocultos
+
+- **`[ui] dotfiles`**, si está escrito, manda al arrancar sobre lo que guardó la
+  sesión, como un `set dotfiles` en el `vifmrc`. Sin él se restaura cada panel.
+- Al recargar la configuración solo se aplica si su valor ha cambiado, para que
+  guardar el fichero por otra cosa no deshaga un `za`.
+- **`:set dotfiles`** actúa en el panel activo, como `za`.

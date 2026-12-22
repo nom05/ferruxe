@@ -1,5 +1,6 @@
 //! Draws the state. It never changes it.
 
+mod finder;
 mod icons;
 mod jobs;
 mod lines;
@@ -48,7 +49,12 @@ impl Context<'_> {
 
     /// The icon with the space after it, and the color of the name.
     fn look(&self, entry: &Entry) -> (String, Style) {
-        let (icon, color) = icons::look(entry, self.state.config.icons, self.palette.theme);
+        let (icon, color) = icons::look(
+            entry,
+            self.state.config.icons,
+            &self.state.config.icon_set,
+            self.palette.theme,
+        );
         let icon = icon.map_or(String::new(), |c| format!("{c} "));
         (icon, self.palette.fg(color))
     }
@@ -128,10 +134,23 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
             cursor,
             ..
         } => lines::list(buffer, area, title, lines, *cursor, cx),
+        Mode::Find(find) => {
+            let body = Rect::new(area.x, area.y + 1, area.width, area.height - 3);
+            finder::render(buffer, body, find, cx);
+        }
         Mode::Command(command) => {
             if let Some(completion) = &command.completion {
                 lines::completion(buffer, area, completion, cx);
             }
+        }
+        Mode::Programs {
+            path,
+            choices,
+            cursor,
+        } => {
+            let name = text::display_name(path.file_name().unwrap_or_default());
+            let labels: Vec<String> = choices.iter().map(lines::program).collect();
+            lines::list(buffer, area, &name, &labels, *cursor, cx);
         }
         Mode::Confirm(question) => jobs::question(buffer, area, question, cx),
         Mode::Conflict { conflict, .. } => jobs::conflict(buffer, area, conflict, cx),
@@ -248,8 +267,9 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
         Mode::Normal => ("NORMAL", theme.mode_normal),
         Mode::Visual => ("VISUAL", theme.mode_visual),
         Mode::Filter { .. } => ("FILTRO", theme.mode_search),
-        Mode::Menu(_) | Mode::List { .. } => ("MENÚ", theme.mode_search),
+        Mode::Menu(_) | Mode::List { .. } | Mode::Programs { .. } => ("MENÚ", theme.mode_search),
         Mode::Command(_) => ("ORDEN", theme.mode_search),
+        Mode::Find(_) => ("BUSCAR", theme.mode_search),
         Mode::Rename(_) | Mode::MakeDir { .. } => ("INSERCIÓN", theme.mode_search),
         Mode::Confirm(_) | Mode::Conflict { .. } => ("PREGUNTA", theme.pending),
         Mode::Jobs { .. } | Mode::Errors { .. } => ("OPERACIONES", theme.pending),

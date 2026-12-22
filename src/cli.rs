@@ -11,6 +11,9 @@ Sin directorios recupera la sesión anterior.
   --choose-file <fichero>  escribir ahí el fichero que se abra, y salir
   -h, --help               esta ayuda
   -V, --version            la versión
+
+ferruxe import-vifmrc [ruta] [--write]
+  Traduce un vifmrc. Sin --write solo muestra el resultado y el informe.
 ";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -21,9 +24,18 @@ pub struct Options {
     pub choose_file: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Import {
+    /// The vifmrc; the usual one when not given.
+    pub source: Option<PathBuf>,
+    pub write: bool,
+    pub config: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invocation {
     Run(Options),
+    Import(Import),
     Help,
     Version,
 }
@@ -32,6 +44,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Str
     let mut options = Options::default();
     let mut args = args.into_iter();
     let mut only_dirs = false;
+    let mut write = false;
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy().into_owned();
         if only_dirs || !text.starts_with('-') || text == "-" {
@@ -50,6 +63,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Str
             }
             "-h" | "--help" => return Ok(Invocation::Help),
             "-V" | "--version" => return Ok(Invocation::Version),
+            "--write" => {
+                write = true;
+                continue;
+            }
             "--config" => &mut options.config,
             "--cwd-file" => &mut options.cwd_file,
             "--choose-file" => &mut options.choose_file,
@@ -64,7 +81,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Str
         *slot = Some(PathBuf::from(value));
     }
     if options.dirs.first().is_some_and(|d| d == "import-vifmrc") {
-        return Err("import-vifmrc llega en la fase 3".into());
+        if options.dirs.len() > 2 {
+            return Err("import-vifmrc admite una sola ruta".into());
+        }
+        if options.cwd_file.is_some() || options.choose_file.is_some() {
+            return Err("import-vifmrc solo admite --config y --write".into());
+        }
+        return Ok(Invocation::Import(Import {
+            source: options.dirs.get(1).map(PathBuf::from),
+            write,
+            config: options.config,
+        }));
+    }
+    if write {
+        return Err("--write es de import-vifmrc".into());
     }
     if options.dirs.len() > 2 {
         return Err("como mucho dos directorios".into());

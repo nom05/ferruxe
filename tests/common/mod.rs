@@ -11,6 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use ferruxe::config::{self, Loaded, state as saved};
 use ferruxe::core::{Effect, JobOrder, Message, State};
+use ferruxe::find;
 use ferruxe::fs::{FsInfo, Kind, Users, list};
 use ferruxe::input::parse_keys;
 use ferruxe::ops::{Event, JobView, Queue, Real, Report, Request, Step, Trash};
@@ -126,6 +127,14 @@ impl Harness {
                 Effect::Preview(request) => Message::Previewed(
                     preview::compute(&request, &mut None, &|| false).expect("not cancelled"),
                 ),
+                // Random keys may climb out of the test, and a search from up
+                // there would read everything.
+                Effect::Find(query) => {
+                    if !query.root.starts_with(&self.home) {
+                        continue;
+                    }
+                    Message::Found(find::search(&query))
+                }
                 Effect::Submit { id, title, request } => {
                     if !self.is_inside(&request) {
                         // Random keys may climb out of the test.
@@ -161,7 +170,7 @@ impl Harness {
                     }
                     continue;
                 }
-                Effect::Watch(_) | Effect::CancelPreview => continue,
+                Effect::Watch(_) | Effect::CancelPreview | Effect::FindStop => continue,
                 other => {
                     self.others.push(other);
                     continue;

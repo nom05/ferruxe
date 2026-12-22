@@ -1,5 +1,6 @@
 //! `config.toml`, themes and the saved state.
 
+mod icons;
 mod reader;
 pub mod state;
 mod theme;
@@ -9,6 +10,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::input::Keymap;
+pub use icons::{CLASSES, IconRule, IconSet};
 use reader::Reader;
 pub use theme::{Rgb, Theme};
 
@@ -18,6 +20,19 @@ pub enum View {
     Dual,
     /// Only the active pane; set with `Ctrl-w o`, not from the configuration.
     Single,
+}
+
+/// How images are drawn in the preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Images {
+    /// What the environment says that the terminal knows.
+    Auto,
+    Kitty,
+    Iterm2,
+    Sixel,
+    /// Half blocks, anywhere.
+    Blocks,
+    None,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,9 +57,11 @@ pub enum Column {
     Mtime,
 }
 
-/// `[[open]]` and `[[preview]]` rules. Read and checked now, used in phase 3.
+/// One of the `[[open]]` or `[[preview]]` rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
+    /// What it is called in the menu of `:file`.
+    pub name: Option<String>,
     pub patterns: Vec<String>,
     pub run: String,
     pub background: bool,
@@ -60,6 +77,9 @@ pub struct Config {
     pub icons: Icons,
     pub columns: Vec<Column>,
     pub time_format: String,
+    pub images: Images,
+    /// Whether hidden files are shown. `None` leaves it to the session.
+    pub dotfiles: Option<bool>,
     pub trash: bool,
     pub undo_levels: usize,
     pub timeoutlen: u64,
@@ -71,6 +91,9 @@ pub struct Config {
     pub commands: BTreeMap<String, String>,
     pub open: Vec<Rule>,
     pub preview: Vec<Rule>,
+    pub icon_rules: Vec<IconRule>,
+    /// The same, compiled.
+    pub icon_set: IconSet,
 }
 
 impl Default for Config {
@@ -84,6 +107,8 @@ impl Default for Config {
             icons: Icons::Nerd,
             columns: vec![Column::Name, Column::Size, Column::Perms, Column::Mtime],
             time_format: "%Y/%m/%d %H:%M".into(),
+            images: Images::Auto,
+            dotfiles: None,
             trash: true,
             undo_levels: 100,
             timeoutlen: 500,
@@ -94,6 +119,8 @@ impl Default for Config {
             commands: BTreeMap::new(),
             open: Vec::new(),
             preview: Vec::new(),
+            icon_rules: Vec::new(),
+            icon_set: IconSet::default(),
         }
     }
 }
@@ -282,15 +309,65 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
             }
             "open" => config.open = read_rules(&mut r, key, value),
             "preview" => config.preview = read_rules(&mut r, key, value),
+            "icon" => {
+                config.icon_rules = read_icons(&mut r, key, value);
+                let (set, wrong) = IconSet::new(&config.icon_rules);
+                config.icon_set = set;
+                for message in wrong {
+                    r.error(value.span(), message);
+                }
+            }
             _ => r.unknown(
                 key,
                 &[
-                    "ui", "behavior", "marks", "keys", "commands", "open", "preview",
+                    "ui", "behavior", "marks", "keys", "commands", "open", "preview", "icon",
                 ],
             ),
         }
     }
     (config, r.finish())
+}
+
+fn read_icons<'a>(
+    r: &mut Reader<'a>,
+    key: &reader::Key,
+    value: &reader::Value<'a>,
+) -> Vec<IconRule> {
+    let mut rules = Vec::new();
+    for item in r.array(key, value) {
+        let mut rule = IconRule {
+            patterns: Vec::new(),
+            class: None,
+            icon: String::new(),
+        };
+        for (key, value) in r.expect_table(key, item) {
+            match key.get_ref().as_ref() {
+                "match" => {
+                    for item in r.array(key, value) {
+                        rule.patterns.extend(r.string(key, item));
+                    }
+                }
+                "type" => match r.string(key, value) {
+                    Some(class) if CLASSES.contains(&class.as_str()) => rule.class = Some(class),
+                    _ => r.error(value.span(), "«type» es dir, exe, reg o link"),
+                },
+                "icon" => {
+                    let icon = r.string(key, value).unwrap_or_default();
+                    // The lists keep one column for it.
+                    if icon.chars().count() == 1 && crate::text::width(&icon) == 1 {
+                        rule.icon = icon;
+                    } else {
+                        r.error(value.span(), "el icono es un solo carácter de una columna");
+                    }
+                }
+                _ => r.unknown(key, &["match", "type", "icon"]),
+            }
+        }
+        if !rule.icon.is_empty() && (rule.class.is_some() || !rule.patterns.is_empty()) {
+            rules.push(rule);
+        }
+    }
+    rules
 }
 
 fn read_ui<'a>(
@@ -328,6 +405,20 @@ fn read_ui<'a>(
                 ("none", Number::None),
             ],
         ),
+        "images" => r.choice(
+            &mut config.images,
+            key,
+            value,
+            &[
+                ("auto", Images::Auto),
+                ("kitty", Images::Kitty),
+                ("iterm2", Images::Iterm2),
+                ("sixel", Images::Sixel),
+                ("blocks", Images::Blocks),
+                ("none", Images::None),
+            ],
+        ),
+        "dotfiles" => config.dotfiles = r.boolean(key, value).or(config.dotfiles),
         "scrolloff" => {
             if let Some(n) = r.integer(key, value, 0, 1000) {
                 config.scrolloff = n as usize;
@@ -392,6 +483,8 @@ fn read_ui<'a>(
                 "miller",
                 "number",
                 "scrolloff",
+                "images",
+                "dotfiles",
                 "theme",
                 "icons",
                 "columns",
@@ -431,6 +524,7 @@ fn read_rules<'a>(r: &mut Reader<'a>, key: &reader::Key, value: &reader::Value<'
     let mut rules = Vec::new();
     for item in r.array(key, value) {
         let mut rule = Rule {
+            name: None,
             patterns: Vec::new(),
             run: String::new(),
             background: false,
@@ -445,8 +539,9 @@ fn read_rules<'a>(r: &mut Reader<'a>, key: &reader::Key, value: &reader::Value<'
                         .collect();
                 }
                 "run" => rule.run = r.string(key, value).unwrap_or_default(),
+                "name" => rule.name = r.string(key, value),
                 "background" => rule.background = r.boolean(key, value).unwrap_or(false),
-                _ => r.unknown(key, &["match", "run", "background"]),
+                _ => r.unknown(key, &["match", "run", "background", "name"]),
             }
         }
         if rule.patterns.is_empty() || rule.run.is_empty() {

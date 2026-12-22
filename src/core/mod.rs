@@ -2,6 +2,8 @@
 //! back effects for others to carry out.
 
 mod command;
+mod finder;
+mod launch;
 pub mod layout;
 mod operate;
 mod pane;
@@ -12,15 +14,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::config::state::{self, PaneState, TabState};
-use crate::config::{Config, Diagnostic, Loaded, Theme, View};
+use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, View};
+use crate::find::{Found, Query};
 use crate::fs::{Filter, FsInfo, Kind, Listing, Sort, SortKey, Users};
 use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
     Outcome, Parser, Target,
 };
+use crate::open::Launch;
 use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
 pub use command::{CommandMode, Completion, Run};
+pub use finder::Finder;
 use layout::Layout;
 use operate::{Change, Operation};
 pub use operate::{Held, JobOrder, Question, Rename, UNNAMED, files, shown};
@@ -37,6 +42,14 @@ pub enum Effect {
     FsInfo(PathBuf),
     Preview(Request),
     CancelPreview,
+    /// What the fuzzy finder is asked for.
+    Find(Query),
+    FindStop,
+    /// Which programs can open a file, for `gb` and `:file`.
+    Programs {
+        path: PathBuf,
+        purpose: Purpose,
+    },
     DirSize(PathBuf),
     /// The whole set of directories to watch.
     Watch(Vec<PathBuf>),
@@ -79,6 +92,12 @@ pub enum Message {
         info: FsInfo,
     },
     Previewed(Preview),
+    Found(Found),
+    Resolved {
+        path: PathBuf,
+        purpose: Purpose,
+        choices: Vec<Launch>,
+    },
     DirSize {
         dir: PathBuf,
         result: Result<u64, String>,
@@ -95,6 +114,14 @@ pub enum Message {
         output: crate::input::macros::Output,
         lines: Vec<Vec<u8>>,
     },
+}
+
+/// Why the programs of a file were asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Open,
+    Background,
+    Menu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,6 +203,13 @@ pub enum Mode {
         top: usize,
     },
     Command(CommandMode),
+    Find(Finder),
+    /// The menu of `:file`.
+    Programs {
+        path: PathBuf,
+        choices: Vec<Launch>,
+        cursor: usize,
+    },
     /// A window of lines: marks, messages, the output of a command.
     List {
         title: String,
@@ -236,6 +270,10 @@ pub struct State {
     /// What is left of a command line, and what it waits for.
     script: VecDeque<command::Queued>,
     script_job: Option<u64>,
+    /// What the finder asked to mark once its directory is shown.
+    mark_on_arrival: Option<PathBuf>,
+    /// The `[[preview]]` rules, shared with each request.
+    viewers: Arc<[Rule]>,
 }
 
 impl State {
@@ -281,6 +319,8 @@ impl State {
             search: None,
             script: VecDeque::new(),
             script_job: None,
+            mark_on_arrival: None,
+            viewers: Arc::from([]),
         };
         state.configure(loaded);
         state
@@ -324,6 +364,7 @@ impl State {
             }
             self.tabs.push(tab);
         }
+        self.apply_dotfiles();
         self.finish();
         std::mem::take(&mut self.effects)
     }
@@ -451,6 +492,8 @@ impl State {
             || self.awaited.is_some()
             || !self.script.is_empty()
             || matches!(&self.mode, Mode::Command(m) if m.listing.is_some())
+            || matches!(&self.mode, Mode::Find(f)
+                if self.typeahead.front().is_some_and(|(k, _)| f.must_wait_for(*k)))
             || pane.pending.as_ref().is_some_and(settling)
     }
 
@@ -488,6 +531,8 @@ impl State {
             Mode::Errors { .. } => self.errors_key(key),
             Mode::Command(_) => self.command_key(key),
             Mode::List { .. } => self.list_key(key),
+            Mode::Find(_) => self.finder_key(key),
+            Mode::Programs { .. } => self.programs_key(key),
         }
         self.settle();
         Some(std::mem::take(&mut self.effects))
@@ -917,8 +962,8 @@ impl State {
             Command::QuitSave => self.quit(true),
             Command::QuitDiscard => self.quit(false),
             Command::Suspend => self.effects.push(Effect::Suspend),
-            Command::OpenBackground => self.later(3, "gb"),
-            Command::FuzzyFind => self.later(3, "/"),
+            Command::OpenBackground => self.ask_programs(Purpose::Background),
+            Command::FuzzyFind => self.open_finder(),
             Command::CommandLine => self.open_command_line(count),
             Command::Put | Command::PutMove | Command::LinkAbsolute | Command::LinkRelative => {
                 self.put(command, register);
@@ -1111,6 +1156,12 @@ impl State {
                     }
                 }
             }
+            Message::Found(found) => self.found(found),
+            Message::Resolved {
+                path,
+                purpose,
+                choices,
+            } => self.resolved(path, purpose, choices),
             Message::Previewed(preview) => {
                 // A late answer may be for a file already left behind.
                 if self
@@ -1174,7 +1225,10 @@ impl State {
     }
 
     fn configure(&mut self, loaded: Loaded) {
+        self.viewers = Arc::from(loaded.config.preview.as_slice());
         let changed_view = loaded.config.view != self.config.view;
+        // Saving the file for something else does not undo `za`.
+        let changed_dotfiles = loaded.config.dotfiles != self.config.dotfiles;
         self.config = loaded.config;
         self.theme = loaded.theme;
         self.parser
@@ -1192,6 +1246,9 @@ impl State {
         if changed_view && !self.tabs.is_empty() {
             self.tab_mut().view = self.config.view;
         }
+        if changed_dotfiles {
+            self.apply_dotfiles();
+        }
         if let Some(first) = loaded.diagnostics.first() {
             let more = loaded.diagnostics.len() - 1;
             let mut text = self.describe(first);
@@ -1199,6 +1256,15 @@ impl State {
                 text.push_str(&format!(" (y {more} más)"));
             }
             self.notice = Some((Severity::Error, text));
+        }
+    }
+
+    /// What the configuration says about hidden files, if it does.
+    fn apply_dotfiles(&mut self) {
+        if let Some(shown) = self.config.dotfiles {
+            for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+                pane.update_filter(|p| p.show_hidden = shown);
+            }
         }
     }
 
@@ -1253,6 +1319,13 @@ impl State {
                         let dir = pending.dir.clone();
                         pane.accept(listing, pending);
                         pane.sort = sort;
+                        let here = |p: &mut PathBuf| p.parent() == Some(dir.as_path());
+                        if let Some(path) = self.mark_on_arrival.take_if(here)
+                            && let Some(name) = path.file_name()
+                            && pane.find(name).is_some()
+                        {
+                            pane.marked.insert(name.to_os_string());
+                        }
                         if left && (t, p) == (self.tab, self.current_tab().active) {
                             // What was being done belonged to the old place.
                             if self.is_typing() || matches!(self.mode, Mode::Visual | Mode::Menu(_))
@@ -1407,14 +1480,28 @@ impl State {
 
     fn update_preview(&mut self, layout: &Layout, watch: &mut Vec<PathBuf>) {
         let pane = self.pane();
-        let wanted = layout.preview.and_then(|_| {
-            Some(Request {
-                path: pane.current_path()?,
-                entry: pane.current()?.clone(),
+        let wanted = match &self.mode {
+            // The finder has its own preview, of the chosen result.
+            Mode::Find(finder) => finder.current().map(|hit| Request {
+                path: finder.root.join(&hit.path),
+                entry: hit.entry.clone(),
+                // The right half of the screen, inside its frame.
+                width: (self.size.0 - self.size.0 / 2).saturating_sub(4),
                 height: layout.rows,
-                show_hidden: pane.show_hidden,
-            })
-        });
+                show_hidden: finder.hidden,
+                viewers: self.viewers.clone(),
+            }),
+            _ => layout.preview.and_then(|area| {
+                Some(Request {
+                    path: pane.current_path()?,
+                    entry: pane.current()?.clone(),
+                    width: area.width.saturating_sub(4),
+                    height: layout.rows,
+                    show_hidden: pane.show_hidden,
+                    viewers: self.viewers.clone(),
+                })
+            }),
+        };
         if let Some(request) = wanted.as_ref().filter(|r| r.entry.is_dir()) {
             watch.push(request.path.clone());
         }
@@ -1433,6 +1520,8 @@ impl State {
 
     /// Something ran in the foreground and may have changed anything.
     pub fn returned(&mut self) -> Vec<Effect> {
+        // The terminal may have forgotten the pictures it had.
+        self.previewed = None;
         for (p, _) in self.layout().panes {
             if self.current_tab().panes[p].pending.is_none() {
                 self.refresh(self.tab, p);
@@ -1484,6 +1573,7 @@ impl State {
             Mode::Filter { line } => ("=", line),
             Mode::MakeDir { line } => ("crear directorio: ", line),
             Mode::Command(mode) => (":", &mode.line),
+            Mode::Find(finder) => ("buscar: ", &finder.line),
             _ => return None,
         };
         Some((label, line.before_cursor(), line.after_cursor()))
