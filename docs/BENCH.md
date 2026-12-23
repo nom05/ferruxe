@@ -58,6 +58,21 @@ Buscador difuso, 202 040 entradas en `/tmp`, caché caliente (no tiene meta):
 primeros resultados a los 2,5 ms, árbol completo a los 164 ms, cada consulta
 entre 7 y 31 ms, fuera del hilo de la interfaz.
 
+## Binario estático (2026-12-23, `scripts/bench-ui.py`, caché caliente)
+
+El de la release (musl) frente al normal (glibc), medidos uno detrás del otro.
+Mediana y percentil 99:
+
+| | glibc | musl | Meta |
+| --- | --- | --- | --- |
+| R-06 arranque, lista visible | 2,29 · 13,32 ms | 4,47 · 5,51 ms | 50 ms |
+| R-04 abrir 100 000 entradas | 38,21 · 44,04 ms | 44,68 · 52,51 ms | 100 ms |
+| R-05 copiando 50 000 de 4 KB | 0,14 · 0,45 ms | 0,19 · 0,38 ms | 16 ms |
+| R-05 copiando 2 GB | 0,16 · 1,45 ms | 0,23 · 1,13 ms | 16 ms |
+
+musl es algo más lento, pero se cumplen todas. Sin medir: la copia (R-01 a R-03)
+con musl, y nada en ARM64, porque no hay una máquina.
+
 ## Copia (2026-12-22, `scripts/bench.sh`)
 
 Cinco repeticiones más una de calentamiento, alternando quién va primero. «Con

@@ -404,6 +404,7 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 4. **Ir más allá.** Renombrado en bloque con `$EDITOR` (detectando ciclos y colisiones antes de tocar nada), archivos comprimidos como carpetas de solo lectura y comparación de directorios.
 
 5. **Darlo a conocer.** Traducción a cuatro idiomas, manual, README y licencia (sección 12), en ese orden: el manual documenta los textos definitivos. *Hecha cuando* pasan todas las L y las M.
+6. **Repartirlo.** Binarios en GitHub y paquete para el AUR (sección 13). *Hecha cuando* pasan todas las P, salvo P-04, que espera al AUR.
 
 Las fases 1 a 4 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
@@ -465,3 +466,19 @@ En `docs/manual/es/` y `docs/manual/en/`, en Markdown que se lea bien en GitHub,
 | M-03 | Los ejemplos de `config.toml` del manual y los README se cargan sin errores |
 | M-04 | Los pasos de instalación funcionan desde un clon limpio; desde GitHub, cuando exista el repositorio |
 | M-05 | Las licencias de las dependencias son compatibles con distribuir ferruxe bajo MIT |
+
+## 13. Binarios y paquete
+
+- **Binarios** estáticos (musl) para x86_64 y ARM64, compilados en GitHub, cada uno en una máquina de su arquitectura. Van en un `.tar.gz` con las licencias, el README y el manual.
+- **Release** al subir una etiqueta `vX.Y.Z`. Queda en borrador: la publica el usuario.
+- **AUR:** `packaging/aur/PKGBUILD` compila desde el código de la etiqueta y pasa las pruebas. Lo sube el usuario, con su cuenta, cuando el AUR vuelva a admitir cuentas nuevas; hasta entonces, ni el README ni el manual lo mencionan.
+- Las etiquetas, los commits y las subidas los hace o los autoriza el usuario.
+
+| Id | Criterio |
+| --- | --- |
+| P-01 | `Cargo.toml` y `PKGBUILD` dicen la misma versión, y la release se compila con la versión de Rust que anuncia el README |
+| P-02 | Los avisos incluyen la licencia de cada dependencia, de las sintaxis y temas, y de musl |
+| P-03 | Cada binario es estático, arranca en su arquitectura y dice su versión |
+| P-04 | El paquete se compila con `makepkg`, pasa las pruebas y `namcap` no encuentra errores |
+| P-05 | Una etiqueta que no coincide con la versión no crea ninguna release |
+| P-06 | R-04 y R-06 siguen dentro de su meta con el binario estático, medidos |

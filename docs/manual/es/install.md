@@ -3,10 +3,26 @@
 ## Qué necesitas
 
 - Linux.
-- Rust 1.97 o posterior, con `cargo`. Se instala desde [rustup.rs](https://rustup.rs).
+- Para compilarlo, Rust 1.97 o posterior, con `cargo`. Se instala desde
+  [rustup.rs](https://rustup.rs).
 - Una terminal con colores. Mejor con color verdadero.
 - Una fuente [Nerd Font](https://www.nerdfonts.com) para los iconos. Sin ella,
   usa los iconos de texto que se explican abajo.
+
+## Binarios
+
+Cada [release](https://github.com/nom05/ferruxe/releases) tiene uno para x86_64 y otro
+para ARM64 (`aarch64`). Son estáticos: funcionan en cualquier distribución.
+Descarga el tuyo y `SHA256SUMS`, y en ese directorio:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+tar xf ferruxe-*-linux-musl.tar.gz
+install -Dm755 ferruxe-*-linux-musl/ferruxe ~/.local/bin/ferruxe
+```
+
+`~/.local/bin` tiene que estar en tu `PATH`. Las licencias de lo que incluye el
+binario van a su lado, en `THIRD-PARTY.txt` y `RUST-LIBRARY.html`.
 
 ## Desde GitHub
 

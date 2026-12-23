@@ -18,7 +18,8 @@ Vim. Copia deprisa sin arriesgar tus ficheros, y casi todo se puede deshacer.
 
 ## Instalación
 
-Necesitas Linux y [Rust](https://rustup.rs) 1.97 o posterior:
+Necesitas Linux. Descarga el [binario](https://github.com/nom05/ferruxe/releases)
+para x86_64 o ARM64, o compílalo con [Rust](https://rustup.rs) 1.97 o posterior:
 
 ```sh
 cargo install --git https://github.com/nom05/ferruxe --locked

@@ -18,7 +18,8 @@ files, and almost everything can be undone.
 
 ## Installation
 
-You need Linux and [Rust](https://rustup.rs) 1.97 or later:
+You need Linux. Download the [binary](https://github.com/nom05/ferruxe/releases) for
+x86_64 or ARM64, or build it with [Rust](https://rustup.rs) 1.97 or later:
 
 ```sh
 cargo install --git https://github.com/nom05/ferruxe --locked

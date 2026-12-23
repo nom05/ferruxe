@@ -18,7 +18,8 @@ Vim. Il copie vite sans mettre vos fichiers en danger, et presque tout s'annule.
 
 ## Installation
 
-Il faut Linux et [Rust](https://rustup.rs) 1.97 ou plus récent :
+Il faut Linux. Téléchargez le [binaire](https://github.com/nom05/ferruxe/releases)
+pour x86_64 ou ARM64, ou compilez-le avec [Rust](https://rustup.rs) 1.97 ou plus récent :
 
 ```sh
 cargo install --git https://github.com/nom05/ferruxe --locked

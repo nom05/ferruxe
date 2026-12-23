@@ -14,6 +14,8 @@ Gestor de ficheros TUI con la gramática de vifm. `docs/SPEC.md` manda.
 - Medir la copia: `scripts/bench.sh r01` (o `r02`, `r03`, `vifm`, `threads`), de una en una
 - La prueba de macros es aleatoria: una pasada no basta tras tocar
   `input::macros`; repítela cientos de veces
+- Empaquetar: `scripts/package.sh x86_64-unknown-linux-musl`; versiones y avisos:
+  `cargo test --test release`. Al cambiar de versión, también `packaging/aur/PKGBUILD`
 - Motor: `cargo test --test ops`; las que montan discos, con `-- --ignored`
 
 ## Reglas

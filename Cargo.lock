@@ -697,6 +697,7 @@ dependencies = [
  "rustix 1.1.7",
  "ruzstd",
  "serde",
+ "serde_json",
  "signal-hook 0.4.6",
  "syntect",
  "tar",

@@ -322,3 +322,18 @@ desaparece al expandirse podía esconder una opción o un programa. Ahora:
   es MPL-2.0: basta con no cambiar sus ficheros o publicar los cambios. Si algún
   día se reparten binarios, habrá que adjuntar los avisos de las dependencias y de
   las sintaxis de `two-face`; instalando desde el código no hace falta.
+
+## Fase 6: binarios y paquete
+
+- **Binarios estáticos con musl:** uno por arquitectura vale para cualquier
+  distribución. Es algo más lento que con glibc, pero cumple las metas (`BENCH.md`).
+- **Sin compilación cruzada:** GitHub tiene máquinas ARM64, y así las pruebas también
+  se ejecutan allí.
+- **`examples/notices.rs`** escribe `THIRD-PARTY.txt` con los textos que trae cada
+  dependencia. Las que no traen el suyo son todas MIT; se pone el texto normal con
+  sus autores, y si algún día una no es MIT, falla. La biblioteca de Rust va aparte,
+  en `RUST-LIBRARY.html`.
+- **`self_cell`** es Apache-2.0 o GPL-2.0, a elegir: se usa con Apache-2.0.
+- **La release queda en borrador**, para mirarla antes de que la vea nadie.
+- **La suma del `PKGBUILD` son ceros** hasta que exista la etiqueta: así `makepkg`
+  falla en vez de aceptar cualquier cosa, como haría con `SKIP`.

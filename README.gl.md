@@ -18,7 +18,8 @@ os teus ficheiros, e case todo se pode desfacer.
 
 ## Instalación
 
-Precisas Linux e [Rust](https://rustup.rs) 1.97 ou posterior:
+Precisas Linux. Descarga o [binario](https://github.com/nom05/ferruxe/releases)
+para x86_64 ou ARM64, ou compílao con [Rust](https://rustup.rs) 1.97 ou posterior:
 
 ```sh
 cargo install --git https://github.com/nom05/ferruxe --locked

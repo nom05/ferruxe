@@ -64,7 +64,11 @@ impl Session {
         )
         .unwrap();
         let end = || slave.try_clone().unwrap();
-        let child = Command::new(program)
+        // With its own controlling terminal. With the one of whoever runs the
+        // tests, the program would take its size from there.
+        let child = Command::new("setsid")
+            .arg("--ctty")
+            .arg(program)
             .args(args)
             .current_dir(home.join("d"))
             .env_clear()
@@ -475,6 +479,8 @@ fn many_files_are_renamed_with_the_editor() {
     s.keys("Vjcw");
     let read = |name: &str| fs::read_to_string(s.home.join("d").join(name)).unwrap_or_default();
     s.wait_for("the swap", |_| read("a") == "era b" && read("b") == "era a");
+    // Until it says so the work is under way, and leaving would ask first.
+    s.shows("renombrados");
     let pid = s.child.id();
     s.keys("ZQ");
     assert!(s.end().success());
