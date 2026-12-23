@@ -8,7 +8,11 @@ use std::process::Command;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn cargo(args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO")).args(args).output().unwrap();
+    let out = Command::new(env!("CARGO"))
+        .args(args)
+        .env("CARGO_TERM_COLOR", "never")
+        .output()
+        .unwrap();
     let errors = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{args:?}: {errors}");
     String::from_utf8(out.stdout).unwrap()

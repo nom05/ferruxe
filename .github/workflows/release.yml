@@ -17,6 +17,8 @@ env:
 jobs:
   build:
     strategy:
+      # Que el fallo de una no esconda el resultado de la otra.
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
@@ -39,7 +41,7 @@ jobs:
           --component rustfmt,clippy --target "$TARGET"
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - run: scripts/package.sh "$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -250,6 +250,7 @@ fn m05_the_licenses_of_the_dependencies_are_compatible() {
     let out = Command::new(env!("CARGO"))
         .args(["tree", "--offline", "--locked", "-e", "normal,build"])
         .args(["--prefix", "none", "--format", "{p}|{l}"])
+        .env("CARGO_TERM_COLOR", "never")
         .output()
         .unwrap();
     assert!(
