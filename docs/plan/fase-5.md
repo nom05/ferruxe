@@ -36,9 +36,8 @@ El nombre de cada prueba empieza por el identificador.
 | L-04 | `tests/i18n.rs`; también comprueba que todo mensaje usado existe y que no sobra ninguno |
 | L-07 | `docs/BENCH.md` |
 | M-01, M-02, M-03 | `tests/manual.rs`; los ejemplos de la línea de órdenes también se ejecutan |
-| M-04 | A mano: `cargo install --git` desde un repositorio recién creado con estos ficheros |
+| M-04 | A mano: `cargo install --git` desde un repositorio recién creado con estos ficheros y, el 2026-12-23, desde `github.com/nom05/ferruxe` |
 | M-05 | `tests/manual.rs`, con las licencias que declara cada dependencia |
 
-Sin probar: la instalación desde GitHub, que aún no existe, y que un hablante
-nativo dé por bueno el francés. El galego está pendiente de la revisión del
-usuario.
+El usuario ha revisado el galego (`locales/gl.ftl` y `README.gl.md`) y lo da por
+bueno, sin cambios. Pendiente: que un hablante nativo revise el francés.
