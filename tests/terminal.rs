@@ -216,8 +216,7 @@ fn sigterm_restores_the_terminal() {
 
 #[test]
 fn a_panic_restores_the_terminal_before_its_message() {
-    let program = std::env::current_exe().unwrap();
-    let program = program.ancestors().nth(2).unwrap().join("examples/panic");
+    let program = Path::new(env!("CARGO_BIN_EXE_ferruxe")).with_file_name("examples/panic");
     let mut s = Session::start(&program, &[], |_| {});
     assert_eq!(s.end().code(), Some(101));
     s.assert_restored();

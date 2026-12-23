@@ -16,12 +16,18 @@ optdepends=('ttf-nerd-fonts-symbols: icons'
             'xsel: clipboard on X11, instead of xclip')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # Not known until the tag exists: updpkgsums writes it.
-sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+sha256sums=('d5c6d6322376a391ddd4d6d6d967479b74f580209288fa0057b9d47d954acde7')
 
 prepare() {
   cd "$pkgname-$pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc --print host-tuple)"
+
+  # Since Rust 1.100 the tests are built in another directory, and those of 0.1.0
+  # look for their helpers from there. Fixed upstream: remove it in the next version.
+  sed -i -e '/let program = std::env::current_exe().unwrap();/d' \
+    -e 's|program.ancestors().nth(2).unwrap().join("examples/\([a-z]*\)")|Path::new(env!("CARGO_BIN_EXE_ferruxe")).with_file_name("examples/\1")|' \
+    tests/ops.rs tests/terminal.rs
 }
 
 build() {

@@ -353,8 +353,7 @@ fn c02_killing_the_copy_leaves_nothing_under_the_final_name() {
     fs::write(&from, vec![1; 20 << 20]).unwrap();
     let tree = place.dir("a/arbol");
     fs::write(tree.join("f"), vec![2; 20 << 20]).unwrap();
-    let program = std::env::current_exe().unwrap();
-    let program = program.ancestors().nth(2).unwrap().join("examples/copy");
+    let program = Path::new(env!("CARGO_BIN_EXE_ferruxe")).with_file_name("examples/copy");
     for (source, name) in [(&from, "grande"), (&tree, "arbol")] {
         for mode in ["--threads", "--move"] {
             let to = place.far(&format!("b{mode}{name}"));
@@ -508,8 +507,7 @@ fn c04_c10_with_a_real_small_disk() {
     let from = place.dir("a");
     fs::write(from.join("grande"), vec![1; 5 << 20]).unwrap();
     fs::write(from.join("ultimo"), "cabe").unwrap();
-    let program = std::env::current_exe().unwrap();
-    let program = program.ancestors().nth(2).unwrap().join("examples/copy");
+    let program = Path::new(env!("CARGO_BIN_EXE_ferruxe")).with_file_name("examples/copy");
     let script = r#"
         set -e
         mkdir disco && mount -t tmpfs -o size=2m tmpfs disco

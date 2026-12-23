@@ -1,2 +1,5 @@
 /target
 *.snap.new
+# Lo que dejan makepkg y aurutils.
+/packaging/aur/*
+!/packaging/aur/PKGBUILD
