@@ -34,6 +34,7 @@ The rest goes to the report.
 | --- | --- |
 | `/` is the fuzzy finder; `:search` searches the list | `/` searches the list |
 | `<c-u>` swaps the panes | Goes up half a page |
+| `:!`, `s` and `,t` are off by default: [`shell = true`](command-line.md#shell-commands) | On |
 | `:!` always uses `/bin/sh` | Uses your shell |
 | Macros need no quotes, and some are refused | Pastes them into the command |
 | `<cr>` enters archives | Depends on your rules |

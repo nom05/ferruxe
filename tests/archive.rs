@@ -61,7 +61,9 @@ fn zipped(path: &Path) {
 
 /// A home with `d/a.tar.gz` and an empty `d/out`.
 fn harness() -> Harness {
-    Harness::new((120, 40), "", |home| {
+    // With the shell on, so that the archive is what refuses `:!` and `s`.
+    let config = "[behavior]\nshell = true\n";
+    Harness::new((120, 40), config, |home| {
         fs::create_dir_all(home.join("d/out")).unwrap();
         fs::write(home.join("d/a.tar.gz"), gzip(&usual())).unwrap();
         home.join("d")

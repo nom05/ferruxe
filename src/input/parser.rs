@@ -153,7 +153,8 @@ impl Parser {
         }
     }
 
-    pub fn continuations(&self) -> Vec<(String, Text)> {
+    /// What can follow, without the commands that are not `offered`.
+    pub fn continuations(&self, offered: impl Fn(Command) -> bool) -> Vec<(String, Text)> {
         let mut out = Vec::new();
         match self.awaiting {
             Some(Awaiting::Register) => {
@@ -176,6 +177,9 @@ impl Parser {
         if let Some(prefix) = self.lookup_keys() {
             let skip = prefix.len();
             for (keys, binding) in self.map().continuations(&prefix) {
+                if matches!(binding.kind, BindingKind::Command(c) if !offered(c)) {
+                    continue;
+                }
                 out.push((keys_to_string(&keys[skip..]), binding.description.clone()));
             }
         }
@@ -622,11 +626,11 @@ mod tests {
         normal.bind_user("gx", "5j").unwrap();
         let mut parser = Parser::new(normal, Keymap::factory_visual());
         run(&mut parser, "g");
-        let hints = parser.continuations();
+        let hints = parser.continuations(|_| true);
         assert!(hints.contains(&("g".into(), "key-first-n".into())));
         assert!(hints.contains(&("x".into(), Text::raw("5j"))));
         run(&mut parser, "<esc>y");
-        let hints = parser.continuations();
+        let hints = parser.continuations(|_| true);
         for key in ["y", "f", "d", "j", "gg", "'"] {
             assert!(hints.iter().any(|(k, _)| k == key), "{key}");
         }

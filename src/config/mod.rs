@@ -88,6 +88,8 @@ pub struct Config {
     pub archives: bool,
     pub undo_levels: usize,
     pub timeoutlen: u64,
+    /// Whether what is typed may reach a shell, and one may be opened.
+    pub shell: bool,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -119,6 +121,7 @@ impl Default for Config {
             archives: true,
             undo_levels: 100,
             timeoutlen: 500,
+            shell: false,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -533,6 +536,11 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
                 config.archives = b;
             }
         }
+        "shell" => {
+            if let Some(b) = r.boolean(key, value) {
+                config.shell = b;
+            }
+        }
         "editor" => {
             if let Some(s) = r.string(key, value) {
                 config.editor = Some(s).filter(|s| !s.trim().is_empty());
@@ -540,7 +548,14 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
         }
         _ => r.unknown(
             key,
-            &["trash", "undo_levels", "timeoutlen", "editor", "archives"],
+            &[
+                "trash",
+                "undo_levels",
+                "timeoutlen",
+                "editor",
+                "archives",
+                "shell",
+            ],
         ),
     }
 }

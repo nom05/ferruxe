@@ -496,6 +496,8 @@ ex-no-number = a number is missing in the range
 ex-ambiguous = “{ $text }” may be several commands
 ex-no-command = the command is missing
 ex-no-shell-command = the command is missing after !
+shell-off = Shell commands are off. To use them, set shell = true in [behavior] (,c opens the configuration)
+macro-typed = what you typed after the command would end up as code: to use %a like this, set shell = true in [behavior]
 ex-trailing-backslash = there is a stray backslash at the end
 ex-open-quote = a quote is not closed
 key-unknown = unknown key “{ $text }”
@@ -688,6 +690,7 @@ import-in-false-if = it is in a branch of an “if” that does not hold on this
 import-key-no-action = what the shortcut does is missing
 import-key-unknown = ferruxe does not know that key
 import-key-same = the same shortcut by default
+import-shell-off = it opens a shell, which is off by default: to use it, set shell = true in [behavior]
 import-key-command = ferruxe does not understand that command
 import-key-keys = ferruxe does not know one of those keys
 import-command-empty = the command has no definition

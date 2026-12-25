@@ -147,6 +147,35 @@ impl Reader<'_> {
         }
     }
 
+    /// Says how to allow a binding that opens a shell, which ferruxe does
+    /// not do unless the user asks for it.
+    pub(super) fn opens_a_shell(&mut self, rest: &str) {
+        let Some((_, rhs)) = rest.split_once([' ', '\t']) else {
+            return;
+        };
+        let rhs = rhs.trim();
+        let opens = |c| matches!(c, Command::Shell | Command::Terminal);
+        let keys = parse_keys(rhs).ok();
+        let by_keys = keys.and_then(|k| {
+            let map = Keymap::factory_normal();
+            map.get(&k).map(|b| b.kind.clone())
+        });
+        let by_line = normalized(rhs).strip_prefix(':').is_some_and(|line| {
+            let line = line.strip_suffix("<cr>").unwrap_or(line);
+            ex::parse(line, &[]).is_ok_and(|statements| {
+                statements
+                    .iter()
+                    .any(|s| matches!(s, ex::Statement::Builtin(l) if l.name == "shell"))
+            })
+        });
+        if equivalent(rhs).is_some_and(opens)
+            || matches!(by_keys, Some(BindingKind::Command(c)) if opens(c))
+            || by_line
+        {
+            self.note(Kind::Changed, "import-shell-off");
+        }
+    }
+
     pub(super) fn user_command(&mut self, rest: &str, bang: bool) {
         let Some((name, definition)) = rest.split_once([' ', '\t']) else {
             self.missing("import-command-empty");
@@ -203,6 +232,7 @@ pub(super) fn check_macros(script: &str) -> Result<(), Text> {
         other_current: Some("g".into()),
         other_selection: vec!["g".into()],
         args: "a".into(),
+        args_are_data: false,
     };
     macros::shell(script, &context).map(|_| ())
 }

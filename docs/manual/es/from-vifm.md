@@ -34,6 +34,7 @@ informe.
 | --- | --- |
 | `/` es el buscador difuso; `:search` busca en la lista | `/` busca en la lista |
 | `<c-u>` intercambia los paneles | Sube media página |
+| `:!`, `s` y `,t` vienen desactivados: [`shell = true`](command-line.md#órdenes-de-shell) | Activos |
 | `:!` usa siempre `/bin/sh` | Usa tu shell |
 | Las macros no necesitan comillas, y algunas se rechazan | Las pega en la orden |
 | `<cr>` entra en los archivos comprimidos | Depende de tus reglas |

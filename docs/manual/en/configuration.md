@@ -44,6 +44,7 @@ dotfiles = true
 | `undo_levels` | `100` | How many operations can be undone |
 | `timeoutlen` | `500` | Milliseconds to wait if a command can go on |
 | `editor` | not set | The editor. Without it, `$VISUAL`, `$EDITOR` or `vi` |
+| `shell` | `false` | Whether [shell commands](command-line.md#shell-commands) can be typed and a shell opened |
 
 ```toml
 [behavior]

@@ -337,3 +337,23 @@ desaparece al expandirse podía esconder una opción o un programa. Ahora:
 - **La release queda en borrador**, para mirarla antes de que la vea nadie.
 - **La suma del `PKGBUILD` son ceros** hasta que exista la etiqueta: así `makepkg`
   falla en vez de aceptar cualquier cosa, como haría con `SKIP`.
+
+## Órdenes de shell desactivadas por defecto
+
+Antes de la fase 7. La especificación está en las secciones 8 y 9.
+
+- **Qué es «tecleado»:** una línea es de la configuración solo si todas sus teclas,
+  con el `<cr>`, salen de un atajo. Una tecla del usuario, el historial o el
+  autocompletado la convierten en tecleada, aunque lo pida un atajo: traen texto
+  que la configuración no dice.
+- **Los argumentos de un atajo** (`":paquete x y<cr>"`) son del usuario pero
+  escritos en su configuración: siguen siendo código, como antes.
+- **`%a` como datos**, como los nombres de `%f`: lo que empieza por `-` llega como
+  `./-…`. Con `shell = false` no se pueden teclear opciones; van en la definición.
+- **`%a` se rechaza también** donde los nombres no: como programa, detrás de
+  `sudo`, `doas`, `nice`, `setsid`, `stdbuf` o `xargs`, y pegado a `-` o `+` en un
+  shell o un editor (`vim "+grep %a"` ejecuta como shell lo tecleado). Si solo
+  estorba lo tecleado, el aviso dice que se pone `shell = true`.
+- **Límite:** lo que interpreta sus argumentos por su cuenta (`awk`, `make`, un
+  lanzador no listado o con sus propios argumentos, como `sudo -u otro`).
+- **`:help` sigue listando `:shell`;** el autocompletado y la ayuda de teclas, no.

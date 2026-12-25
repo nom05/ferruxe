@@ -128,8 +128,8 @@ With several files selected or marked, your editor opens. This is explained in
 | `<f5>`, `<f6>` | Copy or move to the other pane |
 | `<f7>` | Create a directory |
 | `<f8>` | Send to the trash |
-| `s` | Shell in this directory |
-| `,t` | New terminal. Uses the `$TERMINAL` variable |
+| `s` | Shell in this directory. Only with [`shell = true`](command-line.md#shell-commands) |
+| `,t` | New terminal. Uses the `$TERMINAL` variable. Only with [`shell = true`](command-line.md#shell-commands) |
 | `,c` | Edit the configuration |
 | `<c-z>` | Suspend |
 | `ZZ`, `ZQ` | Quit saving the session or without saving it |

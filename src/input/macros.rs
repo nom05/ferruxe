@@ -4,6 +4,7 @@
 //! rules are misjudged the worst that can happen is a name split in two.
 //! Places where a shell evaluates the value of a variable again are refused.
 
+use super::ex;
 use crate::i18n::Text;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -19,6 +20,8 @@ pub struct Context {
     pub other_current: Option<OsString>,
     pub other_selection: Vec<OsString>,
     pub args: String,
+    /// `%a` is words for a program, as the names of `%f`, and never code.
+    pub args_are_data: bool,
 }
 
 /// What to do with what the command prints.
@@ -47,6 +50,8 @@ const INTERPRETERS: [&str; 10] = [
 ];
 /// Programs that hand their arguments to a shell, often far from here.
 const EVALUATORS: [&str; 6] = ["ssh", "su", "watch", "parallel", "tmux", "trap"];
+/// Programs that run the program named after them: typed words may not be it.
+const LAUNCHERS: [&str; 6] = ["sudo", "doas", "nice", "setsid", "stdbuf", "xargs"];
 
 enum Token {
     Files(Vec<OsString>),
@@ -92,15 +97,18 @@ fn read_macro(rest: &[char], context: &Context, quoting: bool) -> Result<(Token,
         used += 2;
     }
     if quoting {
-        for value in &mut values {
-            if value.as_bytes().starts_with(b"-") {
-                let mut safe = OsString::from("./");
-                safe.push(&*value);
-                *value = safe;
-            }
-        }
+        values.iter_mut().for_each(not_an_option);
     }
     Ok((Token::Files(values), used))
+}
+
+/// A value that looks like an option goes as a path, as in vifm.
+fn not_an_option(value: &mut OsString) {
+    if value.as_bytes().starts_with(b"-") {
+        let mut safe = OsString::from("./");
+        safe.push(&*value);
+        *value = safe;
+    }
 }
 
 fn modify(value: &OsStr, modifier: char, dir: &Path) -> OsString {
@@ -212,7 +220,12 @@ struct Scanner<'a> {
 
 /// What a script calls for itself when it has a macro of files.
 pub fn shell(template: &str, context: &Context) -> Result<Expanded, Text> {
-    let template = &with_args(template, &context.args);
+    let template = &if context.args_are_data {
+        // It stays, and each word is expanded where it is.
+        template.to_string()
+    } else {
+        with_args(template, &context.args)
+    };
     let mut env = Vec::new();
     let Scanned {
         script,
@@ -291,8 +304,9 @@ const SPLIT: &str = "$(";
 
 /// Words that go before the program that a command runs.
 fn goes_before(word: &str) -> bool {
-    const BEFORE: [&str; 12] = [
-        "{", "!", "if", "then", "else", "do", "while", "exec", "command", "nohup", "env", "time",
+    const BEFORE: [&str; 14] = [
+        "{", "!", "if", "then", "elif", "else", "do", "while", "until", "exec", "command", "nohup",
+        "env", "time",
     ];
     BEFORE.contains(&word)
         || word.starts_with('-')
@@ -318,6 +332,13 @@ fn bare(word: &str) -> String {
         }
     }
     out
+}
+
+/// Whether the word so far is `name=`, what follows being the value.
+fn assigns(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    })
 }
 
 /// The name of the program that a word would run.
@@ -838,6 +859,31 @@ impl Scanner<'_> {
         Ok(())
     }
 
+    /// Whether the word being read is, or is part of, what the shell runs.
+    fn at_program(&self) -> bool {
+        !self.redirect
+            && !assigns(&self.word)
+            && self.words.iter().all(|w| {
+                goes_before(&w.0) || may_vanish(w) || LAUNCHERS.contains(&program(&w.0).as_str())
+            })
+    }
+
+    /// What was typed after the command, as values of their own.
+    fn typed_words(&self) -> Result<Vec<OsString>, Text> {
+        // Glued to `-` or `+`, it says which flag or command of a shell or
+        // an editor it is, as in `vim "+grep %a"`.
+        let glued = is_option(&self.word)
+            && !bare(&self.word).starts_with("--")
+            && (self.runs(&SHELLS) || self.runs(&INTERPRETERS));
+        if glued || self.at_program() {
+            return Err("macro-as-program".into());
+        }
+        let words = ex::arguments(&self.context.args)?;
+        let mut values: Vec<OsString> = words.into_iter().map(OsString::from).collect();
+        values.iter_mut().for_each(not_an_option);
+        Ok(values)
+    }
+
     /// The macro at the cursor, which is on its `%`. In single quotes the
     /// caller has closed them.
     fn expand(&mut self) -> Result<(), Text> {
@@ -854,6 +900,7 @@ impl Scanner<'_> {
                 self.at += 2;
                 return Ok(());
             }
+            Token::Args if self.context.args_are_data => self.typed_words()?,
             // Already in its place.
             Token::Args => return Err(Text::new("macro-unknown").with("c", 'a')),
             Token::Files(values) => values,

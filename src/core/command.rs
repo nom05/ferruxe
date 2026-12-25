@@ -33,10 +33,30 @@ pub struct Run {
     pub output: Output,
 }
 
+/// Who wrote an order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Origin {
+    /// The user, now or earlier.
+    Typed,
+    /// The configuration.
+    Config,
+}
+
+/// What an order asks of a shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reach {
+    /// An interactive shell or a new terminal.
+    Open,
+    /// A command, written by whom.
+    Script(Origin),
+}
+
 /// The command line while it is being typed.
 #[derive(Debug, Clone, Default)]
 pub struct CommandMode {
     pub line: LineEdit,
+    /// Something in the line does not come from the keys of a binding.
+    typed: bool,
     /// What had been typed, and where in the history it has gone.
     recall: Option<(String, usize)>,
     pub completion: Option<Completion>,
@@ -66,6 +86,11 @@ pub(super) struct Partial {
 #[derive(Debug, Clone)]
 pub(super) struct Queued {
     statement: Statement,
+    /// Who wrote what the statement carries: its script or its arguments.
+    origin: Origin,
+    /// What `%a` stands for in a shell command of a definition, if not yet
+    /// put in its place.
+    args: Option<String>,
     depth: usize,
 }
 
@@ -115,6 +140,12 @@ fn pattern(text: &str) -> Result<Regex, Text> {
     smartcase(&out)
 }
 
+/// Whether a definition of the configuration is made of our commands.
+fn is_ours(definition: &str) -> bool {
+    let first = definition.split_whitespace().next().unwrap_or_default();
+    definition.starts_with(':') || COMMANDS.iter().any(|(command, ..)| *command == first)
+}
+
 /// Replaces `%a`, leaving `%%` alone.
 fn substitute_args(text: &str, args: &str) -> String {
     let mut out = String::new();
@@ -150,6 +181,11 @@ fn escape(word: &str) -> String {
 }
 
 impl State {
+    /// The one place that decides what may reach a shell.
+    pub(super) fn may(&self, reach: Reach) -> bool {
+        self.config.shell || reach == Reach::Script(Origin::Config)
+    }
+
     // --- Editing ---------------------------------------------------------
 
     pub(super) fn open_command_line(&mut self, count: Option<usize>) {
@@ -168,10 +204,17 @@ impl State {
         });
     }
 
-    pub(super) fn command_key(&mut self, key: Key) {
+    /// `replayed` is true for the keys of a binding.
+    pub(super) fn command_key(&mut self, key: Key, replayed: bool) {
         let Mode::Command(mode) = &mut self.mode else {
             return;
         };
+        // The history and the completion bring text of their own.
+        let brought = matches!(
+            (key.code, key.ctrl),
+            (KeyCode::Up | KeyCode::Down | KeyCode::Tab, _) | (KeyCode::Char('p' | 'n'), true)
+        );
+        mode.typed |= !replayed || brought;
         match (key.code, key.ctrl) {
             (KeyCode::Up, _) | (KeyCode::Char('p'), true) => return self.recall(true),
             (KeyCode::Down, _) | (KeyCode::Char('n'), true) => return self.recall(false),
@@ -185,6 +228,11 @@ impl State {
             LineOutcome::Cancel => self.mode = Mode::Normal,
             LineOutcome::Accept => {
                 let text = mode.line.text().to_string();
+                let origin = if mode.typed {
+                    Origin::Typed
+                } else {
+                    Origin::Config
+                };
                 self.mode = Mode::Normal;
                 if !text.trim().is_empty() {
                     self.commands.retain(|old| old != &text);
@@ -192,7 +240,7 @@ impl State {
                     let extra = self.commands.len().saturating_sub(HISTORY);
                     self.commands.drain(..extra);
                 }
-                self.execute(&text);
+                self.execute(&text, origin);
             }
             LineOutcome::Moved | LineOutcome::Ignored => {}
         }
@@ -261,8 +309,10 @@ impl State {
             let (head, word) = text.split_at(name_at);
             let catalog = self.lang.catalog();
             let mine = self.config.commands.iter();
+            let shell = self.may(Reach::Open);
             let choices = COMMANDS
                 .iter()
+                .filter(|(name, ..)| shell || *name != "shell")
                 .map(|(name, _, what)| (name.to_string(), catalog.get(what)))
                 .chain(mine.map(|(name, what)| (name.clone(), what.clone())))
                 .filter(|(name, _)| name.starts_with(word))
@@ -381,13 +431,33 @@ impl State {
         self.config.commands.keys().map(String::as_str).collect()
     }
 
-    pub(super) fn execute(&mut self, line: &str) {
+    /// Whether the line asks for a shell that it may not have. Nothing of
+    /// such a line runs, so the commands of the configuration are looked into.
+    fn forbidden(&self, statements: &[Statement], origin: Origin, depth: usize) -> bool {
+        statements.iter().any(|statement| match statement {
+            Statement::Shell { .. } => !self.may(Reach::Script(origin)),
+            Statement::Builtin(line) => line.name == "shell" && !self.may(Reach::Open),
+            Statement::User { name, .. } if depth < DEPTH => self
+                .config
+                .commands
+                .get(name)
+                .filter(|definition| is_ours(definition))
+                .and_then(|definition| ex::parse(definition, &self.user_names()).ok())
+                .is_some_and(|inner| self.forbidden(&inner, Origin::Config, depth + 1)),
+            _ => false,
+        })
+    }
+
+    pub(super) fn execute(&mut self, line: &str, origin: Origin) {
         match ex::parse(line, &self.user_names()) {
+            Ok(statements) if self.forbidden(&statements, origin, 0) => self.warn("shell-off"),
             Ok(statements) => {
                 self.script = statements
                     .into_iter()
                     .map(|statement| Queued {
                         statement,
+                        origin,
+                        args: None,
                         depth: 0,
                     })
                     .collect();
@@ -430,12 +500,19 @@ impl State {
                 script,
                 pause,
                 background,
-            } => self.run_shell(&script, range, "", pause, background),
+            } => {
+                // `%a` of a definition is only left here when it is data.
+                let args = match &queued.args {
+                    Some(args) => (args.as_str(), Origin::Typed),
+                    None => ("", Origin::Config),
+                };
+                self.run_shell(&script, range, args, queued.origin, pause, background)
+            }
             Statement::User { range, name, args } => {
                 if queued.depth >= DEPTH {
                     return Err(Text::new("command-loops").with("name", name));
                 }
-                self.user_command(&name, range, &args, queued.depth + 1)
+                self.user_command(&name, range, (&args, queued.origin), queued.depth + 1)
             }
         }
     }
@@ -446,7 +523,7 @@ impl State {
         &mut self,
         name: &str,
         range: Option<Range>,
-        args: &str,
+        (args, origin): (&str, Origin),
         depth: usize,
     ) -> Result<(), Text> {
         let definition = self
@@ -455,18 +532,41 @@ impl State {
             .get(name)
             .cloned()
             .ok_or_else(|| Text::new("command-gone").with("name", name))?;
-        let first = definition.split_whitespace().next().unwrap_or_default();
-        let ours =
-            definition.starts_with(':') || COMMANDS.iter().any(|(command, ..)| *command == first);
-        if ours {
-            let line = substitute_args(&definition, args);
-            let statements = ex::parse(&line, &self.user_names())?;
+        if is_ours(&definition) {
+            // Without a shell, the definition is read before what was typed
+            // goes in: typed words add no command to it.
+            let data = origin == Origin::Typed && !self.may(Reach::Script(origin));
+            let statements = if data {
+                ex::parse(&definition, &self.user_names())?
+            } else {
+                ex::parse(&substitute_args(&definition, args), &self.user_names())?
+            };
             for mut statement in statements.into_iter().rev() {
-                // The range typed goes to the commands that take one.
-                if let Statement::Builtin(line) = &mut statement {
-                    line.range = line.range.or(range);
+                // Who wrote what this one carries, and the words still to go in.
+                let (mut by, mut words) = (Origin::Config, None);
+                match &mut statement {
+                    Statement::Builtin(line) => {
+                        if data {
+                            line.args = substitute_args(&line.args, args);
+                        }
+                        // The range typed goes to the commands that take one.
+                        line.range = line.range.or(range);
+                    }
+                    Statement::User { args: inner, .. }
+                        if data && inner.replace("%%", "").contains("%a") =>
+                    {
+                        *inner = substitute_args(inner, args);
+                        by = Origin::Typed;
+                    }
+                    Statement::Shell { .. } if data => words = Some(args.to_string()),
+                    _ => {}
                 }
-                self.script.push_front(Queued { statement, depth });
+                self.script.push_front(Queued {
+                    statement,
+                    origin: by,
+                    args: words,
+                    depth,
+                });
             }
             return Ok(());
         }
@@ -477,7 +577,14 @@ impl State {
         if background {
             script = script[..script.len() - 1].trim_end();
         }
-        self.run_shell(script, range, args, pause, background)
+        self.run_shell(
+            script,
+            range,
+            (args, origin),
+            Origin::Config,
+            pause,
+            background,
+        )
     }
 
     fn names_of(paths: &[PathBuf]) -> Vec<OsString> {
@@ -512,6 +619,7 @@ impl State {
             },
             other_current,
             args: args.into(),
+            args_are_data: false,
         })
     }
 
@@ -519,15 +627,33 @@ impl State {
         &mut self,
         script: &str,
         range: Option<Range>,
-        args: &str,
+        (args, typed_by): (&str, Origin),
+        origin: Origin,
         pause: bool,
         background: bool,
     ) -> Result<(), Text> {
+        if !self.may(Reach::Script(origin)) {
+            return Err("shell-off".into());
+        }
         if self.pane().is_archive() {
             return Err("archives-no-commands".into());
         }
-        let context = self.macro_context(range, args)?;
-        let expanded = macros::shell(script, &context)?;
+        let mut context = self.macro_context(range, args)?;
+        context.args_are_data = !self.may(Reach::Script(typed_by));
+        let expanded = macros::shell(script, &context).map_err(|why| {
+            // If only the typed words are in the way, say how to get past it.
+            if context.args_are_data && ex::arguments(&context.args).is_ok() {
+                let without = macros::Context {
+                    args: String::new(),
+                    args_are_data: false,
+                    ..context.clone()
+                };
+                if macros::shell(script, &without).is_ok() {
+                    return Text::new("macro-typed");
+                }
+            }
+            why
+        })?;
         self.effects.push(Effect::Run(Run {
             script: expanded.script,
             env: expanded.env,

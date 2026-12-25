@@ -128,8 +128,8 @@ Con varios ficheros seleccionados o marcados se abre tu editor. Se explica en
 | `<f5>`, `<f6>` | Copiar o mover al otro panel |
 | `<f7>` | Crear un directorio |
 | `<f8>` | Enviar a la papelera |
-| `s` | Shell en este directorio |
-| `,t` | Terminal nueva. Usa la variable `$TERMINAL` |
+| `s` | Shell en este directorio. Solo con [`shell = true`](command-line.md#órdenes-de-shell) |
+| `,t` | Terminal nueva. Usa la variable `$TERMINAL`. Solo con [`shell = true`](command-line.md#órdenes-de-shell) |
 | `,c` | Editar la configuración |
 | `<c-z>` | Suspender |
 | `ZZ`, `ZQ` | Salir guardando la sesión o sin guardarla |

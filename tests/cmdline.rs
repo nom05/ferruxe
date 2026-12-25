@@ -168,7 +168,13 @@ fn tabs_options_and_quitting() {
 
 #[test]
 fn shell_commands_get_their_macros_in_variables() {
-    let mut h = Harness::twenty();
+    let config = "[behavior]\nshell = true\n";
+    let mut h = Harness::new((120, 40), config, |home| {
+        for i in 1..=20 {
+            write(&home.join(format!("d/f{i:02}")), "");
+        }
+        home.join("d")
+    });
     h.keys("jj");
     run(&mut h, "!echo %c %d");
     let r = script(&mut h);

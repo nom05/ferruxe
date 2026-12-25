@@ -134,6 +134,38 @@ fn i04_bindings_like_the_factory_ones_are_not_repeated() {
 }
 
 #[test]
+fn s09_the_shell_is_never_enabled_and_the_report_says_how() {
+    let reference = import(REFERENCE);
+    assert!(!loaded(&reference).shell);
+    assert!(!reference.toml.contains("shell ="), "{}", reference.toml);
+    let line = line_of("nnoremap s ");
+    let why: Vec<String> = reference
+        .notes
+        .iter()
+        .filter(|n| n.line == line && n.kind == Kind::Changed)
+        .map(|n| Lang::Es.catalog().text(&n.reason))
+        .collect();
+    assert!(why[0].contains("shell = true"), "{why:?}");
+    // A terminal, or a key that opens one, is a shell too.
+    for binding in [
+        "nnoremap ,z :!$TERMINAL &<cr>",
+        "nnoremap ,z s",
+        "nnoremap ,z :shell<cr>",
+        "vnoremap ,z :shell<cr>",
+    ] {
+        let found = import(&format!("{binding}\n"));
+        let why = noted(&found, Kind::Changed, ",z");
+        assert!(
+            why.iter().any(|w| w.contains("shell = true")),
+            "{binding}: {why:?}"
+        );
+    }
+    // Nothing to say without one.
+    let none = import("nnoremap ,z :sort<cr>\nnnoremap ,y :!ls<cr>\n");
+    assert!(noted(&none, Kind::Changed, "nnoremap").is_empty());
+}
+
+#[test]
 fn other_bindings_are_translated_and_impossible_ones_reported() {
     let import = import(
         "nnoremap ,x :tabnew<cr>:view!<cr>\n\

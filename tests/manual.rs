@@ -299,6 +299,7 @@ fn the_examples_of_the_command_line_do_what_the_manual_says() {
         current: Some("photos/a.tar.gz".into()),
         selection: vec!["a".into()],
         args: "p.tar.gz".into(),
+        args_are_data: false,
         ..Context::default()
     };
     let is = |text: &str| words(text, &context).unwrap()[0].clone();

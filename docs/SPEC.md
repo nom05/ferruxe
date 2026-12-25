@@ -320,10 +320,45 @@ Edición con las teclas habituales de Vim, historial persistente y autocompletad
 
 - **Rangos:** `:3,7d`, `:.,$y`, `:%`, `:'<,'>`.
 - **Órdenes:** `cd` `pwd` `mkdir` (con `-p`) `touch` `copy` `move` `delete` `rename` `chmod` `sort` `filter` `search` `select` `unselect` `sync` `mark` `marks` `registers` `tabnew` `tabclose` `view` `shell` `edit` `file` `trash` `jobs` `undolist` `messages` `back` `forward` `set` `help` `reload` `q` `qa` `wq`.
-- **Shell:** `:!orden`, `:!!orden` (espera una tecla al acabar) y `:!orden &` (segundo plano).
+- **Shell:** `:!orden`, `:!!orden` (espera una tecla al acabar) y `:!orden &` (segundo plano). Solo con `shell = true` (ver abajo).
 - **Macros:** `%c` fichero bajo el cursor, `%C` el del otro panel, `%f` selección, `%F` la del otro panel, `%d` directorio, `%D` el del otro panel, `%a` argumentos, `%m` salida en un menú, `%u` salida como lista de ficheros, `%i` ignorar la salida, `%%` un `%`. Admite los modificadores `:p :h :t :r :e`.
 - **Seguridad:** toda macro se expande entrecomillada para el shell. Un fichero llamado `; rm -rf ~` es solo un nombre. Pruébalo, también con nombres que empiezan por `-`.
 - Órdenes de usuario en la configuración.
+
+### Órdenes de shell, desactivadas por defecto
+
+La regla: con `[behavior] shell = false`, que es el valor de fábrica, **lo que se teclea en ferruxe nunca llega a un shell como código**. Lo que el usuario dejó escrito en su configuración sigue funcionando.
+
+| Con `shell = false` | Qué pasa |
+| --- | --- |
+| `:!orden`, `:!!orden`, `:!orden &`, también con `%m`, `%u` o tras `\|` | Se rechaza |
+| Lo mismo recuperado del historial, o terminado de teclear tras un atajo que deja la línea abierta | Se rechaza |
+| `s`, `:shell`, `,t` (`:terminal` si llega a existir) | Se rechaza |
+| `[commands]` y atajos de `[keys.*]` con una orden de shell completa | Funciona |
+| Reglas `[[open]]` y `[[preview]]`, `:file`, `gb`, `xdg-open` | Funciona |
+| Editor, paginador, `:edit`, `,c` y el renombrado en bloque | Funciona |
+
+- **Al rechazar** no se ejecuta nada, tampoco el resto de la línea, y el aviso dice qué hacer: «Las órdenes de shell están desactivadas. Para usarlas, pon `shell = true` en `[behavior]` (`,c` abre la configuración)». El autocompletado no ofrece `:shell`. La ayuda de teclas no anuncia `s` ni `,t`.
+- **Argumentos.** Lo que se escribe tras una orden propia sustituye a `%a` como código: con `paquete = "tar -caf %a %f"`, teclear `:paquete x.tar y; otra-orden` ejecutaría también `otra-orden`. Con `shell = false`, `%a` pasa a ser datos: se separa en palabras y cada una se entrecomilla con las mismas garantías que `%f`, incluidos los rechazos de esta sección cuando la macro acabaría siendo un programa.
+- Lo mismo en las órdenes propias hechas de órdenes de ferruxe: con `ir = ":cd %a"`, `:ir x|!orden` no puede añadir una orden de shell. Se decide por la definición, antes de sustituir lo tecleado.
+- **Solo se activa en el fichero.** No hay `:set shell`. Se aplica al guardar, como el resto. Si el valor no es `true` o `false`, se avisa y queda en `false`.
+- **Un único punto de control** en `core`, al que llega de dónde viene la orden: tecleada o de la configuración. Que no dependa de que cada tecla se acuerde de comprobarlo.
+- **Importador.** No activa la opción. Si el `vifmrc` tiene atajos que abren un shell, el informe explica cómo activarla.
+- **Manual y notas de la versión.** Quien use `:!` o `s` notará el cambio al actualizar: se dice en las notas. El manual explica también el límite: evita ejecutar algo por accidente, pero no protege de quien ya esté sentado en tu sesión, porque un editor como `nvim` tiene su propio `:!`, ni de programas ya escritos en la configuración.
+
+Los textos nuevos van en los cuatro catálogos y el manual en los dos idiomas (L-01 a L-06, M-01 a M-03). Las pruebas que usan `:!` activan la opción de forma explícita.
+
+| Id | Criterio |
+| --- | --- |
+| S-01 | Sin fichero de configuración, `:!touch x`, `:!!touch x`, `:!touch x &`, `:!ls %u` y `cd /tmp \| !touch x` no ejecutan nada y el aviso nombra `shell = true` |
+| S-02 | Sin fichero de configuración, `s`, `,t` y `:shell` no abren nada y avisan igual |
+| S-03 | Con `shell = true`, todo lo anterior funciona como antes. Se aplica al guardar el fichero, sin reiniciar, en los dos sentidos |
+| S-04 | Con `shell = false` funcionan una orden de `[commands]`, un atajo completo con `:!`, una regla `[[open]]`, una `[[preview]]`, el editor y el renombrado en bloque |
+| S-05 | Con `shell = false`, `;`, `&&`, `$( )`, comillas invertidas, `\|`, `>` y un salto de línea escritos como argumentos de una orden propia llegan como texto, y no se crea ningún fichero |
+| S-06 | Con `shell = false`, `ir = ":cd %a"` y `:ir x\|!touch y` no ejecuta `touch` |
+| S-07 | Un atajo que deja escrito `:!` y una línea del historial con `:!` se rechazan |
+| S-08 | `shell = "sí"` da un aviso con fichero y línea, y queda desactivado. `:set shell` no existe |
+| S-09 | La opción no aparece activada en el TOML que genera el importador, y el informe la explica |
 
 ## 9. Configuración
 
@@ -346,6 +381,7 @@ trash = true
 undo_levels = 100
 timeoutlen = 500
 editor = "nvim"
+shell = false              # true permite teclear órdenes de shell y abrir una
 
 [marks]
 h = "~/"
@@ -366,6 +402,8 @@ background = true
 match = ["*.pdf", "application/pdf"]
 run = "pdftotext -nopgbrk %c -"
 ```
+
+`shell` solo se activa en este fichero: con `false`, lo que se teclea nunca llega a un shell como código (sección 8).
 
 El estado (pestañas, historiales, registros, marcas puestas con `m`) se guarda aparte, en `$XDG_STATE_HOME/ferruxe/`, con escritura atómica. Dos instancias abiertas no pueden corromperlo.
 

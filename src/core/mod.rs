@@ -30,6 +30,7 @@ use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
 use bulk::Bulk;
 pub use command::{CommandMode, Completion, Run};
+use command::{Origin, Reach};
 pub use finder::Finder;
 use layout::Layout;
 pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, shown};
@@ -587,7 +588,7 @@ impl State {
             Mode::Jobs { .. } => self.jobs_key(key),
             Mode::Conflict { .. } => self.conflict_key(key),
             Mode::Errors { .. } => self.errors_key(key),
-            Mode::Command(_) => self.command_key(key),
+            Mode::Command(_) => self.command_key(key, noremap),
             Mode::List { .. } => self.list_key(key),
             Mode::Find(_) => self.finder_key(key),
             Mode::Programs { .. } => self.programs_key(key),
@@ -621,7 +622,8 @@ impl State {
                         self.typeahead.push_front((key, true));
                     }
                 }
-                Outcome::Ex { command, .. } => self.execute(&command),
+                // Only a binding of the configuration gives a whole line.
+                Outcome::Ex { command, .. } => self.execute(&command, Origin::Config),
                 Outcome::Invalid(keys) => {
                     self.warn(Text::new("not-a-command").with("text", keys));
                 }
@@ -984,6 +986,9 @@ impl State {
             Command::SyncOtherAndFocus => {
                 self.sync_to_cursor();
                 self.focus(1 - self.current_tab().active);
+            }
+            Command::Shell | Command::Terminal if !self.may(Reach::Open) => {
+                self.warn("shell-off");
             }
             Command::Shell | Command::Terminal if self.refuse_in_archive() => {}
             Command::FuzzyFind if self.pane().is_archive() => {
@@ -1657,7 +1662,9 @@ impl State {
             }
         }
         let catalog = self.catalog();
-        let keys = self.parser.continuations().into_iter();
+        let shell = self.may(Reach::Open);
+        let offered = |c| shell || !matches!(c, Command::Shell | Command::Terminal);
+        let keys = self.parser.continuations(offered).into_iter();
         keys.map(|(keys, what)| (keys, catalog.text(&what)))
             .collect()
     }

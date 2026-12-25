@@ -44,6 +44,7 @@ dotfiles = true
 | `undo_levels` | `100` | Cuántas operaciones se pueden deshacer |
 | `timeoutlen` | `500` | Milisegundos de espera si una orden puede seguir |
 | `editor` | sin valor | El editor. Sin ella, `$VISUAL`, `$EDITOR` o `vi` |
+| `shell` | `false` | Si se pueden teclear [órdenes de shell](command-line.md#órdenes-de-shell) y abrir una |
 
 ```toml
 [behavior]

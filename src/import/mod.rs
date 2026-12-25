@@ -137,8 +137,10 @@ impl Reader<'_> {
             self.user_command(rest, bang);
         } else if is("nnoremap", 2) || is("nmap", 2) || is("noremap", 2) || is("map", 3) {
             self.binding(rest, false);
+            self.opens_a_shell(rest);
         } else if is("vnoremap", 2) || is("vmap", 2) {
             self.binding(rest, true);
+            self.opens_a_shell(rest);
         } else if is("filetype", 5) || is("filextype", 5) {
             self.association(rest, false);
         } else if is("fileviewer", 5) {

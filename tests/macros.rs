@@ -61,6 +61,7 @@ fn place() -> Place {
         other_current: Some("o ; touch pwned".into()),
         other_selection: vec!["o ; touch pwned".into()],
         args: String::new(),
+        args_are_data: false,
     };
     Place { tmp, dir, context }
 }
@@ -319,6 +320,40 @@ proptest! {
     }
 }
 
+/// The traps as if typed after a command, each one quoted.
+fn typed_traps() -> String {
+    let quoted = |t: &OsString| Some(format!("'{}'", t.to_str()?.replace('\'', "'\\''")));
+    let words: Vec<String> = traps().iter().filter_map(quoted).collect();
+    words.join(" ")
+}
+
+#[test]
+fn s05_typed_words_keep_the_guarantees_of_names() {
+    let mut p = place();
+    p.context.args = typed_traps();
+    p.context.args_are_data = true;
+    let expected: Vec<u8> = traps()
+        .iter()
+        .filter(|t| t.to_str().is_some())
+        .flat_map(|t| {
+            let dash: &[u8] = if t.as_bytes().starts_with(b"-") {
+                b"./"
+            } else {
+                b""
+            };
+            [dash, t.as_bytes(), b"\0"].concat()
+        })
+        .collect();
+    for template in [
+        "printf '%%s\\0' %a",
+        "printf '%%s\\0' \"%a\"",
+        "printf '%%s\\0' '%a'",
+        "sh -c 'printf \"%%s\\0\" %a'",
+    ] {
+        assert_eq!(p.run(template), expected, "{template}");
+    }
+}
+
 fn fragment() -> impl Strategy<Value = &'static str> {
     proptest::sample::select(vec![
         "echo ",
@@ -381,6 +416,25 @@ fn fragment() -> impl Strategy<Value = &'static str> {
         "''",
         "echo;",
     ])
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 4000, failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// The same with what was typed, which may also end up where `%a` is.
+    #[test]
+    fn no_template_runs_a_typed_word(
+        parts in proptest::collection::vec(prop_oneof![3 => fragment(), 1 => Just("%a")], 1..12),
+    ) {
+        let template = parts.concat();
+        let mut place = place();
+        place.context.args = typed_traps();
+        place.context.args_are_data = true;
+        if let Ok(expanded) = shell(&template, &place.context) {
+            let _ = place.command(&expanded).output().unwrap();
+            prop_assert!(!place.has_pwned(place.tmp.path()), "{template:?}");
+        }
+    }
 }
 
 /// What is empty when the shell runs leaves the rest of the word alone: a

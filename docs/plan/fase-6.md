@@ -34,7 +34,7 @@ Aplazado (2026-12-23): el AUR no deja crear cuentas por ahora. Cuando se pueda,
    y `cargo test --test release`, que también actualiza `Cargo.lock`.
 2. Commit y push. En GitHub, Actions → release → Run workflow: compila sin publicar.
 3. `git tag v0.1.0 && git push origin v0.1.0`. Al acabar, revisar y publicar el
-   borrador de la release.
+   borrador de la release, con lo de `docs/RELEASE-NOTES.md` arriba.
 4. Con el AUR abierto, en `packaging/aur`: `updpkgsums`, `namcap PKGBUILD` y `pkgctl build`.
 5. En el clon de `ssh://aur@aur.archlinux.org/ferruxe.git`: copiar el `PKGBUILD`,
    `makepkg --printsrcinfo > .SRCINFO`, commit de los dos y push a `master`. El

@@ -339,9 +339,48 @@ fn leaving_with_work_under_way_asks_first() {
     assert_eq!(there, "otro");
 }
 
+/// Writes the configuration that lets `:!` through, in the home of `dir`.
+fn shell_on(dir: &Path) {
+    let config = dir.join("../.config/ferruxe");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.toml"), "[behavior]\nshell = true\n").unwrap();
+}
+
+#[test]
+fn s03_the_shell_is_turned_on_and_off_by_saving_the_file() {
+    let mut s = Session::ferruxe(&["--config", "../conf/config.toml"], |dir| {
+        two_files(dir);
+        fs::create_dir(dir.join("../conf")).unwrap();
+        fs::write(dir.join("../conf/config.toml"), "").unwrap();
+    });
+    s.shows("segundo");
+    s.keys(":!touch antes\r");
+    s.shows("shell = true");
+    assert!(!s.home.join("d/antes").exists());
+    let file = s.home.join("conf/config.toml");
+    fs::write(&file, "[behavior]\nshell = true\n").unwrap();
+    // Asked again until the file has been read.
+    s.wait_for("the shell on", |s| {
+        (&s.master).write_all(b":!touch con\r").unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        s.home.join("d/con").exists()
+    });
+    s.wait_for("back", |s| s.is_raw());
+    std::thread::sleep(Duration::from_millis(200));
+    s.output.lock().unwrap().clear();
+    fs::write(&file, "").unwrap();
+    s.shows("recargada");
+    s.keys(":!touch despues\r");
+    s.shows("desactivadas");
+    assert!(!s.home.join("d/despues").exists());
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
 #[test]
 fn a_command_runs_in_the_terminal_and_waits_when_asked() {
     let mut s = Session::ferruxe(&[], |dir| {
+        shell_on(dir);
         fs::write(dir.join("; touch pwned"), "").unwrap();
     });
     s.shows("; touch pwned");
@@ -366,7 +405,10 @@ fn a_command_runs_in_the_terminal_and_waits_when_asked() {
 
 #[test]
 fn output_in_a_menu_and_commands_in_the_background() {
-    let mut s = Session::ferruxe(&[], two_files);
+    let mut s = Session::ferruxe(&[], |dir| {
+        shell_on(dir);
+        two_files(dir);
+    });
     s.shows("segundo");
     s.keys(":!echo MENU$((6*7)) %m\r");
     s.shows("MENU42");

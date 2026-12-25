@@ -496,6 +496,8 @@ ex-no-number = il manque un nombre dans l'intervalle
 ex-ambiguous = « { $text } » peut désigner plusieurs commandes
 ex-no-command = il manque la commande
 ex-no-shell-command = il manque la commande après !
+shell-off = Les commandes shell sont désactivées. Pour les utiliser, mettez shell = true dans [behavior] (,c ouvre la configuration)
+macro-typed = ce que vous avez tapé après la commande deviendrait du code : pour utiliser %a ainsi, mettez shell = true dans [behavior]
 ex-trailing-backslash = barre oblique inverse en trop à la fin
 ex-open-quote = un guillemet n'est pas fermé
 key-unknown = touche inconnue « { $text } »
@@ -688,6 +690,7 @@ import-in-false-if = dans une branche de « if » qui n'est pas suivie sur cette
 import-key-no-action = il manque ce que fait le raccourci
 import-key-unknown = ferruxe ne connaît pas cette touche
 import-key-same = le même raccourci par défaut
+import-shell-off = ouvre un shell, désactivé par défaut : pour l’utiliser, mettez shell = true dans [behavior]
 import-key-command = ferruxe ne comprend pas cette commande
 import-key-keys = ferruxe ne connaît pas une de ces touches
 import-command-empty = la commande n'a pas de définition

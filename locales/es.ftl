@@ -496,6 +496,8 @@ ex-no-number = falta un número en el rango
 ex-ambiguous = «{ $text }» puede ser varias órdenes
 ex-no-command = falta la orden
 ex-no-shell-command = falta la orden después de !
+shell-off = Las órdenes de shell están desactivadas. Para usarlas, pon shell = true en [behavior] (,c abre la configuración)
+macro-typed = lo tecleado tras la orden acabaría siendo código: para usar así %a, pon shell = true en [behavior]
 ex-trailing-backslash = sobra una barra al final
 ex-open-quote = falta cerrar una comilla
 key-unknown = tecla desconocida «{ $text }»
@@ -688,6 +690,7 @@ import-in-false-if = está en una rama de «if» que no se cumple en esta máqui
 import-key-no-action = falta lo que hace el atajo
 import-key-unknown = ferruxe no conoce esa tecla
 import-key-same = el mismo atajo de fábrica
+import-shell-off = abre un shell, y de fábrica está desactivado: para usarlo, pon shell = true en [behavior]
 import-key-command = ferruxe no entiende esa orden
 import-key-keys = ferruxe no conoce alguna de esas teclas
 import-command-empty = la orden no tiene definición
