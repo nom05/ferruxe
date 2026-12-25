@@ -44,9 +44,11 @@ Admiten contador y sirven tras un operador, salvo `f`, `F` y `'`.
 | Teclas | Acción |
 | --- | --- |
 | `h`, `<left>` | Subir de directorio. `3h` sube tres |
+| `gh` | Subir de directorio o, en una [lista](lists.md), salir de ella |
+| `gf` | En una lista, ir al directorio del fichero |
 | `l`, `<right>`, `<cr>` | Entrar en el directorio o abrir el fichero |
 | `m` | Poner una marca con la letra que escribas |
-| `<c-o>`, `<c-i>` | Atrás y adelante en el historial |
+| `<c-o>`, `<c-i>` | Atrás y adelante en el historial, que incluye las listas |
 | `gb` | Abrir en segundo plano |
 | `ga` | Medir lo que ocupa el directorio |
 | `zt`, `zz`, `zb` | Dejar el cursor arriba, en medio o abajo de la pantalla |
@@ -98,6 +100,7 @@ Con varios ficheros seleccionados o marcados se abre tu editor. Se explica en
 | `/` | [Buscador difuso](finder.md) |
 | `=` | Filtrar la lista mientras escribes. `<cr>` conserva el filtro y `<esc>` lo quita |
 | `za` | Mostrar u ocultar los ficheros ocultos |
+| `zd` | Quitar ficheros de una [lista](lists.md) sin tocarlos |
 | `S` | Menú de orden |
 | `:` | [Línea de órdenes](command-line.md) |
 

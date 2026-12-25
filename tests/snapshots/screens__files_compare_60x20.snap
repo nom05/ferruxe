@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: h.screen()
+---
+" [1 diferencias con ~/proye…]         btrfs · 412 GB libres "
+"╭ diferencias… · 10 ficheros ╮╭ diferencias c… · 1 fichero ╮"
+"│▌  1 +  Cargo.lock         ││▌  1 ≠  Cargo.toml         │"
+"│   1 ≠  Cargo.toml         ││                            │"
+"│   2 +  copia.tar.zst      ││                            │"
+"│   3 +  docs               ││                            │"
+"│   4 +  enlace             ││                            │"
+"│   5 +  foto-de-la-h….jpeg ││                            │"
+"│   6 +  malo␛[31m␊nombre   ││                            │"
+"│   7 +  roto               ││                            │"
+"│   8 +  src/ui             ││                            │"
+"│   9 +  日本語のファ….txt  ││                            │" Hidden by multi-width symbols: [(11, " "), (13, " "), (15, " "), (17, " "), (19, " "), (21, " ")]
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"╰────────────────────────────╯╰────────────────────────────╯"
+" NORMAL  Cargo.lock  -rw-r--r--  nom 1/10  orden original ↑ "
+" 10 en este panel y 1 en el otro                            "

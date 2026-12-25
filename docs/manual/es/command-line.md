@@ -38,7 +38,7 @@ actúan sobre lo marcado o, si no hay nada, sobre el fichero actual.
 | `:file` | Elige con qué programa abrir |
 | `:trash` | Va a la papelera. `:trash empty` la vacía |
 | `:empty` | Vacía la papelera |
-| `:compare` | [Compara los dos paneles](compare.md). Con `!` marca las diferencias |
+| `:compare` | [Compara los dos paneles](compare.md) y abre sus diferencias. Con `!` las marca |
 
 ## Órdenes de la lista
 
@@ -47,7 +47,7 @@ actúan sobre lo marcado o, si no hay nada, sobre el fichero actual.
 | `:cd` | Cambia de directorio. Sin nada, al personal; con `-`, al anterior |
 | `:pwd` | Enseña el directorio |
 | `:back`, `:forward` | Atrás y adelante en el historial |
-| `:sort` | Ordena por `name`, `iname` (sin distinguir mayúsculas), `ext`, `size` o `mtime`. Con `-` delante, al revés |
+| `:sort` | Ordena por `name`, `iname` (sin distinguir mayúsculas), `ext`, `size` o `mtime` y, en una [lista](lists.md), `original`. Con `-` delante, al revés |
 | `:filter` | Oculta lo que coincide con una expresión regular. Con `!`, deja solo eso |
 | `:search` | Busca en la lista. `n` y `N` repiten |
 | `:select`, `:unselect` | Marca o desmarca lo que coincide |
@@ -117,7 +117,7 @@ Se cambian por nombres de ficheros:
 | `%d`, `%D` | Directorio de este panel y del otro |
 | `%a` | Lo que se escriba tras una orden propia |
 | `%m` | Enseña la salida en una ventana |
-| `%u` | Enseña la salida como lista de ficheros, para ir a ellos |
+| `%u` | Abre los ficheros de la salida como una [lista](lists.md) |
 | `%i` | Ignora la salida |
 | `%%` | Un signo de porcentaje |
 

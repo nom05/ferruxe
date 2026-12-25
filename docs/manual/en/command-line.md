@@ -38,7 +38,7 @@ act on what is marked or, if nothing is, on the current file.
 | `:file` | Choose which program to open it with |
 | `:trash` | Goes to the trash. `:trash empty` empties it |
 | `:empty` | Empties the trash |
-| `:compare` | [Compares the two panes](compare.md). With `!` it marks the differences |
+| `:compare` | [Compares the two panes](compare.md) and opens their differences. With `!` it marks them |
 
 ## List commands
 
@@ -47,7 +47,7 @@ act on what is marked or, if nothing is, on the current file.
 | `:cd` | Changes directory. With nothing, to your home; with `-`, to the previous one |
 | `:pwd` | Shows the directory |
 | `:back`, `:forward` | Back and forward in the history |
-| `:sort` | Sorts by `name`, `iname` (ignoring case), `ext`, `size` or `mtime`. With `-` in front, reversed |
+| `:sort` | Sorts by `name`, `iname` (ignoring case), `ext`, `size` or `mtime` and, in a [list](lists.md), `original`. With `-` in front, reversed |
 | `:filter` | Hides what matches a regular expression. With `!`, keeps only that |
 | `:search` | Searches the list. `n` and `N` repeat it |
 | `:select`, `:unselect` | Marks or unmarks what matches |
@@ -117,7 +117,7 @@ They are replaced by file names:
 | `%d`, `%D` | Directory of this pane and of the other |
 | `%a` | What is typed after a command of your own |
 | `%m` | Shows the output in a window |
-| `%u` | Shows the output as a list of files, to go to them |
+| `%u` | Opens the files of the output as a [list](lists.md) |
 | `%i` | Ignores the output |
 | `%%` | A percent sign |
 

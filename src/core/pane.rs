@@ -69,8 +69,20 @@ impl History {
         &self.places
     }
 
-    pub fn position(&self) -> usize {
-        self.at
+    /// The directories of the history, and which is the one shown. A list
+    /// counts as the directory it was made from.
+    pub fn dirs(&self) -> (Vec<PathBuf>, usize) {
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut at = 0;
+        for (i, place) in self.places.iter().enumerate() {
+            if dirs.last().is_none_or(|last| last != place.dir()) {
+                dirs.push(place.dir().to_path_buf());
+            }
+            if i == self.at {
+                at = dirs.len() - 1;
+            }
+        }
+        (dirs, at)
     }
 
     fn visit(&mut self, place: &Source) {
@@ -99,6 +111,17 @@ impl History {
     }
 }
 
+/// How a list was left, to find it the same on the way back.
+#[derive(Debug, Clone)]
+struct ListView {
+    sort: Sort,
+    filter: Filter,
+    marked: HashSet<PathBuf>,
+    file: Option<PathBuf>,
+    cursor: usize,
+    top: usize,
+}
+
 /// One file list. Its files are known by their whole path: in a list two of
 /// them may have the same name.
 #[derive(Debug, Clone, Default)]
@@ -119,6 +142,10 @@ pub struct Pane {
     pub history: History,
     /// The file under the cursor in each directory.
     positions: HashMap<PathBuf, OsString>,
+    /// The lists left behind that the history leads to.
+    views: HashMap<u64, ListView>,
+    /// The order of directories, while a list is shown.
+    dir_sort: Sort,
     pub pending: Option<Pending>,
     /// The directory changed while it was being read.
     pub stale: bool,
@@ -154,6 +181,77 @@ impl Pane {
     /// The directory shown or, in a list, the one it was made from.
     pub fn dir(&self) -> &Path {
         self.source.dir()
+    }
+
+    /// Whether what is shown are files of any directories.
+    pub fn is_list(&self) -> bool {
+        self.source.list().is_some()
+    }
+
+    /// The order that a place has, or will have when it is shown.
+    pub fn sort_for(&self, place: &Source) -> Sort {
+        match place.list() {
+            _ if *place == self.source => self.sort,
+            Some(id) => self.views.get(&id).map_or(Sort::ORIGINAL, |v| v.sort),
+            None => self.dir_sort(),
+        }
+    }
+
+    pub fn dir_sort(&self) -> Sort {
+        if self.is_list() {
+            self.dir_sort
+        } else {
+            self.sort
+        }
+    }
+
+    pub fn forget_views(&mut self, wanted: &HashSet<u64>) {
+        self.views.retain(|id, _| wanted.contains(id));
+    }
+
+    /// Where the way out leads: the directory above or, from a list, the one
+    /// it was made from.
+    pub fn above(&self) -> Option<&Path> {
+        if self.is_list() {
+            Some(self.dir())
+        } else {
+            self.dir().parent()
+        }
+    }
+
+    /// The file that the cursor will be on there.
+    pub fn name_above(&self) -> Option<&OsStr> {
+        if self.is_list() {
+            self.dir_cursor()
+        } else {
+            self.dir().file_name()
+        }
+    }
+
+    /// The name of the file under the cursor in the directory shown or, in a
+    /// list, in the one it was made from.
+    pub fn dir_cursor(&self) -> Option<&OsStr> {
+        if self.is_list() {
+            self.positions.get(self.dir()).map(OsString::as_os_str)
+        } else {
+            self.current().map(|e| e.name.as_os_str())
+        }
+    }
+
+    /// Whether some row is of this directory.
+    pub fn shows(&self, dir: &Path) -> bool {
+        match &self.listing {
+            Some(listing) if self.is_list() => {
+                let mut dirs = listing.entries.iter().filter_map(|e| e.dir.as_deref());
+                dirs.any(|d| d == dir)
+            }
+            _ => self.dir() == dir,
+        }
+    }
+
+    /// The real directory of the file under the cursor.
+    pub fn current_dir(&self) -> &Path {
+        self.current().map_or(self.dir(), |e| self.dir_of(e))
     }
 
     /// Whether what is shown is inside an archive.
@@ -261,20 +359,35 @@ impl Pane {
         };
         let left = self.source != source;
         let moved = left || self.listing.is_none();
+        // The path of the old entries, before the place is another.
+        let current = self.current_path();
+        let anchor = self.anchor.and_then(|a| self.path(a));
         if left {
-            if let Some(name) = self.current().map(|e| e.name.clone()) {
-                self.positions.insert(self.dir().to_path_buf(), name);
+            let filter = std::mem::take(&mut self.filter);
+            let marked = std::mem::take(&mut self.marked);
+            if let Some(id) = self.source.list() {
+                let view = ListView {
+                    sort: self.sort,
+                    filter,
+                    marked,
+                    file: current.clone(),
+                    cursor: self.cursor,
+                    top: self.top,
+                };
+                self.views.insert(id, view);
+            } else {
+                self.dir_sort = self.sort;
+                if let Some(name) = self.current().map(|e| e.name.clone()) {
+                    self.positions.insert(self.dir().to_path_buf(), name);
+                }
             }
-            self.filter = Filter::default();
-            self.marked.clear();
             self.anchor = None;
             self.last_visual = None;
             self.info = None;
         }
-        // The path of the old entries, before the place is another.
-        let current = self.current_path();
-        let anchor = self.anchor.and_then(|a| self.path(a));
         self.source = source;
+        let view = self.source.list().filter(|_| left);
+        let view = view.and_then(|id| self.views.remove(&id));
         if moved {
             match pending.history {
                 Some(at) => self.history.at = at.min(self.history.places.len().saturating_sub(1)),
@@ -285,14 +398,22 @@ impl Pane {
             Goal::File(path) => Some(path),
             Goal::Remembered => {
                 if moved {
-                    self.cursor = 0;
-                    self.top = 0;
+                    self.cursor = view.as_ref().map_or(0, |v| v.cursor);
+                    self.top = view.as_ref().map_or(0, |v| v.top);
                 }
-                let name = self.positions.get(self.dir());
-                name.map(|name| self.dir().join(name))
+                if self.is_list() {
+                    view.as_ref().and_then(|v| v.file.clone())
+                } else {
+                    let name = self.positions.get(self.dir());
+                    name.map(|name| self.dir().join(name))
+                }
             }
             Goal::Refresh => current,
         };
+        if let Some(view) = view {
+            self.filter = view.filter;
+            self.marked = view.marked;
+        }
         self.sort = listing.sort;
         self.listing = Some(listing);
         self.forget_missing_marks();
@@ -317,6 +438,12 @@ impl Pane {
     /// leaves the position as it was.
     fn refilter(&mut self, cursor: Option<&Path>, anchor: Option<&Path>) {
         self.visible = match &self.listing {
+            // Somebody asked for those files: none is hidden by its name.
+            Some(listing) if self.is_list() => (0..)
+                .zip(&listing.entries)
+                .filter(|(_, e)| self.filter.is_empty() || self.filter.passes(&self.label(e)))
+                .map(|(i, _)| i)
+                .collect(),
             Some(listing) => self.filter.apply(&listing.entries, self.show_hidden),
             None => Vec::new(),
         };
@@ -338,6 +465,21 @@ impl Pane {
         let anchor = self.anchor.and_then(|a| self.path(a));
         change(self);
         self.refilter(cursor.as_deref(), anchor.as_deref());
+    }
+
+    /// Takes files out of the list, without asking the disk.
+    pub fn drop_entries(&mut self, paths: &HashSet<PathBuf>) {
+        // What is being read has them still.
+        self.stale |= self.pending.is_some();
+        self.marked.retain(|path| !paths.contains(path));
+        self.update_filter(|pane| {
+            if let Some(listing) = &mut pane.listing {
+                Arc::make_mut(listing).entries.retain(|e| {
+                    let dir = e.dir.as_deref().unwrap_or(Path::new(""));
+                    !paths.contains(&dir.join(&e.name))
+                });
+            }
+        });
     }
 
     /// Keeps the cursor on screen with `scrolloff` rows around it.

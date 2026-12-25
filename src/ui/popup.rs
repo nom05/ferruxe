@@ -5,7 +5,6 @@ use ratatui::widgets::{Clear, Widget};
 
 use super::{Context, framed};
 use crate::core::SortMenu;
-use crate::fs::SortKey;
 use crate::i18n::Text;
 use crate::text;
 
@@ -87,7 +86,7 @@ pub fn hints(buffer: &mut Buffer, area: Rect, cx: &Context) {
 pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
     let arrow = if menu.sort.reverse { '↓' } else { '↑' };
     let width = 32.min(area.width);
-    let height = SortKey::ALL.len() as u16 + 3;
+    let height = menu.keys.len() as u16 + 3;
     let inner = centered(
         buffer,
         area,
@@ -95,7 +94,7 @@ pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
         &cx.words(&Text::new("sort-title").with("arrow", arrow)),
         cx,
     );
-    for (i, key) in SortKey::ALL.iter().enumerate() {
+    for (i, key) in menu.keys.iter().enumerate() {
         let y = inner.y + i as u16;
         if i == menu.cursor {
             buffer.set_style(

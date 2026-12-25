@@ -88,6 +88,8 @@ La lista incorpora los atajos personales del usuario. `[n]` indica que acepta co
 | --- | --- |
 | `[n]j` `[n]k`, flechas | Bajar, subir |
 | `[n]h` | Subir n directorios |
+| `gh` | Subir un nivel; en una lista, salir a su carpeta de origen (sección 14) |
+| `gf` `[n]zd` | Solo en listas: ir a la carpeta real del fichero; quitar entradas sin tocar los ficheros (sección 14) |
 | `l`, `Enter` | Entrar en el directorio o abrir el fichero. En un enlace a directorio, entra conservando la ruta del enlace |
 | `gg` `G`, `[n]gg` `[n]G` | Principio, final, posición n |
 | `Ctrl-d` | Media página abajo |
@@ -97,7 +99,7 @@ La lista incorpora los atajos personales del usuario. `[n]` indica que acepta co
 | `[n];` | Repetir `f`/`F`. `,` lo repite en sentido contrario, tras `timeoutlen`, porque también es prefijo |
 | `[n]n` `[n]N` | Siguiente o anterior coincidencia de `:search` |
 | `m{a-zA-Z}` `'{a-zA-Z}` | Poner marca, ir a la marca |
-| `Ctrl-o`, `Ctrl-i` | Atrás y adelante en el historial de directorios |
+| `Ctrl-o`, `Ctrl-i` | Atrás y adelante en el historial de directorios y listas |
 | `d{mov}` `[n]dd` | Cortar: a la papelera y al registro |
 | `y{mov}` `[n]yy` | Copiar al registro |
 | `D{mov}` `[n]DD` | Borrar para siempre, con confirmación |
@@ -312,7 +314,7 @@ Son metas, no hechos. Si no hay espacio o hardware, usa un tamaño menor y dilo.
 
 Se abre con `/`, sin depender de `fzf`. Recorre el árbol en segundo plano desde el directorio actual, muestra resultados desde el primer instante y resalta los caracteres coincidentes, con la preview a la derecha.
 
-`Enter` va al fichero, `Ctrl-v` lo marca, `Ctrl-q` convierte los resultados en una lista navegable y `Esc` cierra y deja el cursor donde estaba. Respeta `.gitignore` por defecto; `Ctrl-h` alterna ocultos e ignorados. Usa `smartcase`.
+`Enter` va al fichero, `Ctrl-v` lo marca, `Ctrl-q` abre los resultados como lista operable (sección 14) y `Esc` cierra y deja el cursor donde estaba. Respeta `.gitignore` por defecto; `Ctrl-h` alterna ocultos e ignorados. Usa `smartcase`.
 
 ## 8. Línea de órdenes
 
@@ -321,7 +323,7 @@ Edición con las teclas habituales de Vim, historial persistente y autocompletad
 - **Rangos:** `:3,7d`, `:.,$y`, `:%`, `:'<,'>`.
 - **Órdenes:** `cd` `pwd` `mkdir` (con `-p`) `touch` `copy` `move` `delete` `rename` `chmod` `sort` `filter` `search` `select` `unselect` `sync` `mark` `marks` `registers` `tabnew` `tabclose` `view` `shell` `edit` `file` `trash` `jobs` `undolist` `messages` `back` `forward` `set` `help` `reload` `q` `qa` `wq`.
 - **Shell:** `:!orden`, `:!!orden` (espera una tecla al acabar) y `:!orden &` (segundo plano). Solo con `shell = true` (ver abajo).
-- **Macros:** `%c` fichero bajo el cursor, `%C` el del otro panel, `%f` selección, `%F` la del otro panel, `%d` directorio, `%D` el del otro panel, `%a` argumentos, `%m` salida en un menú, `%u` salida como lista de ficheros, `%i` ignorar la salida, `%%` un `%`. Admite los modificadores `:p :h :t :r :e`.
+- **Macros:** `%c` fichero bajo el cursor, `%C` el del otro panel, `%f` selección, `%F` la del otro panel, `%d` directorio, `%D` el del otro panel, `%a` argumentos, `%m` salida en un menú, `%u` salida como lista operable (sección 14), `%i` ignorar la salida, `%%` un `%`. Admite los modificadores `:p :h :t :r :e`.
 - **Seguridad:** toda macro se expande entrecomillada para el shell. Un fichero llamado `; rm -rf ~` es solo un nombre. Pruébalo, también con nombres que empiezan por `-`.
 - Órdenes de usuario en la configuración.
 
@@ -439,12 +441,13 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 1. **Moverse.** Estructura, `input` completo, listado, vista Miller y dos paneles, pestañas, marcas, `f`/`F`, filtro `=`, `config.toml`, tema, preview de texto y abrir con el editor. *Hecha cuando* pasan G-01 a G-05, G-13, G-16 y G-18 y las capturas de pantalla, y se ha medido R-04 y R-06. Los operadores ya se interpretan, pero avisan de que llegan en la fase 2.
 2. **Operar.** Registros, `d y D p P`, papelera, deshacer, renombrar en la fila, `.`, cola, conflictos, portapapeles y `scripts/bench.sh`. *Hecha cuando* pasan todas las G y C, y `docs/BENCH.md` tiene R-01, R-02, R-03 y R-05, o el motivo por el que no se pudo medir alguna.
 3. **Sustituir a vifm.** Línea de órdenes, buscador difuso, reglas de apertura y preview, imágenes e importador. *Hecha cuando* pasan todas las I y las pruebas de seguridad de macros.
-4. **Ir más allá.** Renombrado en bloque con `$EDITOR` (detectando ciclos y colisiones antes de tocar nada), archivos comprimidos como carpetas de solo lectura y comparación de directorios.
+4. **Ir más allá.** Renombrado en bloque con `$EDITOR` (detectando ciclos y colisiones antes de tocar nada), archivos comprimidos como carpetas de solo lectura y comparación de directorios (desde la fase 7, en listas: sección 14).
 
 5. **Darlo a conocer.** Traducción a cuatro idiomas, manual, README y licencia (sección 12), en ese orden: el manual documenta los textos definitivos. *Hecha cuando* pasan todas las L y las M.
 6. **Repartirlo.** Binarios en GitHub y paquete para el AUR (sección 13). *Hecha cuando* pasan todas las P, salvo P-04, que espera al AUR.
+7. **Listas operables.** Los resultados del buscador, de `%u` y de `:compare` se abren en un panel donde funciona la gramática completa (sección 14). *Hecha cuando* pasan todas las V, siguen pasando las demás pruebas (salvo las que describen la ventana antigua de `Ctrl-q`, `%u` y `:compare`, que se reescriben) y `docs/BENCH.md` tiene V-24.
 
-Las fases 1 a 4 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
+Las fases 1 a 7 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
 ## 12. Idiomas, manual y README
 
@@ -520,3 +523,112 @@ En `docs/manual/es/` y `docs/manual/en/`, en Markdown que se lea bien en GitHub,
 | P-04 | El paquete se compila con `makepkg`, pasa las pruebas y `namcap` no encuentra errores |
 | P-05 | Una etiqueta que no coincide con la versión no crea ninguna release |
 | P-06 | R-04 y R-06 siguen dentro de su meta con el binario estático, medidos |
+
+## 14. Listas operables
+
+Una **lista** es un panel cuyas entradas pueden estar en carpetas distintas. Todo lo que sirve en una carpeta sirve en ella: `5j`, `3dd`, `V`, `t`, `yy`, `cw`, `.`, `u`, `=`, `S` y la vista previa. Ejemplo: `/`, escribir `.log`, `Ctrl-q` y `5dd` manda a la papelera cinco registros de cinco carpetas, y `u` los devuelve.
+
+La **carpeta de origen** es la que mostraba el panel cuando se creó la lista. En el buscador coincide con la raíz de la búsqueda.
+
+### De dónde salen
+
+| Origen | Qué contiene | Orden inicial |
+| --- | --- | --- |
+| `Ctrl-q` en el buscador | Los resultados que se ven, hasta 1000 | El del buscador, los mejores primero |
+| `:!orden %u` | Los ficheros que escribe la orden, uno por línea | El de la salida |
+| `:compare` | En cada panel, sus propias diferencias | Por ruta |
+
+- El título dice qué es, de dónde sale y cuántas entradas tiene. Si está recortada, o la búsqueda no había terminado, lo dice: «1000 de 5321».
+- Las rutas repetidas entran una vez. En `%u`, las líneas que no llevan a ningún fichero se descartan y se avisa de cuántas. Si no queda ninguna, no se abre la lista.
+- `:compare` abre una lista en cada panel. La izquierda tiene lo que solo está a la izquierda y lo que difiere; la derecha, lo suyo. Cada entrada lleva un signo que lo indica, también sin color. Así cada ruta pertenece a un solo panel y `dd` no es ambiguo. Un panel sin diferencias propias sigue en su carpeta. `:compare!` marca las diferencias en las carpetas, como ahora, y no abre listas. Comparar con una lista en alguno de los paneles se rechaza y se explica.
+- Teclear `:!orden %u` exige `shell = true` en `[behavior]` (cambio de `shell-opcional.md`). Desde `[commands]` o un atajo funciona siempre. Las pruebas de esta fase que usan `:!` activan la opción.
+- `%m`, `:marks`, `:messages` y las demás ventanas de texto no cambian.
+
+### Qué se ve
+
+- Cada fila enseña la ruta relativa a la carpeta de origen, o la completa si está fuera. La carpeta va atenuada. Si no cabe, se recorta la carpeta y se conserva el nombre.
+- Salen también los ocultos, porque alguien los pidió. `za` avisa de que en una lista no hace nada.
+- `=`, `:filter`, `:select`, `:search` y `n` comparan con la ruta que se ve. `f` y `F` saltan por la primera letra del **nombre**, no de la ruta.
+- `S` ordena como siempre y añade la opción «orden original».
+- En la vista Miller, la columna izquierda enseña la carpeta de origen, que es adonde lleva `h`.
+
+### Entrar, salir y volver
+
+| Tecla | En una lista |
+| --- | --- |
+| `l`, `Enter` | Como en una carpeta: entra en un directorio o abre un fichero |
+| `gf` | Va a la carpeta real del fichero, con el cursor sobre él |
+| `h`, `gh` | Sale a la carpeta de origen, con el cursor donde estaba |
+| `Ctrl-o`, `Ctrl-i` | Recorren el historial, que incluye las listas |
+| `zd` | Quita entradas de la lista **sin tocar los ficheros**. Admite conteo, marcas y visual |
+
+- `gf`, `gh` y `zd` son atajos nuevos. Fuera de una lista, `gh` sube un nivel, como en vifm, y los otros dos avisan de que solo sirven en listas.
+- Volver a una lista conserva su orden, filtro, marcas y cursor, sin lo que ya no exista. Es distinto de vifm, donde una lista se pierde al salir: apúntalo en `DECISIONS.md`.
+- Las listas no se guardan al cerrar ferruxe. La sesión guarda la carpeta de origen, que es también la que recibe la función `fe`.
+- `T` y `Ctrl-u` llevan la lista consigo. `Alt-i` lleva el otro panel a la carpeta real del fichero bajo el cursor.
+- `mX` guarda la carpeta real y el nombre. `'X` salta dentro de la lista si el fichero está en ella; si no, va a su carpeta.
+
+### Operar
+
+- Los operadores, `.`, `gv`, los rangos y los registros actúan sobre rutas completas.
+- **Directorio y contenido a la vez.** Si se eligen un directorio y algo que está dentro, `d`, `D`, `y`, `F5` y `F6` actúan solo sobre el directorio, y el aviso cuenta lo que se ha hecho de verdad.
+- **Pegar en una lista.** Una lista no es una carpeta. `p`, `P`, `al`, `rl`, `F7`, `:mkdir`, `:touch` con un nombre nuevo, y `F5` o `F6` hacia un panel que muestra una lista, no hacen nada y lo explican.
+- **Nombres repetidos.** Si se copian, mueven o enlazan a una carpeta dos ficheros elegidos que se llaman igual, se pregunta **antes de empezar** si numerarlos (`informe.pdf`, `informe (2).pdf`) o cancelar. Nunca se trata como un conflicto con el destino, porque «sobrescribir» haría que uno sustituyera al otro. Vale también para `p` en una carpeta normal con un registro llenado desde una lista. Lo que ya existía en el destino sigue el diálogo de conflictos de siempre.
+- **Renombrar en la fila** cambia solo el nombre, nunca la carpeta.
+- **Renombrar en bloque** abre en el editor las rutas que se ven. Cambiar la parte de la carpeta es un error que se explica y permite volver a editar, igual que las colisiones, que se comprueban carpeta por carpeta. No se admiten a la vez un directorio y algo de dentro.
+- **Macros.** `%d` es la carpeta de origen y las órdenes se ejecutan en ella. `%c` y `%f` son rutas relativas a `%d`, o completas si están fuera. `%C` y `%F` siguen siendo completas.
+
+### Que la lista diga la verdad
+
+- La lista recuerda todas sus rutas y enseña las que existen. Por eso, lo que se corta desaparece y con `u` vuelve a su sitio.
+- Al renombrar desde ferruxe, la entrada cambia de ruta con el fichero, y con ella lo que cuelgue de un directorio. `u` lo deshace. Al mover a otra carpeta, la entrada desaparece.
+- Se actualiza al terminar una operación propia, al volver a ella y cuando cambia una de las carpetas de las filas visibles. No se vigilan todas las carpetas: con miles de rutas agotaría los límites del sistema.
+- **Antes de operar** se comprueba que existen todos los ficheros elegidos. Si falta alguno, no se toca ninguno, se actualiza la lista y se avisa. Si no, un `5dd` se llevaría otros cinco.
+- Las teclas escritas justo después de una operación esperan a que la lista se actualice, como en las carpetas.
+
+### Arquitectura
+
+- El origen de un panel pasa a ser un tipo propio con tres casos: carpeta, archivo comprimido y lista. El historial guarda orígenes, no rutas.
+- Cada entrada se identifica por su **ruta completa**. Marcas, ancla, última visual y búsqueda del cursor dejan de usar solo el nombre. No sirve meter una ruta relativa en `Entry::name`: rompería los ocultos, `f`, el orden, el renombrado y las comparaciones con `pane.dir`.
+- Revisa cada uso de `pane.dir` y decide si significa «carpeta de origen», «carpeta de este fichero» o «esto no vale en una lista».
+- `core` sigue sin tocar el disco. Leer los datos de las rutas y comprobar que existen se hace en los hilos de trabajo.
+- Este cambio va primero, solo, con todas las pruebas y capturas de pantalla iguales que antes.
+- No añadas nociones de servidor ni de máquina a las rutas.
+
+### Fuera de esta fase
+
+- `:grep`. Llegará en una fase posterior, y sus resultados serán una lista más.
+- Copiar de un lado a otro las diferencias de `:compare`. Es la fase de sincronizar.
+- Guardar listas con nombre o entre sesiones, y añadirles ficheros a mano.
+
+### Criterios de aceptación
+
+Cada texto nuevo va en los cuatro catálogos, y el manual en español y en inglés explica las listas y nombra los atajos nuevos (siguen valiendo L-01 a L-06, M-01 y M-02).
+
+| Id | Criterio |
+| --- | --- |
+| V-01 | `Ctrl-q` en el buscador abre una lista en el panel, en el mismo orden. Con más de 1000 resultados el título dice cuántos se ven y cuántos hay |
+| V-02 | `%u` abre una lista sin rutas repetidas y avisa de las líneas que no son ficheros. Admite rutas fuera de la carpeta de origen y nombres que no son UTF-8. Sin ningún fichero, no abre nada |
+| V-03 | `:compare` abre en cada panel sus propias diferencias, con signo. `dd` en un lado no toca el otro |
+| V-04 | `5j`, `G`, `3G`, `Ctrl-d`, `f` y `;` se mueven por la lista igual que por una carpeta. `f` usa el nombre, no la ruta |
+| V-05 | `3dd` en una lista con tres carpetas manda esos tres ficheros a la papelera. `u` los devuelve a su carpeta y a su sitio en la lista |
+| V-06 | Tras `2dd` y una pausa, `.` corta los dos siguientes. `Vjd` y las marcas con `t` actúan sobre lo mismo que en una carpeta |
+| V-07 | Dos ficheros con el mismo nombre en carpetas distintas se marcan, cortan y renombran por separado |
+| V-08 | Con un directorio y un fichero suyo elegidos, `d`, `D`, `y`, `F5` y `F6` terminan sin errores y actúan solo sobre el directorio |
+| V-09 | `yy` en una lista y `p` en una carpeta, `F5` y `F6` copian o mueven desde cada carpeta real |
+| V-10 | Dos elegidos con el mismo nombre hacia una carpeta: se pregunta antes de tocar nada. Al numerar, llegan los dos con su contenido; al cancelar, no cambia nada. Se prueba con `p`, `P`, `al`, `F5` y `F6` |
+| V-11 | `p`, `P`, `al`, `rl`, `F7` y `:mkdir` en una lista, y `F5` hacia una lista, no cambian el disco y dicen por qué |
+| V-12 | `cw` cambia el nombre en su carpeta, la fila conserva su sitio y `u` lo deshace. Una `/` en el nombre se rechaza |
+| V-13 | El renombrado en bloque con ficheros de tres carpetas los renombra todos o ninguno. Rechaza cambios de carpeta y colisiones, y admite el mismo nombre nuevo en dos carpetas |
+| V-14 | Al renombrar un directorio de la lista, lo listado que está dentro sigue ahí con su ruta nueva |
+| V-15 | `zd`, `3zd` y `zd` en visual quitan entradas y el disco no cambia. Después, `dd` actúa sobre lo que queda bajo el cursor |
+| V-16 | `gf` va a la carpeta real con el cursor sobre el fichero, aunque esté oculto. `h` y `gh` salen a la carpeta de origen |
+| V-17 | Tras entrar en un directorio de la lista, `Ctrl-o` vuelve a ella con su orden, filtro, marcas y cursor |
+| V-18 | Si otro programa borra un fichero visible, su fila desaparece sin pulsar nada |
+| V-19 | Si otro programa borra uno de los cinco elegidos y la lista aún no lo sabe, `5dd` no toca ninguno, avisa y actualiza |
+| V-20 | `=` filtra por la ruta visible. `dd` con marcas que el filtro esconde se rechaza, como en una carpeta. `S` ordena y permite volver al orden original |
+| V-21 | `:!orden %f` y `%c` reciben rutas que funcionan desde `%d`, con espacios, comillas y guion inicial |
+| V-22 | `mX` y `'X` funcionan dentro de una lista y desde otra carpeta |
+| V-23 | Capturas a 60×20, 90×30 y 160×45, los tamaños de `tests/screens.rs`, en las vistas Miller y de dos paneles: el nombre se ve aunque la carpeta se recorte |
+| V-24 | Medido: una lista de 10 000 rutas aparece en menos de 100 ms con caché caliente, y una tecla en ella responde en menos de 16 ms (percentil 99). R-04, R-05 y R-06 siguen dentro de su meta |
+| V-25 | Prueba de propiedades: tras una secuencia al azar de `dd`, `cw`, `zd`, `F6`, `u` y `Ctrl-r` en una lista, no se pierde ningún fichero y toda fila visible existe |

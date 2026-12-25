@@ -120,9 +120,8 @@
 - **`:filter` oculta lo que coincide** y `:filter!` lo deja, como vifm. La tecla
   `=` sigue dejando lo que coincide.
 - **`:!` se detiene si la orden falla**, para que el error se pueda leer.
-- **`%m` y `%u`** muestran la salida en una ventana (hasta 1 MiB); en `%u`,
-  `Enter` va al fichero. No es la vista personalizada de vifm, sobre la que se
-  puede operar.
+- **`%m`** muestra la salida en una ventana (hasta 1 MiB). **`%u`** abre una lista
+  sobre la que se opera, como la vista personalizada de vifm (fase 7).
 - **`:trash empty`** vacía la papelera del usuario y la propia del disco en el
   que estás, tras confirmar. No se puede deshacer y los registros olvidan lo
   que había en ellas. `:empty` hace lo mismo, como en vifm, y solo se acepta
@@ -161,7 +160,7 @@
 - **`Ctrl-h`** alterna ocultos en el buscador, así que ahí no borra: para eso
   está la tecla de borrar.
 - **Límite:** se enseñan los 1000 mejores resultados; el título dice cuántos
-  coinciden y `Ctrl-q` lista esos 1000.
+  coinciden y `Ctrl-q` abre una lista con esos 1000.
 - La búsqueda sigue la sintaxis de `fzf` (`^`, `$`, `!`, `'`),
   que trae `nucleo-matcher` (MPL-2.0).
 
@@ -232,7 +231,8 @@
   `:rename` sin nombre, también con uno, como vifm.
 - **Una línea vacía** deja el nombre como está. Ni más ni menos líneas que
   ficheros. No hay comentarios: un nombre puede empezar por `#`.
-- **Solo nombres**, sin `/`: no se mueven ficheros a otros directorios.
+- **Solo nombres**, sin `/`: no se mueven ficheros a otros directorios. En una
+  lista se enseña la ruta, pero la carpeta no se puede cambiar (fase 7).
 - **Ante un fallo en la lista** se pregunta si volver a editar lo escrito.
 - **Ciclos:** un fichero del ciclo pasa por `.ferruxe-rename-…-nombre`. Si el
   programa muere justo ahí, ese fichero queda con ese nombre, y no se borra solo.
@@ -267,7 +267,8 @@
   enlaces se comparan por su destino y no se siguen.
 - **Un directorio que solo está en un lado** sale una vez, sin lo que contiene.
 - **Ocultos:** según el panel activo.
-- **`:compare!`** marca; sin `!` no, porque `dd` actúa sobre lo marcado.
+- **`:compare!`** marca; sin `!` no, porque `dd` actúa sobre lo marcado. Desde la
+  fase 7, sin `!` abre una lista en cada panel.
 - **No entra en archivos comprimidos.** Se listan hasta 10 000 diferencias.
 
 ## Fase 5: acordado con el usuario antes de empezar
@@ -357,3 +358,28 @@ Antes de la fase 7. La especificación está en las secciones 8 y 9.
 - **Límite:** lo que interpreta sus argumentos por su cuenta (`awk`, `make`, un
   lanzador no listado o con sus propios argumentos, como `sudo -u otro`).
 - **`:help` sigue listando `:shell`;** el autocompletado y la ayuda de teclas, no.
+
+## Fase 7: listas
+
+Lo que la sección 14 de la especificación no dice.
+
+- **Las listas sobreviven a salir de ellas**, al revés que en vifm: `Ctrl-o` vuelve.
+  Viven en memoria hasta cerrar, y se olvidan cuando ningún panel ni historial
+  las nombra. La pestaña que abre `T` comparte la lista: `zd` en una se ve en la otra.
+- **`zd` no se deshace** con `u` ni se repite con `.`: no toca el disco.
+- **Si falta uno de los elegidos** no se toca ninguno. Lo comprueba el motor justo
+  antes de empezar, no el panel. `yy` no lo comprueba, porque no toca nada; el
+  pegado avisa entonces, como en un directorio.
+- **Nombres repetidos:** se pregunta en `p`, `P`, `al`, `rl`, `F5`, `F6`, `:copy` y
+  `:move`. El sí numera; el no lo cancela todo. Lo que ya había en el destino sigue
+  siendo un conflicto normal.
+- **Renombrar en bloque** un directorio y algo de dentro se rechaza: la segunda
+  ruta dejaría de existir a medias.
+- **`ga`, `yd` y `Alt-i`** usan el directorio real del fichero bajo el cursor;
+  `%d`, `:cd` relativo y el shell, el de origen.
+- **`:compare`:** «este panel» es el activo. Lo que no se puede leer sale en los
+  dos lados con `?`. Dentro de una lista se rechaza: no es un directorio.
+- **Límites de `%u`:** 10 000 ficheros y 16 MiB de salida. Pasado eso, el título
+  dice «recortada».
+- **La vigilancia** solo mira los directorios de las filas en pantalla: una lista
+  puede tocar miles y el sistema limita cuántos se vigilan.

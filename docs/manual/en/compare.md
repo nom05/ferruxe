@@ -5,11 +5,12 @@
 1. Put a directory in each pane.
 2. Type `:compare`.
 
-You get a list of what is extra, missing or different. `<cr>` goes to the file and
-`<esc>` closes the list.
+Each pane becomes a [list](lists.md) with its differences: `+` is what is only
+there, `≠` what differs and `?` what could not be read. `dd` on one side does not
+touch the other. `gh` leaves the list. A pane without differences stays as it was.
 
-`:compare!` also marks the differences in both panes, so that you can act on them.
-Remember that `dd` acts on whatever is marked. `<esc>` removes the marks.
+`:compare!` opens no lists: it marks the differences in both directories. Remember
+that `dd` acts on whatever is marked. `<esc>` removes the marks.
 
 ## What is compared
 
@@ -19,4 +20,4 @@ Remember that `dd` acts on whatever is marked. `<esc>` removes the marks.
 - A directory that is only on one side appears once, without what it contains.
 - Hidden files count if they are visible in the active pane.
 - It does not enter archives.
-- The list holds up to 10,000 differences.
+- It goes up to 10,000 differences. If there are more, the title says “cut short”.

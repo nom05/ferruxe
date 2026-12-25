@@ -73,9 +73,10 @@ pub enum Request {
         paths: Vec<PathBuf>,
         change: ModeChange,
     },
-    /// Into `dest` if it is a directory; else one file, under that name.
+    /// Into `dest`, each with its name, if it is a directory; else one file,
+    /// that takes the name of `dest`.
     Into {
-        paths: Vec<PathBuf>,
+        files: Vec<(PathBuf, OsString)>,
         dest: PathBuf,
         mode: Mode,
     },
@@ -85,6 +86,30 @@ pub enum Request {
     },
     /// Undo, or redo what was undone.
     Invert(Journal),
+    /// Only if all these files are still there.
+    Checked {
+        paths: Vec<PathBuf>,
+        request: Box<Request>,
+    },
+}
+
+impl Request {
+    /// The files it takes, for those that were chosen one by one.
+    pub fn sources(&self) -> Vec<PathBuf> {
+        match self {
+            Self::Transfer(items) => items.iter().map(|i| i.from.clone()).collect(),
+            Self::Trash(paths) | Self::Delete(paths) | Self::Chmod { paths, .. } => paths.clone(),
+            Self::Rename { from, .. } => vec![from.clone()],
+            Self::RenameMany(pairs) | Self::Link { items: pairs, .. } => {
+                pairs.iter().map(|(from, _)| from.clone()).collect()
+            }
+            Self::Into { files, .. } => files.iter().map(|(from, _)| from.clone()).collect(),
+            Self::Checked { paths, .. } => paths.clone(),
+            Self::MakeDir { .. } | Self::Touch(_) | Self::EmptyTrash { .. } | Self::Invert(_) => {
+                Vec::new()
+            }
+        }
+    }
 }
 
 /// A file that is now somewhere else, for whoever remembers its path.
@@ -109,6 +134,8 @@ pub struct Report {
     pub cancelled: bool,
     /// Left alone because their file system has no trash.
     pub no_trash: Vec<PathBuf>,
+    /// Files that were gone before starting: nothing was touched.
+    pub missing: Vec<PathBuf>,
 }
 
 impl Report {
@@ -162,6 +189,27 @@ pub struct Engine {
 impl Engine {
     /// Runs an operation to its end. Blocks: call it from a worker.
     pub fn run(&self, request: &Request, control: &Control) -> Report {
+        if let Request::Checked { paths, request } = request {
+            let gone = |e: io::Error| {
+                matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                )
+            };
+            let missing: Vec<PathBuf> = paths
+                .iter()
+                .filter(|path| path.symlink_metadata().is_err_and(gone))
+                .cloned()
+                .collect();
+            if missing.is_empty() {
+                return self.run(request, control);
+            }
+            // Those that are left may not be the ones that were wanted.
+            return Report {
+                missing,
+                ..Report::default()
+            };
+        }
         let run = Run {
             sys: &*self.sys,
             trash: &self.trash,
@@ -182,9 +230,11 @@ impl Engine {
             Request::MakeDir { paths, parents } => run.make_dirs(paths, *parents),
             Request::Touch(paths) => run.touch(paths),
             Request::Chmod { paths, change } => run.chmod(paths, change),
-            Request::Into { paths, dest, mode } => run.put_into(paths, dest, *mode),
+            Request::Into { files, dest, mode } => run.put_into(files, dest, *mode),
             Request::EmptyTrash { near } => run.empty_trash(near),
             Request::Invert(journal) => run.invert(journal),
+            // Seen to above.
+            Request::Checked { .. } => {}
         }
         let losses = run.losses.into_inner().unwrap_or_else(|e| e.into_inner());
         let mut report = run.report.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -259,7 +309,7 @@ pub(super) fn temporary(near: &Path) -> PathBuf {
 }
 
 /// `foto (2).jpg`, `datos (2).tar.gz`.
-fn free_name(path: &Path) -> PathBuf {
+pub fn with_number(path: &Path, n: u64) -> PathBuf {
     let name = path.file_name().unwrap_or_default().as_bytes();
     let mut dot = name
         .iter()
@@ -269,15 +319,45 @@ fn free_name(path: &Path) -> PathBuf {
     if name[..dot].ends_with(b".tar") && dot > 4 {
         dot -= 4;
     }
-    (2u64..)
-        .map(|n| {
-            let mut out = name[..dot].to_vec();
-            out.extend(format!(" ({n})").bytes());
-            out.extend(&name[dot..]);
-            path.with_file_name(OsString::from_vec(out))
-        })
+    let mut out = name[..dot].to_vec();
+    out.extend(format!(" ({n})").bytes());
+    out.extend(&name[dot..]);
+    path.with_file_name(OsString::from_vec(out))
+}
+
+fn free_name(path: &Path) -> PathBuf {
+    (2..)
+        .map(|n| with_number(path, n))
         .find(|p| Stat::of(p).is_err())
         .expect("some number is free")
+}
+
+/// Gives other names to those that would land on another of the same request,
+/// or on one that is in its place already. `None` if there are none.
+pub fn told_apart(pairs: &[(PathBuf, PathBuf)], moves: bool) -> Option<Vec<PathBuf>> {
+    let mut times: HashMap<&Path, usize> = HashMap::new();
+    for (_, to) in pairs {
+        *times.entry(to).or_default() += 1;
+    }
+    if times.values().all(|n| *n == 1) {
+        return None;
+    }
+    let mut taken: HashSet<PathBuf> = pairs
+        .iter()
+        .filter(|(from, to)| from == to || times[to.as_path()] == 1)
+        .map(|(_, to)| to.clone())
+        .collect();
+    let named = pairs.iter().map(|(from, to)| {
+        let stays = times[to.as_path()] == 1 || (moves && from == to);
+        if stays || taken.insert(to.clone()) {
+            return to.clone();
+        }
+        (2..)
+            .map(|n| with_number(to, n))
+            .find(|to| taken.insert(to.clone()))
+            .expect("some number is free")
+    });
+    Some(named.collect())
 }
 
 /// The destination is the directory itself or something inside it. Compares
@@ -1456,18 +1536,19 @@ impl Run<'_> {
         }
     }
 
-    fn put_into(&self, paths: &[PathBuf], dest: &Path, mode: Mode) {
+    fn put_into(&self, files: &[(PathBuf, OsString)], dest: &Path, mode: Mode) {
         let is_dir = fs::metadata(dest).is_ok_and(|m| m.is_dir());
-        if !is_dir && paths.len() > 1 {
+        if !is_dir && files.len() > 1 {
             return self.report().fail(dest, "error-not-dir");
         }
-        let items: Vec<Item> = paths
+        let items: Vec<Item> = files
             .iter()
-            .map(|from| Item {
+            .map(|(from, name)| Item {
                 from: from.clone(),
-                to: match from.file_name() {
-                    Some(name) if is_dir => dest.join(name),
-                    _ => dest.to_path_buf(),
+                to: if is_dir {
+                    dest.join(name)
+                } else {
+                    dest.to_path_buf()
                 },
                 mode,
             })
@@ -1717,4 +1798,37 @@ pub fn outermost(paths: Vec<PathBuf>) -> Vec<PathBuf> {
         .into_iter()
         .filter(|p| !p.ancestors().skip(1).any(|a| all.contains(a)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apart(pairs: &[(&str, &str)], moves: bool) -> Option<Vec<String>> {
+        let pairs: Vec<_> = pairs.iter().map(|(a, b)| (a.into(), b.into())).collect();
+        let to = told_apart(&pairs, moves)?;
+        Some(to.iter().map(|p| p.display().to_string()).collect())
+    }
+
+    #[test]
+    fn v10_names_are_told_apart() {
+        assert_eq!(apart(&[("/a/x", "/d/x"), ("/b/y", "/d/y")], false), None);
+        let three = [
+            ("/a/x.c", "/d/x.c"),
+            ("/b/x.c", "/d/x.c"),
+            ("/c/x.c", "/d/x.c"),
+        ];
+        let wanted = ["/d/x.c", "/d/x (2).c", "/d/x (3).c"];
+        assert_eq!(apart(&three, true).unwrap(), wanted);
+        // A number that another one has already.
+        let taken = [("/a/x", "/d/x"), ("/b/x", "/d/x"), ("/c/x (2)", "/d/x (2)")];
+        assert_eq!(
+            apart(&taken, true).unwrap(),
+            ["/d/x", "/d/x (3)", "/d/x (2)"]
+        );
+        // One that is in its place stays, or is copied next to itself.
+        let there = [("/a/x", "/d/x"), ("/d/x", "/d/x")];
+        assert_eq!(apart(&there, true).unwrap(), ["/d/x (2)", "/d/x"]);
+        assert_eq!(apart(&there, false).unwrap(), ["/d/x (2)", "/d/x (3)"]);
+    }
 }

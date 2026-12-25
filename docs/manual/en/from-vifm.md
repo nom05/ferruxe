@@ -38,5 +38,6 @@ The rest goes to the report.
 | `:!` always uses `/bin/sh` | Uses your shell |
 | Macros need no quotes, and some are refused | Pastes them into the command |
 | `<cr>` enters archives | Depends on your rules |
-| `%m` and `%u` show a window | A menu, and a view you can operate on |
+| `%m` shows a window | A menu |
+| You can go back to a [list](lists.md) (`%u`) with `<c-o>` | It is lost when you leave it |
 | There is no `:mount`, plugins or `vifmrc` | Yes |

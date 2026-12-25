@@ -10,16 +10,24 @@ pub enum SortKey {
     Extension,
     Size,
     Modified,
+    /// As they were found. Only lists have such an order.
+    Original,
 }
 
 impl SortKey {
-    pub const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Name,
         Self::NameIgnoreCase,
         Self::Extension,
         Self::Size,
         Self::Modified,
+        Self::Original,
     ];
+
+    /// Those that make sense in a directory, or in a list.
+    pub fn offered(in_list: bool) -> &'static [Self] {
+        if in_list { &Self::ALL } else { &Self::ALL[..5] }
+    }
 
     /// Name in the state file.
     pub fn id(self) -> &'static str {
@@ -29,6 +37,7 @@ impl SortKey {
             Self::Extension => "ext",
             Self::Size => "size",
             Self::Modified => "mtime",
+            Self::Original => "original",
         }
     }
 
@@ -44,6 +53,7 @@ impl SortKey {
             Self::Extension => "sort-ext",
             Self::Size => "sort-size",
             Self::Modified => "sort-mtime",
+            Self::Original => "sort-original",
         }
     }
 }
@@ -64,6 +74,11 @@ impl Default for Sort {
 }
 
 impl Sort {
+    pub const ORIGINAL: Self = Self {
+        key: SortKey::Original,
+        reverse: false,
+    };
+
     /// Directories first, then the key, then the name.
     pub fn compare(self, a: &Entry, b: &Entry) -> Ordering {
         let by_dir = b.is_dir().cmp(&a.is_dir());
@@ -72,7 +87,7 @@ impl Sort {
         }
         let (x, y) = (a.name.as_bytes(), b.name.as_bytes());
         let by_key = match self.key {
-            SortKey::Name => Ordering::Equal,
+            SortKey::Name | SortKey::Original => Ordering::Equal,
             SortKey::NameIgnoreCase => compare(x, y, true),
             SortKey::Extension => natural_cmp(extension(x), extension(y)),
             SortKey::Size => a.size.cmp(&b.size),
@@ -83,7 +98,12 @@ impl Sort {
     }
 
     pub fn apply(self, entries: &mut [Entry]) {
-        entries.sort_unstable_by(|a, b| self.compare(a, b));
+        match self.key {
+            SortKey::Original if self.reverse => entries.reverse(),
+            SortKey::Original => {}
+            // Stable: in a list two files may have the same name.
+            _ => entries.sort_by(|a, b| self.compare(a, b)),
+        }
     }
 }
 

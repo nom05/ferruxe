@@ -44,9 +44,11 @@ They take a count and work after an operator, except `f`, `F` and `'`.
 | Keys | Action |
 | --- | --- |
 | `h`, `<left>` | Parent directory. `3h` goes up three |
+| `gh` | Go up a directory or, in a [list](lists.md), leave it |
+| `gf` | In a list, go to the directory of the file |
 | `l`, `<right>`, `<cr>` | Enter the directory or open the file |
 | `m` | Set a mark with the letter you type |
-| `<c-o>`, `<c-i>` | Back and forward in the history |
+| `<c-o>`, `<c-i>` | Back and forward in the history, which includes lists |
 | `gb` | Open in the background |
 | `ga` | Measure the size of the directory |
 | `zt`, `zz`, `zb` | Put the cursor at the top, middle or bottom of the screen |
@@ -98,6 +100,7 @@ With several files selected or marked, your editor opens. This is explained in
 | `/` | [Fuzzy finder](finder.md) |
 | `=` | Filter the list as you type. `<cr>` keeps the filter and `<esc>` removes it |
 | `za` | Show or hide hidden files |
+| `zd` | Take files out of a [list](lists.md) without touching them |
 | `S` | Sort menu |
 | `:` | [Command line](command-line.md) |
 

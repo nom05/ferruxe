@@ -209,6 +209,7 @@ ask-delete-many =
        *[other] Borrar { $n } ficheiros para sempre? Non se pode desfacer
     }
 ask-empty-trash = Baleirar o lixo? Todo o que hai en { $path } e no deste disco bórrase para sempre. Non se pode desfacer
+ask-same-names = Hai { $n } ficheiros co nome repetido, como «{ $name }». Numeralos?
 ask-edit-again = { $why }. Volver editar a lista?
 ask-quit =
     { $n ->
@@ -272,28 +273,31 @@ bulk-return = «{ $name }»: leva un retorno de carro
 bulk-bad-name = «{ $name }»: { $why }
 bulk-repeated = «{ $name }» está repetido
 bulk-exists = «{ $name }» xa existe
+bulk-other-dir = «{ $name }»: aquí só se cambia o nome, non o directorio
 bulk-newline = «{ $name }» leva un salto de liña: renoméao á parte con cw
+bulk-nested = hai elixido un directorio e algo de dentro: renómeaos por separado
 bulk-cancelled = renomeado cancelado: non se tocou nada
 bulk-nothing = nada que renomear
 compare-in-archive = non se compara o que está dentro dun arquivo comprimido
 compare-same = os dous paneis están no mesmo directorio
+compare-in-list = para comparar, sae antes da lista con gh
 compare-cancelled = comparación cancelada
 compare-failed = comparar: { $why }
 compare-equal = os dous directorios son iguais
-compare-title = { $left } ↔ { $right }
-compare-title-cut = { $left } ↔ { $right } (cortado)
-compare-only-here = só aquí
-compare-only-there = só alí
-compare-different = distinto
-compare-unreadable = ilexible
+compare-done = { $here } neste panel e { $there } no outro
+compare-marked =
+    { $n ->
+        [one] { $n } diferenza marcada
+       *[other] { $n } diferenzas marcadas
+    }
+compare-marked-cut = { $n } diferenzas marcadas: hai máis
 editor-needs-terminal = o editor precisa o terminal: ábreo con Intro
-finder-title = Resultados de «{ $text }»
-finder-title-some = Resultados de «{ $text }»: { $shown } de { $total }
 not-a-command = «{ $text }» non é unha orde
 mark-set = marca { $name } posta
 no-last-find = non hai ningún f nin F que repetir
 mark-missing = a marca { $name } non existe
 mark-elsewhere = a marca { $name } está noutro directorio
+mark-not-listed = a marca { $name } non está na lista
 mark-file-gone = o ficheiro da marca { $name } non está
 no-name-starts = ningún nome comeza por «{ $c }» nese sentido
 link-broken = a ligazón está rota
@@ -319,6 +323,35 @@ command-loops = «{ $name }» chámase a si mesma sen fin
 command-gone = «{ $name }» xa non existe
 mark-not-here = a marca { $name } non está aquí
 list-empty = { $title }: non hai nada
+list-find = buscar «{ $text }»
+list-compare = diferenzas con { $path }
+list-count =
+    { $n ->
+        [one] { $n } ficheiro
+       *[other] { $n } ficheiros
+    }
+list-count-of = { $n } de { $total }
+list-count-unfinished = { $n } de { $total }, sen rematar
+list-count-cut = { $n }, recortada
+list-no-files = { $what }: ningún ficheiro na saída
+list-not-files =
+    { $n ->
+        [one] { $n } liña da saída non leva a ningún ficheiro
+       *[other] { $n } liñas da saída non levan a ningún ficheiro
+    }
+list-only = iso só serve nunha lista
+list-shows-hidden = unha lista amosa sempre os ocultos
+list-not-a-dir = unha lista non é un directorio: non se pode poñer nada nela
+list-dropped =
+    { $n ->
+        [one] { $n } ficheiro fóra da lista, sen tocalo
+       *[other] { $n } ficheiros fóra da lista, sen tocalos
+    }
+list-missing =
+    { $n ->
+        [one] xa non existe { $path }: non se tocou nada
+       *[other] xa non existen { $n }, como { $path }: non se tocou nada
+    }
 no-previous-dir = non hai directorio anterior
 needs-name = «{ $name }» precisa un nome
 one-target = «{ $name }» admite un só destino
@@ -434,6 +467,9 @@ key-rename-start = renomear desde o inicio
 key-rename-empty = renomear desde cero
 key-rename-stem = renomear sen a extensión
 key-hidden = amosar ou agochar ocultos
+key-drop-entries = quitar da lista
+key-real-dir = ir ao directorio do ficheiro
+key-parent-or-out = subir, ou saír da lista
 key-filter = filtrar a lista
 key-fuzzy = buscador difuso
 key-command-line = liña de ordes
@@ -488,6 +524,7 @@ sort-iname = nome (Aa)
 sort-ext = extensión
 sort-size = tamaño
 sort-mtime = data
+sort-original = orde orixinal
 
 ## command line, keys and macros
 

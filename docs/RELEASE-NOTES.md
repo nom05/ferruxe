@@ -4,6 +4,12 @@ To paste at the top of the draft release, above the notes that GitHub generates.
 
 ## Next version
 
+**Lists you can work on.** `Ctrl-q` in the finder, `%u` and `:compare` now open a
+pane with files from any directories, instead of a window. Everything works there:
+`3dd`, `V`, `cw`, `.`, `u`, `=`… New keys: `gf` goes to the directory of a file,
+`gh` leaves the list and `zd` takes files out of it without touching them.
+`:compare` opens one list in each pane, with its own differences.
+
 **Shell commands are now off by default.** If you use `:!`, `:!!`, `s`, `:shell`
 or `,t`, add this to your `config.toml` (`,c` opens it) to keep them:
 

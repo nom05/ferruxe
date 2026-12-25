@@ -3,11 +3,12 @@
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
+use super::files::Extent;
 use super::{Effect, Mode, State};
 use crate::find::{Found, Hit, Query};
+use crate::fs::Member;
 use crate::i18n::Text;
 use crate::input::{Key, KeyCode, LineEdit, LineOutcome};
-use crate::text;
 
 #[derive(Debug, Clone)]
 pub struct Finder {
@@ -146,7 +147,7 @@ impl State {
             p.show_hidden |= dotted;
             p.filter = Default::default();
         });
-        if path.parent() == Some(self.pane().dir()) {
+        if !self.pane().is_list() && path.parent() == Some(self.pane().dir()) {
             let pane = self.pane_mut();
             if let Some(at) = pane.position(&path) {
                 pane.cursor = at;
@@ -168,31 +169,20 @@ impl State {
             return;
         }
         let shown = finder.hits.len();
-        let title = if finder.matched > shown {
-            Text::new("finder-title-some")
-                .with("shown", shown)
-                .with("total", finder.matched)
+        let what = Text::new("list-find").with("text", finder.line.text());
+        let extent = if finder.matched > shown || !finder.done {
+            Extent::Of {
+                total: finder.matched.max(shown),
+                unfinished: !finder.done,
+            }
         } else {
-            Text::new("finder-title")
-        }
-        .with("text", finder.line.text());
-        let title = self.catalog().text(&title);
-        let lines = finder
-            .hits
-            .iter()
-            .map(|h| text::sanitize(&h.path.to_string_lossy()).into_owned())
-            .collect();
-        let paths = finder
-            .hits
-            .iter()
-            .map(|h| Some(finder.root.join(&h.path)))
-            .collect();
-        self.close_finder();
-        self.mode = Mode::List {
-            title,
-            lines,
-            paths,
-            cursor: 0,
+            Extent::Whole
         };
+        let origin = finder.root.clone();
+        let path = |hit: &Hit| Member::new(origin.join(&hit.path), None);
+        let members = finder.hits.iter().map(path).collect();
+        self.close_finder();
+        let pane = self.current_tab().active;
+        self.open_list(pane, what, extent, origin, members, false);
     }
 }

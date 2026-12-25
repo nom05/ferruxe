@@ -14,6 +14,9 @@ impl State {
         if here.is_archive() || other.is_archive() {
             return Err("compare-in-archive".into());
         }
+        if here.is_list() || other.is_list() {
+            return Err("compare-in-list".into());
+        }
         if here.dir() == other.dir() {
             return Err("compare-same".into());
         }
@@ -67,52 +70,21 @@ impl State {
                 return;
             }
         };
-        if mark {
-            self.mark_differences(&found, &left, &right);
-        }
         if found.differences.is_empty() {
             return self.info("compare-equal");
         }
-        let title = Text::new(if found.truncated {
-            "compare-title-cut"
+        if mark {
+            self.mark_differences(&found, &left, &right);
+            let n = found.differences.len();
+            let id = if found.truncated {
+                "compare-marked-cut"
+            } else {
+                "compare-marked"
+            };
+            self.info(Text::new(id).with("n", n));
         } else {
-            "compare-title"
-        })
-        .with("left", self.display_path(&left))
-        .with("right", self.display_path(&right));
-        let title = self.catalog().text(&title);
-        let words = [
-            "compare-only-here",
-            "compare-only-there",
-            "compare-different",
-            "compare-unreadable",
-        ]
-        .map(|id| self.catalog().get(id));
-        let room = words.iter().map(|w| crate::text::width(w)).max();
-        let room = room.unwrap_or(0);
-        let (lines, paths) = found
-            .differences
-            .iter()
-            .map(|d| {
-                let (what, root) = match d.side {
-                    Side::OnlyLeft => (&words[0], &left),
-                    Side::OnlyRight => (&words[1], &right),
-                    Side::Different => (&words[2], &left),
-                    Side::Unknown => (&words[3], &left),
-                };
-                let slash = if d.is_dir { "/" } else { "" };
-                let name = d.path.to_string_lossy();
-                let pad = room - crate::text::width(what);
-                let line = format!("{what}{:pad$}  {}{slash}", "", crate::text::sanitize(&name));
-                (line, Some(root.join(&d.path)))
-            })
-            .unzip();
-        self.mode = Mode::List {
-            title,
-            lines,
-            paths,
-            cursor: 0,
-        };
+            self.open_differences(&found, [&left, &right]);
+        }
     }
 
     /// Marks, in each pane that still shows what was compared, the entries

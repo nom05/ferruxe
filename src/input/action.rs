@@ -66,6 +66,10 @@ pub enum Command {
     RenameStart,
     RenameEmpty,
     RenameStem,
+    /// To the directory where a file of a list is.
+    RealDir,
+    /// Out of the list, without touching the files.
+    DropEntries,
     ToggleHidden,
     Filter,
     FuzzyFind,

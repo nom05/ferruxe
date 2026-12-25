@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, StatxFlags, open, readlinkat, statx};
 
+use super::compare::Side;
 use super::sort::Sort;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub struct Entry {
     pub name: OsString,
     /// Where it is, in a list with files of many directories.
     pub dir: Option<Arc<Path>>,
+    /// What a comparison said of it.
+    pub sign: Option<Side>,
     pub kind: Kind,
     pub size: u64,
     pub mode: u32,
@@ -108,10 +111,7 @@ pub fn list(dir: &Path, sort: Sort) -> io::Result<Listing> {
         }
     }
 
-    let threads = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(MAX_THREADS)
-        .min(names.len() / ENTRIES_PER_THREAD + 1);
+    let threads = workers(names.len());
     let mut entries = if threads == 1 {
         let mut part = read_entries(fd.as_fd(), names);
         sort.apply(&mut part);
@@ -152,6 +152,14 @@ pub fn list(dir: &Path, sort: Sort) -> io::Result<Listing> {
         sort,
         archive: None,
     })
+}
+
+/// How many threads are worth it to read this many files.
+pub(super) fn workers(files: usize) -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS)
+        .min(files / ENTRIES_PER_THREAD + 1)
 }
 
 fn read_entries(dir: BorrowedFd<'_>, names: Vec<(CString, FileType)>) -> Vec<Entry> {
@@ -195,6 +203,7 @@ fn read_entry(dir: BorrowedFd<'_>, name: CString, listed: FileType) -> Entry {
         link: None,
         name: OsString::new(),
         dir: None,
+        sign: None,
     };
     if let Some(s) = stat(dir, &name, AtFlags::SYMLINK_NOFOLLOW) {
         entry.kind = FileType::from_raw_mode(u32::from(s.stx_mode)).into();

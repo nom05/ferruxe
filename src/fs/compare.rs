@@ -26,7 +26,6 @@ pub struct Difference {
     /// From the directories compared.
     pub path: PathBuf,
     pub side: Side,
-    pub is_dir: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -108,17 +107,15 @@ pub fn compare(
                 found.differences.push(Difference {
                     path: dir,
                     side: Side::Unknown,
-                    is_dir: true,
                 });
                 continue;
             }
         };
-        let mut note = |name: &OsString, side, is_dir| {
+        let mut note = |name: &OsString, side| {
             if found.differences.len() < LIMIT {
                 found.differences.push(Difference {
                     path: dir.join(name),
                     side,
-                    is_dir,
                 });
             } else {
                 found.truncated = true;
@@ -126,7 +123,7 @@ pub fn compare(
         };
         for (name, other) in &b {
             let Some(one) = a.remove(name) else {
-                note(name, Side::OnlyRight, other.is_dir());
+                note(name, Side::OnlyRight);
                 continue;
             };
             let kind = |m: &fs::Metadata| {
@@ -159,12 +156,12 @@ pub fn compare(
             };
             match same {
                 Ok(true) => {}
-                Ok(false) => note(name, Side::Different, one.is_dir()),
-                Err(_) => note(name, Side::Unknown, false),
+                Ok(false) => note(name, Side::Different),
+                Err(_) => note(name, Side::Unknown),
             }
         }
-        for (name, one) in &a {
-            note(name, Side::OnlyLeft, one.is_dir());
+        for name in a.keys() {
+            note(name, Side::OnlyLeft);
         }
     }
     if cancelled() {

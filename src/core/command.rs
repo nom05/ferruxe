@@ -6,15 +6,16 @@ use std::path::{Component, Path, PathBuf};
 
 use regex::bytes::{Regex, RegexBuilder};
 
-use super::operate::After;
+use super::files::{Extent, LIMIT};
+use super::operate::{After, first_renamed};
 use super::{Effect, Goal, Mark, Mode, Question, Source, State, UNNAMED};
 use crate::config::View;
-use crate::fs::{Filter, Listing, Sort, SortKey};
+use crate::fs::{Filter, Listing, Member, Sort, SortKey};
 use crate::i18n::Text;
 use crate::input::ex::{self, Address, COMMANDS, Range, Statement};
 use crate::input::macros::{self, Output};
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator};
-use crate::ops::{Mode as Transfer, ModeChange, Request};
+use crate::ops::{Mode as Transfer, ModeChange, Request, outermost, told_apart};
 
 /// How many commands are remembered.
 const HISTORY: usize = 200;
@@ -333,7 +334,10 @@ impl State {
                 "nodotfiles",
                 "scrolloff=",
             ],
-            "sort" => SortKey::ALL.iter().map(|k| k.id()).collect(),
+            "sort" => SortKey::offered(self.pane().is_list())
+                .iter()
+                .map(|k| k.id())
+                .collect(),
             "trash" => vec!["empty"],
             "focus" => vec!["other", "left", "right"],
             _ => Vec::new(),
@@ -587,11 +591,10 @@ impl State {
         )
     }
 
-    fn names_of(paths: &[PathBuf]) -> Vec<OsString> {
-        paths
-            .iter()
-            .filter_map(|p| p.file_name().map(OsString::from))
-            .collect()
+    /// The files as a command run from the directory of the pane finds them.
+    fn names_from(dir: &Path, paths: impl IntoIterator<Item = PathBuf>) -> Vec<OsString> {
+        let name = |path: PathBuf| path.strip_prefix(dir).unwrap_or(&path).into();
+        paths.into_iter().map(name).collect()
     }
 
     fn macro_context(&mut self, range: Option<Range>, args: &str) -> Result<macros::Context, Text> {
@@ -601,13 +604,16 @@ impl State {
         };
         let tab = self.current_tab();
         let (pane, other) = (&tab.panes[tab.active], &tab.panes[1 - tab.active]);
-        let marked: Vec<OsString> = other.marked_entries().map(|e| e.name.clone()).collect();
-        let other_current = other.current().map(|e| e.name.clone());
+        let marked: Vec<OsString> = other
+            .marked_entries()
+            .map(|e| other.label(e).into_owned())
+            .collect();
+        let other_current = other.current().map(|e| other.label(e).into_owned());
         Ok(macros::Context {
             dir: pane.dir().to_path_buf(),
             other_dir: other.dir().to_path_buf(),
-            current: pane.current().map(|e| e.name.clone()),
-            selection: Self::names_of(&selection),
+            current: pane.current().map(|e| pane.label(e).into_owned()),
+            selection: Self::names_from(pane.dir(), selection),
             other_selection: if marked.is_empty() {
                 other_current.iter().cloned().collect()
             } else {
@@ -680,7 +686,7 @@ impl State {
                     '>' => visual.map(|v| v.1),
                     _ => self
                         .mark(name)
-                        .filter(|m| m.dir == pane.dir())
+                        .filter(|m| pane.is_list() || m.dir == pane.dir())
                         .and_then(|m| pane.position(&m.dir.join(m.file.as_deref()?))),
                 };
                 (
@@ -717,8 +723,7 @@ impl State {
             Some(range) => self.lines(range)?,
             None => {
                 let pane = self.pane();
-                let hidden = pane.marked.iter().any(|path| pane.position(path).is_none());
-                if hidden {
+                if pane.marked_entries().count() < pane.marked.len() {
                     return Err("marked-hidden".into());
                 }
                 self.picked()
@@ -792,6 +797,7 @@ impl State {
         let tab = self.current_tab();
         let other = tab.panes[1 - tab.active].dir().to_path_buf();
         let into_other = tab.panes[1 - tab.active].is_archive() && word.is_none();
+        let into_list = tab.panes[1 - tab.active].is_list() && word.is_none();
         let changes = matches!(
             name,
             "mkdir" | "touch" | "move" | "delete" | "rename" | "chmod" | "edit"
@@ -801,6 +807,9 @@ impl State {
                 self.refuse_archive();
             }
             return Ok(());
+        }
+        if matches!(name, "copy" | "move") && into_list {
+            return Err("list-not-a-dir".into());
         }
         match name {
             "cd" => {
@@ -834,6 +843,12 @@ impl State {
                     [path] => Text::new("job-create").with("path", self.display_path(path)),
                     _ => Text::new("job-create-many").with("n", paths.len()),
                 };
+                let pane = self.pane();
+                // A new file would not be in the list. One that is gets a date.
+                let new = name == "mkdir" || paths.iter().any(|p| pane.position(p).is_none());
+                if pane.is_list() && new {
+                    return Err("list-not-a-dir".into());
+                }
                 let request = if name == "touch" {
                     Request::Touch(paths)
                 } else {
@@ -847,7 +862,7 @@ impl State {
                     Some(_) => return Err(Text::new("one-target").with("name", name)),
                     None => other,
                 };
-                let paths = self.targets(range)?;
+                let paths = outermost(self.targets(range)?);
                 let (mode, title, done) = if name == "copy" {
                     (Transfer::Copy, "job-copy", "done-copy")
                 } else {
@@ -856,8 +871,19 @@ impl State {
                 let title = Text::new(title)
                     .with("n", paths.len())
                     .with("place", self.display_path(&dest));
-                let request = Request::Into { paths, dest, mode };
-                self.submit(title, done, After::Record, request);
+                let name = |path: &Path| path.file_name().unwrap_or_default().to_os_string();
+                let into = |from: &PathBuf| (from.clone(), dest.join(name(from)));
+                let pairs: Vec<_> = paths.iter().map(into).collect();
+                let apart = told_apart(&pairs, mode == Transfer::Move);
+                let repeated = apart.as_ref().and_then(|to| first_renamed(&pairs, to));
+                let to = apart.unwrap_or_else(|| pairs.into_iter().map(|(_, to)| to).collect());
+                let files = paths.into_iter().zip(to.iter().map(|to| name(to)));
+                let request = Request::Into {
+                    files: files.collect(),
+                    dest,
+                    mode,
+                };
+                self.submit_apart(repeated, title, done, request);
             }
             "delete" => {
                 let register = match text.as_deref() {
@@ -869,7 +895,7 @@ impl State {
                             .ok_or("register-letter")?,
                     ),
                 };
-                let paths = self.targets(range)?;
+                let paths = outermost(self.targets(range)?);
                 let operator = if bang {
                     Operator::DeleteForever
                 } else {
@@ -915,6 +941,10 @@ impl State {
                     };
                     let key = SortKey::from_id(id)
                         .ok_or_else(|| Text::new("bad-sort").with("text", id))?;
+                    let in_list = self.pane().is_list();
+                    if !SortKey::offered(in_list).contains(&key) {
+                        return Err("list-only".into());
+                    }
                     self.pane_mut().sort = Sort { key, reverse };
                     self.refresh(self.tab, self.current_tab().active);
                 }
@@ -948,7 +978,7 @@ impl State {
                     let pane = self.pane();
                     (0..pane.len())
                         .filter_map(|i| pane.entry(i))
-                        .filter(|e| wanted.is_match(e.name.as_bytes()))
+                        .filter(|e| wanted.is_match(pane.label(e).as_bytes()))
                         .map(|e| pane.path_of(e))
                         .collect()
                 };
@@ -998,7 +1028,7 @@ impl State {
                         file: words.get(2).cloned(),
                     },
                     None => Mark {
-                        dir: pane.dir().to_path_buf(),
+                        dir: pane.current_dir().to_path_buf(),
                         file: pane.current().map(|e| e.name.clone()),
                     },
                 };
@@ -1146,6 +1176,9 @@ impl State {
             "millerview" => self.tab_mut().view = View::Miller,
             "nomillerview" => self.tab_mut().view = View::Dual,
             // Of the active pane, like `za`.
+            "dotfiles" | "nodotfiles" | "dotfiles!" | "invdotfiles" if self.pane().is_list() => {
+                return Err("list-shows-hidden".into());
+            }
             "dotfiles" => self.pane_mut().update_filter(|p| p.show_hidden = true),
             "nodotfiles" => self.pane_mut().update_filter(|p| p.show_hidden = false),
             "dotfiles!" | "invdotfiles" => {
@@ -1175,7 +1208,7 @@ impl State {
             })
             .filter(|&i| {
                 pane.entry(i)
-                    .is_some_and(|e| pattern.is_match(e.name.as_bytes()))
+                    .is_some_and(|e| pattern.is_match(pane.label(e).as_bytes()))
             })
             .collect();
         match matches.len() {
@@ -1235,18 +1268,35 @@ impl State {
         title: String,
         dir: &Path,
         output: Output,
-        lines: Vec<Vec<u8>>,
+        mut lines: Vec<Vec<u8>>,
+        cut: bool,
     ) {
         if !matches!(self.mode, Mode::Normal) {
             return self.warn(Text::new("output-late").with("title", title));
         }
-        let paths = lines
-            .iter()
-            .map(|line| {
-                let name = std::ffi::OsStr::from_bytes(line);
-                (output == Output::Files && !line.is_empty()).then(|| normalize(&dir.join(name)))
-            })
-            .collect();
+        if output == Output::Files {
+            lines.retain(|line| !line.is_empty());
+            let title = Text::raw(title);
+            if lines.is_empty() {
+                return self.warn(Text::new("list-no-files").with("what", title));
+            }
+            let total = lines.len();
+            lines.truncate(LIMIT);
+            let extent = match total > LIMIT {
+                _ if cut => Extent::Cut,
+                true => Extent::Of {
+                    total,
+                    unfinished: false,
+                },
+                false => Extent::Whole,
+            };
+            let path = |line: &Vec<u8>| normalize(&dir.join(std::ffi::OsStr::from_bytes(line)));
+            let members = lines.iter().map(|line| Member::new(path(line), None));
+            let members = members.collect();
+            let pane = self.current_tab().active;
+            return self.open_list(pane, title, extent, dir.to_path_buf(), members, true);
+        }
+        let paths = vec![None; lines.len()];
         let lines = lines
             .iter()
             .map(|line| {

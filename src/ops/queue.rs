@@ -481,12 +481,13 @@ fn plan(request: &Request) -> Plan {
     let made;
     let items = match request {
         Request::Transfer(items) => items,
-        Request::Into { paths, dest, mode } => {
-            made = paths
+        Request::Checked { request, .. } => return plan(request),
+        Request::Into { files, dest, mode } => {
+            made = files
                 .iter()
-                .map(|from| Item {
+                .map(|(from, name)| Item {
                     from: from.clone(),
-                    to: dest.join(from.file_name().unwrap_or_default()),
+                    to: dest.join(name),
                     mode: *mode,
                 })
                 .collect::<Vec<_>>();

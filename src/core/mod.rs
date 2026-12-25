@@ -4,6 +4,7 @@
 mod bulk;
 mod command;
 mod compare;
+mod files;
 mod finder;
 mod launch;
 pub mod layout;
@@ -20,7 +21,7 @@ use crate::config::state::{self, PaneState, TabState};
 use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, View};
 use crate::find::{Found, Query};
 use crate::fs::compare::Comparison;
-use crate::fs::{Filter, FsInfo, Kind, Listing, Sort, SortKey, Users};
+use crate::fs::{Filter, FsInfo, Kind, Listing, Member, Sort, SortKey, Users};
 use crate::i18n::{Catalog, Lang, Text};
 use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
@@ -32,6 +33,7 @@ use crate::preview::{Preview, Request};
 use bulk::Bulk;
 pub use command::{CommandMode, Completion, Run};
 use command::{Origin, Reach};
+pub use files::{Extent, FileList};
 pub use finder::Finder;
 use layout::Layout;
 pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, shown};
@@ -46,6 +48,18 @@ pub enum Effect {
         id: u64,
         dir: PathBuf,
         sort: Sort,
+    },
+    /// Read the files of a list.
+    Gather {
+        id: u64,
+        origin: PathBuf,
+        members: Arc<Vec<Member>>,
+        sort: Sort,
+    },
+    /// Whether some new names are free.
+    CheckNames {
+        id: u64,
+        pairs: Vec<(PathBuf, PathBuf)>,
     },
     FsInfo(PathBuf),
     Preview(Request),
@@ -112,6 +126,11 @@ pub enum Message {
         id: u64,
         result: Result<Arc<Listing>, Text>,
     },
+    /// What is wrong with the new names, if anything.
+    NamesChecked {
+        id: u64,
+        wrong: Option<(PathBuf, Text)>,
+    },
     FsInfo {
         dir: PathBuf,
         info: FsInfo,
@@ -150,6 +169,8 @@ pub enum Message {
         dir: PathBuf,
         output: crate::input::macros::Output,
         lines: Vec<Vec<u8>>,
+        /// It printed more.
+        cut: bool,
     },
 }
 
@@ -219,6 +240,7 @@ pub struct Mark {
 pub struct SortMenu {
     pub cursor: usize,
     pub sort: Sort,
+    pub keys: &'static [SortKey],
 }
 
 #[derive(Debug, Clone)]
@@ -330,6 +352,10 @@ pub struct State {
     mark_on_arrival: Option<PathBuf>,
     /// The names that are in the editor.
     renaming: Option<(u64, Bulk)>,
+    /// The new names that wait to be checked, and what was typed.
+    checking: Option<(u64, bulk::Edited)>,
+    /// The lists that some pane shows or can go back to.
+    lists: BTreeMap<u64, FileList>,
     /// The `[[preview]]` rules, shared with each request.
     viewers: Arc<[Rule]>,
 }
@@ -381,6 +407,8 @@ impl State {
             script_job: None,
             mark_on_arrival: None,
             renaming: None,
+            checking: None,
+            lists: BTreeMap::new(),
             viewers: Arc::from([]),
         };
         state.configure(loaded);
@@ -471,6 +499,11 @@ impl State {
     pub fn pane(&self) -> &Pane {
         let tab = self.current_tab();
         &tab.panes[tab.active]
+    }
+
+    /// The directories whose changes matter to the screen.
+    pub fn watched(&self) -> &[PathBuf] {
+        &self.watched
     }
 
     fn tab_mut(&mut self) -> &mut Tab {
@@ -672,7 +705,7 @@ impl State {
             Action::SetMark(name) => {
                 let pane = self.pane();
                 let mark = Mark {
-                    dir: pane.dir().to_path_buf(),
+                    dir: pane.current_dir().to_path_buf(),
                     file: pane.current().map(|e| e.name.clone()),
                 };
                 self.marks.insert(name, mark);
@@ -718,6 +751,12 @@ impl State {
                 let mark = self
                     .mark(name)
                     .ok_or_else(|| Text::new("mark-missing").with("name", name))?;
+                if pane.is_list() {
+                    let file = mark.file.as_ref().map(|file| mark.dir.join(file));
+                    return file
+                        .and_then(|path| pane.position(&path))
+                        .ok_or_else(|| Text::new("mark-not-listed").with("name", name));
+                }
                 if mark.dir != pane.dir() {
                     return Err(Text::new("mark-elsewhere").with("name", name));
                 }
@@ -775,7 +814,7 @@ impl State {
         if let Motion::Mark(name) = motion
             && !visual
             && let Some(mark) = self.mark(name).cloned()
-            && mark.dir != self.pane().dir()
+            && !self.shows_mark(&mark)
         {
             let goal = match mark.file {
                 Some(file) => Goal::File(mark.dir.join(file)),
@@ -799,6 +838,16 @@ impl State {
         }
     }
 
+    /// Whether a mark is a place in what is shown.
+    fn shows_mark(&self, mark: &Mark) -> bool {
+        let pane = self.pane();
+        if !pane.is_list() {
+            return mark.dir == pane.dir();
+        }
+        let file = mark.file.as_ref().map(|file| mark.dir.join(file));
+        file.is_some_and(|path| pane.position(&path).is_some())
+    }
+
     fn navigate(&mut self, place: impl Into<Source>, goal: Goal) {
         let active = self.current_tab().active;
         self.request(self.tab, active, Pending::new(place, goal));
@@ -807,10 +856,20 @@ impl State {
     fn request(&mut self, tab: usize, pane: usize, mut pending: Pending) {
         pending.id = self.fresh_id();
         let pane = &mut self.tabs[tab].panes[pane];
-        self.effects.push(Effect::List {
-            id: pending.id,
-            dir: pending.source.dir().to_path_buf(),
-            sort: pane.sort,
+        let sort = pane.sort_for(&pending.source);
+        let list = pending.source.list().and_then(|id| self.lists.get(&id));
+        self.effects.push(match list {
+            Some(list) => Effect::Gather {
+                id: pending.id,
+                origin: pending.source.dir().to_path_buf(),
+                members: list.members().clone(),
+                sort,
+            },
+            None => Effect::List {
+                id: pending.id,
+                dir: pending.source.dir().to_path_buf(),
+                sort,
+            },
         });
         pane.pending = Some(pending);
         pane.stale = false;
@@ -823,6 +882,18 @@ impl State {
 
     fn go_to_parent(&mut self, count: usize) {
         let dir = self.pane().dir();
+        // The way out of a list is one level.
+        let count = if self.pane().is_list() {
+            count - 1
+        } else {
+            count
+        };
+        if count == 0 {
+            let origin = dir.to_path_buf();
+            let active = self.current_tab().active;
+            let pending = Pending::climbing(origin, Goal::Remembered);
+            return self.request(self.tab, active, pending);
+        }
         // `ancestors` starts with the directory itself.
         let chain: Vec<&Path> = dir.ancestors().take(count.saturating_add(1)).collect();
         if chain.len() < 2 {
@@ -913,6 +984,9 @@ impl State {
             }
             Command::ReselectVisual => self.reselect(),
             Command::ToggleMark => self.toggle_mark(),
+            Command::RealDir => self.go_to_real_dir(),
+            Command::DropEntries => self.drop_entries(n),
+            Command::ToggleHidden if self.pane().is_list() => self.warn("list-shows-hidden"),
             Command::ToggleHidden => {
                 self.pane_mut()
                     .update_filter(|p| p.show_hidden = !p.show_hidden);
@@ -966,9 +1040,9 @@ impl State {
             }
             Command::SyncOther => {
                 let pane = self.pane();
-                let place = pane.source.clone();
+                let dir = pane.current_dir().to_path_buf();
                 let goal = pane.current_path().map_or(Goal::Remembered, Goal::File);
-                self.sync(place, goal);
+                self.sync(dir, goal);
             }
             Command::SyncOtherToCursor => self.sync_to_cursor(),
             Command::SyncOtherAndFocus => {
@@ -985,7 +1059,7 @@ impl State {
             Command::OpenBackground if self.pane().is_archive() => {
                 self.warn("open-inside-with-enter");
             }
-            Command::MakeDir if self.refuse_in_archive() => {}
+            Command::MakeDir if self.refuse_in_archive() || self.refuse_in_list() => {}
             Command::Shell => {
                 let dir = self.pane().dir().to_path_buf();
                 self.effects.push(Effect::Shell(dir));
@@ -996,17 +1070,19 @@ impl State {
             }
             Command::SortMenu => {
                 let sort = self.pane().sort;
-                let cursor = SortKey::ALL.iter().position(|k| *k == sort.key);
+                let keys = SortKey::offered(self.pane().is_list());
+                let cursor = keys.iter().position(|k| *k == sort.key);
                 self.mode = Mode::Menu(SortMenu {
                     cursor: cursor.unwrap_or(0),
                     sort,
+                    keys,
                 });
             }
             Command::DirSize => {
                 let pane = self.pane();
                 let dir = match pane.current() {
                     Some(e) if e.kind == Kind::Dir => pane.path_of(e),
-                    _ => pane.dir().to_path_buf(),
+                    _ => pane.current_dir().to_path_buf(),
                 };
                 self.info(Text::new("measuring").with("path", self.display_path(&dir)));
                 self.effects.push(Effect::DirSize(dir));
@@ -1172,7 +1248,7 @@ impl State {
         let Mode::Menu(menu) = &mut self.mode else {
             return;
         };
-        let last = SortKey::ALL.len() - 1;
+        let last = menu.keys.len() - 1;
         match key.code {
             KeyCode::Char('j') | KeyCode::Down => menu.cursor = (menu.cursor + 1).min(last),
             KeyCode::Char('k') | KeyCode::Up => menu.cursor = menu.cursor.saturating_sub(1),
@@ -1181,7 +1257,7 @@ impl State {
             KeyCode::Char('r') => menu.sort.reverse = !menu.sort.reverse,
             KeyCode::Enter | KeyCode::Char('l') => {
                 let sort = Sort {
-                    key: SortKey::ALL[menu.cursor],
+                    key: menu.keys[menu.cursor],
                     reverse: menu.sort.reverse,
                 };
                 self.mode = Mode::Normal;
@@ -1219,12 +1295,14 @@ impl State {
                     self.listed(id, result);
                 }
             }
+            Message::NamesChecked { id, wrong } => self.names_checked(id, wrong),
             Message::Output {
                 title,
                 dir,
                 output,
                 lines,
-            } => self.command_output(title, &dir, output, lines),
+                cut,
+            } => self.command_output(title, &dir, output, lines, cut),
             Message::FsInfo { dir, info } => {
                 for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
                     if pane.dir() == dir {
@@ -1263,16 +1341,20 @@ impl State {
                 for t in 0..self.tabs.len() {
                     for p in 0..2 {
                         let pane = &mut self.tabs[t].panes[p];
-                        if pane.pending.as_ref().is_some_and(|w| w.source.dir() == dir) {
+                        let coming = |w: &Pending| match w.source.list() {
+                            Some(_) => pane.shows(&dir),
+                            None => w.source.dir() == dir,
+                        };
+                        if pane.pending.as_ref().is_some_and(coming) {
                             pane.stale = true;
-                        } else if (pane.dir() == dir || pane.archive_dir() == Some(&dir))
+                        } else if (pane.shows(&dir) || pane.archive_dir() == Some(&dir))
                             && pane.pending.is_none()
                             && pane.listing.is_some()
                         {
                             self.refresh(t, p);
                         }
                         let pane = &mut self.tabs[t].panes[p];
-                        if pane.dir().parent() == Some(&dir) {
+                        if pane.above() == Some(&dir) {
                             // Asked for again if it is on the screen.
                             pane.parent_pending = None;
                             if t == self.tab {
@@ -1365,7 +1447,7 @@ impl State {
                 if pane.parent_pending.as_ref().is_some_and(|(i, _)| *i == id) {
                     pane.parent_pending = None;
                     // An unreadable parent is shown empty, not asked for again.
-                    if let Some(dir) = pane.dir().parent().map(Path::to_path_buf) {
+                    if let Some(dir) = pane.above().map(Path::to_path_buf) {
                         pane.parent = Some(result.clone().unwrap_or_else(|_| {
                             Arc::new(Listing {
                                 dir,
@@ -1383,8 +1465,16 @@ impl State {
                 let pending = pane.pending.take().expect("checked above");
                 match result {
                     Ok(listing) => {
-                        let stale = std::mem::take(&mut pane.stale) || listing.sort != pane.sort;
-                        let sort = pane.sort;
+                        let stale = std::mem::take(&mut pane.stale);
+                        let Some(listing) = (match pending.source.list() {
+                            Some(id) => self.gathered(id, listing, stale),
+                            None => Some(listing),
+                        }) else {
+                            return;
+                        };
+                        let pane = &mut self.tabs[t].panes[p];
+                        let sort = pane.sort_for(&pending.source);
+                        let stale = stale || listing.sort != sort;
                         let left = pane.source != pending.source;
                         let dir = pending.source.dir().to_path_buf();
                         pane.accept(listing, pending);
@@ -1464,11 +1554,7 @@ impl State {
     }
 
     fn request_parent(&mut self, tab: usize, pane: usize) {
-        let Some(dir) = self.tabs[tab].panes[pane]
-            .dir()
-            .parent()
-            .map(Path::to_path_buf)
-        else {
+        let Some(dir) = self.tabs[tab].panes[pane].above().map(Path::to_path_buf) else {
             return;
         };
         let id = self.fresh_id();
@@ -1499,16 +1585,25 @@ impl State {
                 self.request(tab, p, Pending::climbing(place, Goal::Remembered));
             }
             let pane = &self.tabs[tab].panes[p];
-            // Inside an archive there is nothing to watch but its file.
-            watch.push(pane.archive_dir().unwrap_or(pane.dir()).to_path_buf());
+            if pane.is_list() {
+                // Only those of the rows on the screen: there may be too many.
+                let rows = pane.top..pane.top + layout.rows;
+                let dirs = rows.map_while(|i| pane.entry(i)).map(|e| pane.dir_of(e));
+                watch.extend(dirs.map(Path::to_path_buf));
+            } else {
+                // Inside an archive there is nothing to watch but its file.
+                watch.push(pane.archive_dir().unwrap_or(pane.dir()).to_path_buf());
+            }
             // Watched before it is read, so that no change is missed.
-            watch.extend(pane.pending.as_ref().map(|w| w.source.dir().to_path_buf()));
+            let coming = pane.pending.as_ref().map(|w| &w.source);
+            let coming = coming.filter(|place| place.list().is_none());
+            watch.extend(coming.map(|place| place.dir().to_path_buf()));
         }
         self.shown = layout.panes.iter().map(|(p, _)| (tab, *p)).collect();
         if layout.parent.is_some() {
             let active = self.current_tab().active;
             let pane = &self.tabs[tab].panes[active];
-            if let Some(dir) = pane.dir().parent().filter(|_| pane.listing.is_some()) {
+            if let Some(dir) = pane.above().filter(|_| pane.listing.is_some()) {
                 watch.push(dir.to_path_buf());
                 let have = pane.parent.as_ref().is_some_and(|l| l.dir == dir);
                 let asked = pane.parent_pending.as_ref().is_some_and(|(_, d)| d == dir);
@@ -1628,7 +1723,11 @@ impl State {
     /// Name of the first component of a tab, for the tab bar.
     pub fn tab_title(&self, tab: usize) -> String {
         let tab = &self.tabs[tab];
-        let dir = tab.panes[tab.active].dir();
+        let source = &tab.panes[tab.active].source;
+        if let Some(list) = source.list().and_then(|id| self.lists.get(&id)) {
+            return self.catalog().text(&list.what);
+        }
+        let dir = source.dir();
         if dir == self.home {
             return "~".into();
         }
@@ -1669,16 +1768,16 @@ fn save_tab(tab: &Tab) -> TabState {
         panes: tab
             .panes
             .iter()
-            .map(|pane| PaneState {
+            .map(|pane| (pane, pane.history.dirs()))
+            .map(|(pane, (history, history_at))| PaneState {
+                // Of a list, the directory it was made from.
                 dir: pane.dir().to_path_buf(),
-                cursor: pane.current().map(|e| (&e.name).into()).unwrap_or_default(),
-                sort: pane.sort.key.id().into(),
-                reverse: pane.sort.reverse,
+                cursor: pane.dir_cursor().map(PathBuf::from).unwrap_or_default(),
+                sort: pane.dir_sort().key.id().into(),
+                reverse: pane.dir_sort().reverse,
                 hidden: pane.show_hidden,
-                history_at: pane.history.position(),
-                history: (pane.history.places().iter())
-                    .map(|place| place.dir().to_path_buf())
-                    .collect(),
+                history_at,
+                history,
             })
             .collect(),
     }

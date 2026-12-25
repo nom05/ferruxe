@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: screen
+---
+" [1 !git ls-files]                    btrfs · 412 GB libres "
+"╭ !git ls-files · 8 ficheros ╮╭ ~/proyectos/ferruxe/src ───╮"
+"│   2  src/ui/mod.rs        ││▌  1  ui                   │"
+"│   1  docs/v10.md          ││   1  main.rs              │"
+"│▌• 3  …u/origen/Cargo.toml ││                            │"
+"│   1  foto-de-la-her….jpeg ││                            │"
+"│   2  docs                 ││                            │"
+"│   3  …日本語/ファイル.txt ││                            │" Hidden by multi-width symbols: [(10, " "), (12, " "), (14, " "), (17, " "), (19, " "), (21, " "), (23, " ")]
+"│   4  .config/oculto.toml  ││                            │"
+"│   5  Cargo.lock           ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"│                            ││                            │"
+"╰────────────────────────────╯╰────────────────────────────╯"
+" NORMAL  Cargo.toml  -rw-r 1 marcado  3/8  orden original ↑ "
+"                                                            "

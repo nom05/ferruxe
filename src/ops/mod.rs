@@ -15,11 +15,12 @@ mod unpack;
 
 pub use control::{Answer, Choice, Conflict, Control, Progress};
 pub use device::{Device, device};
-pub use engine::{Engine, Item, Mode, Moved, Report, Request, outermost};
+pub use engine::{Engine, Item, Mode, Moved, Report, Request, outermost, told_apart, with_number};
 pub use journal::{Journal, Step};
 pub use meta::Stat;
 pub use mode::ModeChange;
 pub use queue::{Event, JobState, JobView, Queue};
+pub use rename::check_names;
 pub use sys::{Real, Sys};
 pub use trash::Trash;
 

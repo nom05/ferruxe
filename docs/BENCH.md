@@ -3,6 +3,30 @@
 Máquina: 24 hilos, 30 GB de memoria, btrfs sobre volumen cifrado (`/dev/mapper`),
 Linux 7.2.11, Rust 1.97, compilación `release`.
 
+## Listas (2026-12-25, `scripts/bench-ui.py`, caché caliente)
+
+Al acabar la fase 7, con Rust 1.97. La lista de V-24 son 10 000 ficheros de 1000
+directorios que escribe `cat` con `%u`: el tiempo cuenta desde `Enter`, así que
+incluye ejecutar la orden.
+
+```
+R-06 arranque, primer fotograma                      mediana    4.14 ms   p99    5.83 ms   n=40
+R-06 arranque, lista visible                         mediana    4.29 ms   p99    6.02 ms   n=40
+R-04 abrir 100 000 entradas                          mediana   53.43 ms   p99   54.26 ms   n=15
+Tecla j/k con 100 000 entradas                       mediana    0.39 ms   p99    0.79 ms   n=200
+V-24 abrir una lista de 10 000 rutas                 mediana   34.31 ms   p99   36.58 ms   n=15
+V-24 tecla j/k en esa lista                          mediana    0.46 ms   p99    0.91 ms   n=200
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.23 ms   p99    0.92 ms   n=513
+R-05 tecla mientras se copian 2 GB                   mediana    0.15 ms   p99    0.81 ms   n=2012
+```
+
+Metas de V-24: menos de 100 ms y menos de 16 ms (p99). Se cumplen, y las de R-04,
+R-05 y R-06 también. R-04 y R-06 salen algo más lentos que en las medidas de abajo,
+pero no por las listas: el código de antes de la fase (`567a76b`), medido el mismo día
+en tres pasadas alternas, da lo mismo (R-04, 51 a 53 ms frente a 53 a 54; R-06, 4,2 a
+5,0 ms frente a 4,0 a 4,3). La tecla con 100 000 entradas sí sube un poco: medianas
+de 0,42 a 0,49 ms antes y de 0,52 a 0,75 ahora.
+
 ## Interfaz (2026-12-22, `scripts/bench-ui.py`, caché caliente)
 
 Tiempo desde que se lanza el programa o se escribe la tecla hasta que el texto

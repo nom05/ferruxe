@@ -208,14 +208,12 @@ fn control_h_shows_hidden_and_ignored_files_and_they_can_be_reached() {
 #[test]
 fn control_q_turns_the_results_into_a_list() {
     let mut h = harness();
-    h.keys("/rs<c-q>");
-    let Mode::List { lines, paths, .. } = &h.state.mode else {
-        panic!("{:?}", h.state.mode);
-    };
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(paths.iter().all(Option::is_some));
-    let second = lines[1].clone();
-    h.keys("j<cr>");
+    h.keys("/rs");
+    let second = results(&h)[1].clone();
+    h.keys("<c-q>");
+    assert!(h.state.pane().is_list(), "{:?}", h.state.mode);
+    assert_eq!(h.state.pane().len(), 2);
+    h.keys("jgf");
     assert_eq!(
         h.state.pane().dir().join(h.cursor()),
         h.home.join("p").join(second)

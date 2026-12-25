@@ -31,6 +31,14 @@ fn same_but_case(from: &Path, to: &Path, stat: &Stat) -> bool {
         && Stat::of(to).is_ok_and(|other| other.same_file(stat))
 }
 
+/// What is wrong with the new names, if anything. A file that is gone is not:
+/// whoever renames them says so.
+pub fn check_names(pairs: &[Pair]) -> Option<(PathBuf, Text)> {
+    let wrong = check(pairs).err()?;
+    let about_target = pairs.iter().all(|(from, _)| *from != wrong.0);
+    about_target.then_some(wrong)
+}
+
 /// Says what forbids the whole, before anything is touched. The pairs that
 /// need to step aside are returned.
 pub(super) fn check(pairs: &[Pair]) -> Result<HashSet<PathBuf>, (PathBuf, Text)> {

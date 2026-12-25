@@ -260,6 +260,77 @@ fn screen_command_line() {
     }
 }
 
+/// The project, with a list of files of several of its directories.
+fn list_of_files(size: (u16, u16), view: &str) -> Harness {
+    let mut h = project(size, "");
+    let root = h.home.join("proyectos/ferruxe");
+    let files = [
+        "src/ui/mod.rs",
+        "docs/v10.md",
+        "vendor/una/carpeta/que/esta/muy/lejos/de/su/origen/Cargo.toml",
+        "vendor/otra/foto-de-la-herrumbre-en-el-puerto-de-vigo-2024.jpeg",
+        "docs",
+        "docs/日本語/ファイル.txt",
+        ".config/oculto.toml",
+        "Cargo.lock",
+    ];
+    for file in files.iter().filter(|f| !root.join(f).exists()) {
+        write(&root.join(file), "x");
+    }
+    h.keys(view);
+    let effects = h.state.message(Message::Output {
+        title: "!git ls-files".into(),
+        dir: root,
+        output: ferruxe::input::macros::Output::Files,
+        lines: files.iter().map(|f| f.as_bytes().to_vec()).collect(),
+        cut: false,
+    });
+    h.carry_out(effects);
+    h
+}
+
+#[test]
+fn v23_the_name_is_seen_even_if_its_directory_is_cut() {
+    for (width, height) in SIZES {
+        for (name, view) in [("miller", "fs"), ("dual", "fsM<tab>:cd<space>src<cr><tab>")] {
+            let mut h = list_of_files((width, height), view);
+            h.keys("jjt");
+            let screen = h.screen();
+            for file in [
+                "mod.rs",
+                "v10.md",
+                "Cargo.toml",
+                "oculto.toml",
+                "Cargo.lock",
+            ] {
+                assert!(screen.contains(file), "{file} {width}x{height}: {screen}");
+            }
+            insta::assert_snapshot!(format!("files_{name}_{width}x{height}"), screen);
+        }
+    }
+}
+
+#[test]
+fn v23_what_is_different_has_a_sign() {
+    for (width, height) in SIZES {
+        let mut h = project((width, height), "");
+        for (file, text) in [("src/main.rs", "fn main() {}\n"), ("Cargo.toml", "otro")] {
+            write(&h.home.join("proyectos/copia").join(file), text);
+        }
+        h.keys("M<tab>:cd<space>~/proyectos/copia<cr><tab>:compare<cr>");
+        insta::assert_snapshot!(format!("files_compare_{width}x{height}"), h.screen());
+    }
+}
+
+#[test]
+fn v23_renaming_and_sorting_a_list() {
+    let mut h = list_of_files((60, 20), "");
+    h.keys("jjcw");
+    insta::assert_snapshot!("files_rename_60x20", h.screen());
+    h.keys("<esc>S");
+    insta::assert_snapshot!("files_sort_60x20", h.screen());
+}
+
 /// The pictures of the README, drawn by the program itself:
 /// `cargo test --test screens -- --ignored`.
 #[test]

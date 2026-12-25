@@ -25,12 +25,12 @@ use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
 use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State, Then};
 use crate::find;
-use crate::fs::{Users, Watcher, archive, compare, directory_size, fs_info, list};
+use crate::fs::{Users, Watcher, archive, compare, directory_size, fs_info, gather, list};
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
 use crate::open;
-use crate::ops::{Queue, Real, Trash, explain};
+use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
 use crate::term::{self, Term};
 use crate::ui::{Depth, Screen};
@@ -44,6 +44,8 @@ const PATIENCE: Duration = Duration::from_millis(250);
 const CLEAN_UP: Duration = Duration::from_secs(2);
 /// What is kept of the output of a command.
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
+/// Of a command that prints files: more than its list can have.
+const LIST_LIMIT: u64 = 16 * 1024 * 1024;
 
 /// Sends messages to the main loop and wakes it.
 #[derive(Clone)]
@@ -508,6 +510,21 @@ impl App {
                     .and_then(|r| r.map(Arc::new).map_err(|e| explain(&e)));
                 mailbox.send(Message::Listed { id, result });
             }),
+            Effect::Gather {
+                id,
+                origin,
+                members,
+                sort,
+            } => self.mailbox.spawn("list", move |mailbox| {
+                let result = catch_unwind(|| gather(&origin, &members, sort))
+                    .map_err(|_| Text::new("error-internal"))
+                    .map(Arc::new);
+                mailbox.send(Message::Listed { id, result });
+            }),
+            Effect::CheckNames { id, pairs } => self.mailbox.spawn("names", move |mailbox| {
+                let wrong = check_names(&pairs);
+                mailbox.send(Message::NamesChecked { id, wrong });
+            }),
             Effect::FsInfo(dir) => self.mailbox.spawn("fsinfo", move |mailbox| {
                 if let Some(info) = fs_info(&dir) {
                     mailbox.send(Message::FsInfo { dir, info });
@@ -816,18 +833,25 @@ impl App {
         self.mailbox.spawn("output", move |mailbox| {
             let output = command.spawn().and_then(|mut child| {
                 let mut bytes = Vec::new();
+                let limit = match run.output {
+                    Output::Files => LIST_LIMIT,
+                    _ => OUTPUT_LIMIT,
+                };
                 if let Some(out) = child.stdout.take() {
-                    out.take(OUTPUT_LIMIT).read_to_end(&mut bytes)?;
+                    out.take(limit).read_to_end(&mut bytes)?;
                 }
+                let cut = bytes.len() as u64 == limit;
                 // Past the limit the pipe is closed, which ends the program.
                 child.wait()?;
-                Ok(bytes)
+                Ok((bytes, cut))
             });
             mailbox.send(match output {
-                Ok(bytes) => {
+                Ok((bytes, cut)) => {
                     let mut lines: Vec<Vec<u8>> =
                         bytes.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
-                    if lines.last().is_some_and(Vec::is_empty) {
+                    // The last one ends the output, or is only a part.
+                    let partial = cut && run.output == Output::Files;
+                    if partial || lines.last().is_some_and(Vec::is_empty) {
                         lines.pop();
                     }
                     Message::Output {
@@ -835,6 +859,7 @@ impl App {
                         dir: run.dir,
                         output: run.output,
                         lines,
+                        cut,
                     }
                 }
                 Err(e) => Message::Notice(Severity::Error, explain(&e)),

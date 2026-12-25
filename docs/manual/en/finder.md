@@ -12,7 +12,7 @@ still being read.
 | `<up>`, `<c-p>`, `<c-k>` | Previous result |
 | `<cr>` | Go to the file |
 | `<c-v>` | Go to the file and leave it marked |
-| `<c-q>` | Keep the results as a list |
+| `<c-q>` | Open the results as a [list](lists.md) that you can work on |
 | `<c-h>` | Include hidden files and those that git ignores |
 | `<esc>` | Close and go back to where you were |
 

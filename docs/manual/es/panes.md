@@ -12,7 +12,8 @@ La vista de arranque se cambia con [`view`](configuration.md).
 ## Trabajar con dos paneles
 
 `<tab>` cambia de panel. `<f5>` copia al otro y `<f6>` mueve. `<a-i>` lleva el
-directorio actual al otro panel, y `<c-u>` los intercambia. El separador se mueve
+directorio actual al otro panel (en una [lista](lists.md), el del fichero), y
+`<c-u>` los intercambia. El separador se mueve
 con `-` y `_`: cada pulsación son cinco columnas, y admiten contador.
 
 ## La vista previa
@@ -43,7 +44,8 @@ tiene sus paneles y su vista. Cerrar la última sale del programa.
 
 ## Ordenar, filtrar y ver lo oculto
 
-- `S` abre el menú de orden. `r` lo invierte.
+- `S` abre el menú de orden. `r` lo invierte. En una [lista](lists.md) está además
+  el orden original.
 - `=` deja solo lo que coincide con lo que escribes. Es una expresión regular,
   distingue mayúsculas solo si las usas, y se olvida al cambiar de directorio.
 - `za` muestra u oculta los ficheros ocultos del panel activo. Para fijar cómo se

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Mide R-04 (abrir 100 000 entradas), R-05 (teclas durante una copia) y
-R-06 (arranque) en un pseudoterminal.
+"""Mide R-04 (abrir 100 000 entradas), R-05 (teclas durante una copia),
+R-06 (arranque) y V-24 (lista de 10 000 rutas) en un pseudoterminal.
 
 Uso: scripts/bench-ui.py [ejecutable]
 Trabaja en un directorio temporal dentro de target/, que borra al acabar. Para
@@ -116,9 +116,43 @@ def main():
         p.close()
         report("Tecla j/k con 100 000 entradas", keys)
         shutil.rmtree(big)
+        long_list(exe, base)
         during_copies(exe, base, home)
     finally:
         shutil.rmtree(base)
+
+
+def long_list(exe, base):
+    """V-24: 10 000 ficheros de 1000 directorios, que escribe una orden."""
+    home, top = f"{base}/home-lista", f"{base}/lista"
+    os.makedirs(f"{home}/.config/ferruxe")
+    with open(f"{home}/.config/ferruxe/config.toml", "w") as f:
+        f.write(f'[commands]\nlista = "!cat {base}/rutas %u"\n')
+    # La primera no se ve hasta que la lista está abierta.
+    paths = [f"d{i % 1000}/fichero-{i}.txt" for i in range(9_999)]
+    paths.insert(0, f"d0/{FIRST.decode()}")
+    for i in range(1000):
+        os.makedirs(f"{top}/d{i}")
+    for path in paths:
+        open(f"{top}/{path}", "w").close()
+    with open(f"{base}/rutas", "w") as f:
+        f.write("\n".join(paths) + "\n")
+    opened, keys = [], []
+    for n in range(15):
+        p = Program(exe, ["."], top, home)
+        p.until(b"d0")
+        p.send(b":lista")
+        p.send(b"\r")
+        opened.append(p.until(FIRST))
+        if n == 0:
+            p.until(b"10000 ")
+            for i in range(200):
+                p.send(b"j" if i % 2 == 0 else b"k")
+                keys.append(first(p))
+        p.close()
+    report("V-24 abrir una lista de 10 000 rutas", opened)
+    report("V-24 tecla j/k en esa lista", keys)
+    shutil.rmtree(top)
 
 
 def during_copies(exe, base, home):

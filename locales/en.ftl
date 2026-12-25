@@ -209,6 +209,7 @@ ask-delete-many =
        *[other] Delete { $n } files forever? This cannot be undone
     }
 ask-empty-trash = Empty the trash? Everything in { $path } and in the trash of this disk is deleted forever. This cannot be undone
+ask-same-names = { $n } files share a name, such as “{ $name }”. Number them?
 ask-edit-again = { $why }. Edit the list again?
 ask-quit =
     { $n ->
@@ -272,28 +273,31 @@ bulk-return = “{ $name }”: it has a carriage return
 bulk-bad-name = “{ $name }”: { $why }
 bulk-repeated = “{ $name }” is repeated
 bulk-exists = “{ $name }” already exists
+bulk-other-dir = “{ $name }”: only the name can be changed here, not the directory
 bulk-newline = “{ $name }” has a line break: rename it on its own with cw
+bulk-nested = a directory and something inside it are chosen: rename them apart
 bulk-cancelled = rename cancelled: nothing was touched
 bulk-nothing = nothing to rename
 compare-in-archive = what is inside an archive is not compared
 compare-same = both panes are in the same directory
+compare-in-list = to compare, leave the list first with gh
 compare-cancelled = comparison cancelled
 compare-failed = compare: { $why }
 compare-equal = both directories are equal
-compare-title = { $left } ↔ { $right }
-compare-title-cut = { $left } ↔ { $right } (cut short)
-compare-only-here = only here
-compare-only-there = only there
-compare-different = different
-compare-unreadable = unreadable
+compare-done = { $here } in this pane and { $there } in the other
+compare-marked =
+    { $n ->
+        [one] { $n } difference marked
+       *[other] { $n } differences marked
+    }
+compare-marked-cut = { $n } differences marked: there are more
 editor-needs-terminal = the editor needs the terminal: open it with Enter
-finder-title = Results for “{ $text }”
-finder-title-some = Results for “{ $text }”: { $shown } of { $total }
 not-a-command = “{ $text }” is not a command
 mark-set = mark { $name } set
 no-last-find = no f or F to repeat
 mark-missing = mark { $name } does not exist
 mark-elsewhere = mark { $name } is in another directory
+mark-not-listed = mark { $name } is not in the list
 mark-file-gone = the file of mark { $name } is not there
 no-name-starts = no name begins with “{ $c }” in that direction
 link-broken = the link is broken
@@ -319,6 +323,35 @@ command-loops = “{ $name }” calls itself without end
 command-gone = “{ $name }” no longer exists
 mark-not-here = mark { $name } is not here
 list-empty = { $title }: nothing
+list-find = find “{ $text }”
+list-compare = differences with { $path }
+list-count =
+    { $n ->
+        [one] { $n } file
+       *[other] { $n } files
+    }
+list-count-of = { $n } of { $total }
+list-count-unfinished = { $n } of { $total }, unfinished
+list-count-cut = { $n }, cut short
+list-no-files = { $what }: no files in the output
+list-not-files =
+    { $n ->
+        [one] { $n } line of the output leads to no file
+       *[other] { $n } lines of the output lead to no file
+    }
+list-only = that only works in a list
+list-shows-hidden = a list always shows hidden files
+list-not-a-dir = a list is not a directory: nothing can be put in it
+list-dropped =
+    { $n ->
+        [one] { $n } file out of the list, and left untouched
+       *[other] { $n } files out of the list, and left untouched
+    }
+list-missing =
+    { $n ->
+        [one] { $path } is gone: nothing was touched
+       *[other] { $n } are gone, such as { $path }: nothing was touched
+    }
 no-previous-dir = no previous directory
 needs-name = “{ $name }” needs a name
 one-target = “{ $name }” takes only one target
@@ -434,6 +467,9 @@ key-rename-start = rename from the start
 key-rename-empty = rename from scratch
 key-rename-stem = rename without the extension
 key-hidden = show or hide hidden files
+key-drop-entries = take out of the list
+key-real-dir = go to the file's directory
+key-parent-or-out = go up, or leave the list
 key-filter = filter the list
 key-fuzzy = fuzzy finder
 key-command-line = command line
@@ -488,6 +524,7 @@ sort-iname = name (Aa)
 sort-ext = extension
 sort-size = size
 sort-mtime = date
+sort-original = original order
 
 ## command line, keys and macros
 

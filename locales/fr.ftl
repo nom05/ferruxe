@@ -209,6 +209,7 @@ ask-delete-many =
        *[other] Supprimer { $n } fichiers définitivement ? C'est irréversible
     }
 ask-empty-trash = Vider la corbeille ? Tout ce que contiennent { $path } et la corbeille de ce disque est supprimé définitivement. C'est irréversible
+ask-same-names = { $n } fichiers portent le même nom, comme « { $name } ». Les numéroter ?
 ask-edit-again = { $why }. Modifier de nouveau la liste ?
 ask-quit =
     { $n ->
@@ -272,28 +273,31 @@ bulk-return = « { $name } » : contient un retour chariot
 bulk-bad-name = « { $name } » : { $why }
 bulk-repeated = « { $name } » est répété
 bulk-exists = « { $name } » existe déjà
+bulk-other-dir = « { $name } » : seul le nom peut changer ici, pas le répertoire
 bulk-newline = « { $name } » contient un saut de ligne : renommez-le à part avec cw
+bulk-nested = un répertoire et une partie de son contenu sont choisis : renommez-les séparément
 bulk-cancelled = renommage abandonné : rien n'a été modifié
 bulk-nothing = rien à renommer
 compare-in-archive = le contenu d'une archive n'est pas comparé
 compare-same = les deux panneaux sont dans le même répertoire
+compare-in-list = pour comparer, quittez d'abord la liste avec gh
 compare-cancelled = comparaison interrompue
 compare-failed = comparer : { $why }
 compare-equal = les deux répertoires sont identiques
-compare-title = { $left } ↔ { $right }
-compare-title-cut = { $left } ↔ { $right } (tronqué)
-compare-only-here = ici seul
-compare-only-there = là-bas seul
-compare-different = différent
-compare-unreadable = illisible
+compare-done = { $here } dans ce panneau et { $there } dans l'autre
+compare-marked =
+    { $n ->
+        [one] { $n } différence marquée
+       *[other] { $n } différences marquées
+    }
+compare-marked-cut = { $n } différences marquées : il y en a d'autres
 editor-needs-terminal = l'éditeur a besoin du terminal : ouvrez-le avec Entrée
-finder-title = Résultats pour « { $text } »
-finder-title-some = Résultats pour « { $text } » : { $shown } sur { $total }
 not-a-command = « { $text } » n'est pas une commande
 mark-set = marque { $name } posée
 no-last-find = aucun f ni F à répéter
 mark-missing = la marque { $name } n'existe pas
 mark-elsewhere = la marque { $name } est dans un autre répertoire
+mark-not-listed = la marque { $name } n'est pas dans la liste
 mark-file-gone = le fichier de la marque { $name } est absent
 no-name-starts = aucun nom ne commence par « { $c } » dans ce sens
 link-broken = le lien est rompu
@@ -319,6 +323,35 @@ command-loops = « { $name } » s'appelle elle-même sans fin
 command-gone = « { $name } » n'existe plus
 mark-not-here = la marque { $name } n'est pas ici
 list-empty = { $title } : rien
+list-find = chercher « { $text } »
+list-compare = différences avec { $path }
+list-count =
+    { $n ->
+        [one] { $n } fichier
+       *[other] { $n } fichiers
+    }
+list-count-of = { $n } sur { $total }
+list-count-unfinished = { $n } sur { $total }, inachevée
+list-count-cut = { $n }, tronquée
+list-no-files = { $what } : aucun fichier dans la sortie
+list-not-files =
+    { $n ->
+        [one] { $n } ligne de la sortie ne mène à aucun fichier
+       *[other] { $n } lignes de la sortie ne mènent à aucun fichier
+    }
+list-only = cela ne sert que dans une liste
+list-shows-hidden = une liste montre toujours les fichiers cachés
+list-not-a-dir = une liste n'est pas un répertoire : on ne peut rien y mettre
+list-dropped =
+    { $n ->
+        [one] { $n } fichier retiré de la liste, sans y toucher
+       *[other] { $n } fichiers retirés de la liste, sans y toucher
+    }
+list-missing =
+    { $n ->
+        [one] { $path } n'existe plus : rien n'a été touché
+       *[other] { $n } n'existent plus, dont { $path } : rien n'a été touché
+    }
 no-previous-dir = pas de répertoire précédent
 needs-name = « { $name } » demande un nom
 one-target = « { $name } » n'accepte qu'une destination
@@ -434,6 +467,9 @@ key-rename-start = renommer depuis le début
 key-rename-empty = renommer à partir de rien
 key-rename-stem = renommer sans l'extension
 key-hidden = afficher ou non les fichiers cachés
+key-drop-entries = retirer de la liste
+key-real-dir = aller au répertoire du fichier
+key-parent-or-out = remonter, ou quitter la liste
 key-filter = filtrer la liste
 key-fuzzy = recherche approximative
 key-command-line = ligne de commande
@@ -488,6 +524,7 @@ sort-iname = nom (Aa)
 sort-ext = extension
 sort-size = taille
 sort-mtime = date
+sort-original = ordre d'origine
 
 ## command line, keys and macros
 

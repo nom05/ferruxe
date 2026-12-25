@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 
 use regex::bytes::{Regex, RegexBuilder};
@@ -48,17 +49,19 @@ impl Filter {
         self.text.is_empty()
     }
 
+    pub fn passes(&self, name: &OsStr) -> bool {
+        self.regex
+            .as_ref()
+            .is_none_or(|r| r.is_match(name.as_bytes()) != self.excluding)
+    }
+
     /// Indices of the entries to show, in order.
     pub fn apply(&self, entries: &[Entry], show_hidden: bool) -> Vec<u32> {
         entries
             .iter()
             .enumerate()
             .filter(|(_, e)| show_hidden || !e.is_hidden())
-            .filter(|(_, e)| {
-                self.regex
-                    .as_ref()
-                    .is_none_or(|r| r.is_match(e.name.as_bytes()) != self.excluding)
-            })
+            .filter(|(_, e)| self.passes(&e.name))
             .map(|(i, _)| i as u32)
             .collect()
     }

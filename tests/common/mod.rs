@@ -12,10 +12,12 @@ use std::time::{Duration, SystemTime};
 use ferruxe::config::{self, Loaded, state as saved};
 use ferruxe::core::{Effect, JobOrder, Message, Question, State};
 use ferruxe::find;
-use ferruxe::fs::{FsInfo, Kind, Users, compare, list};
+use ferruxe::fs::{FsInfo, Kind, Listing, Users, compare, gather, list};
 use ferruxe::i18n::Lang;
 use ferruxe::input::parse_keys;
-use ferruxe::ops::{Event, JobView, Queue, Real, Report, Request, Step, Trash, explain};
+use ferruxe::ops::{
+    Event, JobView, Queue, Real, Report, Request, Step, Trash, check_names, explain,
+};
 use ferruxe::preview;
 use ferruxe::ui::{self, Depth, Screen};
 use ratatui::Terminal;
@@ -46,6 +48,25 @@ pub fn write(path: &Path, content: &str) {
     std::io::Write::write_all(&mut &file, content.as_bytes()).unwrap();
     file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(TIME))
         .unwrap();
+}
+
+/// Without what depends on the machine that runs the test.
+fn alike(mut listing: Listing) -> Arc<Listing> {
+    for e in &mut listing.entries {
+        (e.uid, e.gid) = (1000, 1000);
+        if e.kind == Kind::Symlink {
+            e.mtime = (TIME as i64, 0);
+        }
+        if e.kind == Kind::Dir {
+            e.size = 4096;
+            e.mode = 0o040_755;
+            e.mtime = (TIME as i64, 0);
+        } else if e.kind == Kind::File {
+            let run = e.mode & 0o100 != 0;
+            e.mode = if run { 0o100_755 } else { 0o100_644 };
+        }
+    }
+    Arc::new(listing)
 }
 
 impl Harness {
@@ -102,26 +123,22 @@ impl Harness {
         while let Some(effect) = queue.pop_front() {
             let message = match effect {
                 Effect::List { id, dir, sort } => {
-                    let result = list(&dir, sort).map_err(|e| explain(&e)).map(|mut l| {
-                        // What depends on the machine that runs the test.
-                        for e in &mut l.entries {
-                            (e.uid, e.gid) = (1000, 1000);
-                            if e.kind == Kind::Symlink {
-                                e.mtime = (TIME as i64, 0);
-                            }
-                            if e.kind == Kind::Dir {
-                                e.size = 4096;
-                                e.mode = 0o040_755;
-                                e.mtime = (TIME as i64, 0);
-                            } else if e.kind == Kind::File {
-                                let run = e.mode & 0o100 != 0;
-                                e.mode = if run { 0o100_755 } else { 0o100_644 };
-                            }
-                        }
-                        Arc::new(l)
-                    });
+                    let result = list(&dir, sort).map_err(|e| explain(&e)).map(alike);
                     Message::Listed { id, result }
                 }
+                Effect::Gather {
+                    id,
+                    origin,
+                    members,
+                    sort,
+                } => Message::Listed {
+                    id,
+                    result: Ok(alike(gather(&origin, &members, sort))),
+                },
+                Effect::CheckNames { id, pairs } => Message::NamesChecked {
+                    id,
+                    wrong: check_names(&pairs),
+                },
                 Effect::FsInfo(dir) => Message::FsInfo {
                     dir,
                     info: FsInfo {
@@ -232,7 +249,11 @@ impl Harness {
                         .is_some_and(|a| a.starts_with(&root))
             }),
             Request::Touch(paths) | Request::Chmod { paths, .. } => paths.iter().all(|p| inside(p)),
-            Request::Into { paths, dest, .. } => paths.iter().all(|p| inside(p)) && inside(dest),
+            Request::Into { files, dest, .. } => {
+                files.iter().all(|(p, _)| inside(p)) && inside(dest)
+            }
+            // That they are gone is what is tested: the request decides.
+            Request::Checked { request, .. } => self.is_inside(request),
             // The trash of the test is its own.
             Request::EmptyTrash { near } => inside(&near.join("x")),
             // The steps come from operations that passed this same check; a

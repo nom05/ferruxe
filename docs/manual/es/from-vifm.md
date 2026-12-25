@@ -38,5 +38,6 @@ informe.
 | `:!` usa siempre `/bin/sh` | Usa tu shell |
 | Las macros no necesitan comillas, y algunas se rechazan | Las pega en la orden |
 | `<cr>` entra en los archivos comprimidos | Depende de tus reglas |
-| `%m` y `%u` enseñan una ventana | Un menú y una vista sobre la que operar |
+| `%m` enseña una ventana | Un menú |
+| Se puede volver a una [lista](lists.md) (`%u`) con `<c-o>` | Se pierde al salir de ella |
 | No hay `:mount`, complementos ni `vifmrc` | Sí |

@@ -1,5 +1,6 @@
 //! What changes files: operators, registers, undo, and the windows that ask.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use crate::i18n::Text;
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator, Target};
 use crate::ops::{
     Answer, Choice, Conflict, Event, Item, JobState, JobView, Journal, Mode as Transfer, Report,
-    Request, Step, outermost,
+    Request, Step, outermost, told_apart,
 };
 
 /// What a conflict offers, with the message that has its name and its key.
@@ -55,6 +56,15 @@ pub enum Question {
     },
     Quit {
         save: bool,
+    },
+    /// Some would land on others of the same operation. A yes gives them the
+    /// numbers that the request already has.
+    SameNames {
+        n: usize,
+        name: OsString,
+        title: Text,
+        done: &'static str,
+        request: Request,
     },
     /// The list of names was wrong.
     EditAgain {
@@ -158,12 +168,26 @@ pub(super) fn check_name(name: &OsStr) -> Result<(), &'static str> {
     }
 }
 
+/// The first name that several files wanted, and how many wanted one that was
+/// not only theirs.
+pub(super) fn first_renamed(
+    pairs: &[(PathBuf, PathBuf)],
+    apart: &[PathBuf],
+) -> Option<(OsString, usize)> {
+    let renamed = pairs.iter().zip(apart).filter(|((_, to), new)| to != *new);
+    let wanted: HashSet<&PathBuf> = renamed.map(|((_, to), _)| to).collect();
+    let mut all = pairs.iter().filter(|(_, to)| wanted.contains(to));
+    let (_, first) = all.next()?;
+    let name = first.file_name().unwrap_or_default().to_os_string();
+    Some((name, 1 + all.count()))
+}
+
 impl State {
     // --- Choosing files --------------------------------------------------
 
     /// Files of a range, in the order of the list. Also puts the cursor on
     /// the first one, as Vim does.
-    fn take(&mut self, target: Target) -> Result<Vec<PathBuf>, Text> {
+    pub(super) fn take(&mut self, target: Target) -> Result<Vec<PathBuf>, Text> {
         let pane = self.pane();
         let last = pane.len().saturating_sub(1);
         let (from, to) = match target {
@@ -228,6 +252,8 @@ impl State {
             };
             self.last_change = Some(Change::Operate(operator, register, again));
         }
+        // A directory takes along what it holds.
+        let paths = outermost(paths);
         self.apply(operator, register, paths);
     }
 
@@ -301,7 +327,7 @@ impl State {
     }
 
     pub(super) fn put(&mut self, command: Command, register: Option<char>) {
-        if self.refuse_in_archive() {
+        if self.refuse_in_archive() || self.refuse_in_list() {
             return;
         }
         let held = match self.held(register) {
@@ -315,16 +341,21 @@ impl State {
             if held.iter().any(|h| h.trashed) {
                 return self.warn("no-link-to-trash");
             }
-            let items: Vec<_> = held
+            let mut items: Vec<_> = held
                 .into_iter()
                 .map(|h| (h.path, dir.join(h.name)))
                 .collect();
+            let apart = told_apart(&items, false);
+            let repeated = apart.as_ref().and_then(|to| first_renamed(&items, to));
+            for (item, to) in items.iter_mut().zip(apart.unwrap_or_default()) {
+                item.1 = to;
+            }
             let title = Text::new("job-link")
                 .with("n", items.len())
                 .with("place", place);
             let relative = command == Command::LinkRelative;
             let request = Request::Link { items, relative };
-            return self.submit(title, "done-link", After::Record, request);
+            return self.submit_apart(repeated, title, "done-link", request);
         }
         let all = command == Command::PutMove;
         let items: Vec<Item> = held
@@ -343,6 +374,13 @@ impl State {
     }
 
     fn transfer(&mut self, mut items: Vec<Item>, dir: &Path) {
+        let moves = items.iter().all(|i| i.mode == Transfer::Move);
+        let pairs: Vec<_> = (items.iter().map(|i| (i.from.clone(), i.to.clone()))).collect();
+        let apart = told_apart(&pairs, moves);
+        let repeated = apart.as_ref().and_then(|to| first_renamed(&pairs, to));
+        for (item, to) in items.iter_mut().zip(apart.unwrap_or_default()) {
+            item.to = to;
+        }
         items.retain(|i| i.mode == Transfer::Copy || i.from != i.to);
         if items.is_empty() {
             return self.warn("already-there");
@@ -356,7 +394,30 @@ impl State {
         let title = Text::new(title)
             .with("n", items.len())
             .with("place", self.display_path(dir));
-        self.submit(title, done, After::Record, Request::Transfer(items));
+        self.submit_apart(repeated, title, done, Request::Transfer(items));
+    }
+
+    /// Starts at once, or asks if some names had to change. `repeated` is one
+    /// of those names, and how many there are.
+    pub(super) fn submit_apart(
+        &mut self,
+        repeated: Option<(OsString, usize)>,
+        title: Text,
+        done: &'static str,
+        request: Request,
+    ) {
+        match repeated {
+            None => self.submit(title, done, After::Record, request),
+            Some((name, n)) => {
+                self.mode = Mode::Confirm(Question::SameNames {
+                    n,
+                    name,
+                    title,
+                    done,
+                    request,
+                });
+            }
+        }
     }
 
     pub(super) fn send_to_other(&mut self, mode: Transfer) {
@@ -366,8 +427,11 @@ impl State {
         if other.is_archive() || (mode == Transfer::Move && self.pane().is_archive()) {
             return self.refuse_archive();
         }
+        if other.is_list() {
+            return self.refuse_list();
+        }
         let paths = match self.chosen() {
-            Ok(paths) => paths,
+            Ok(paths) => outermost(paths),
             Err(message) => return self.warn(message),
         };
         let items = paths
@@ -398,7 +462,7 @@ impl State {
 
     pub(super) fn yank_path(&mut self, whole_dir: bool) {
         let paths = if whole_dir {
-            vec![self.pane().dir().to_path_buf()]
+            vec![self.pane().current_dir().to_path_buf()]
         } else {
             match self.chosen() {
                 Ok(paths) => paths,
@@ -468,6 +532,20 @@ impl State {
         after: After,
         request: Request,
     ) {
+        // What a list shows may be old: another program may have deleted it.
+        let paths = if self.pane().is_list() {
+            request.sources()
+        } else {
+            Vec::new()
+        };
+        let request = if paths.is_empty() {
+            request
+        } else {
+            Request::Checked {
+                paths,
+                request: Box::new(request),
+            }
+        };
         let id = self.fresh_id();
         self.operations.insert(
             id,
@@ -503,7 +581,7 @@ impl State {
                 }
                 if self.script_job == Some(id) {
                     self.script_job = None;
-                    if report.failed > 0 || report.cancelled {
+                    if report.failed > 0 || report.cancelled || !report.missing.is_empty() {
                         self.script.clear();
                     }
                 }
@@ -540,6 +618,8 @@ impl State {
                 }
             }
         }
+        let moved: Vec<_> = report.moved().collect();
+        self.follow_in_lists(&moved);
         let inverted = matches!(operation.after, After::Undo(_) | After::Redo(_));
         let journal = Journal {
             title: operation.title.clone(),
@@ -595,7 +675,12 @@ impl State {
 
     fn announce(&mut self, operation: &Operation, report: &Report, inverted: bool) {
         let title = operation.title.clone();
-        if let Some((path, error)) = report.errors.first() {
+        if let Some(path) = report.missing.first() {
+            let text = Text::new("list-missing")
+                .with("n", report.missing.len())
+                .with("path", self.display_path(path));
+            self.warn(text);
+        } else if let Some((path, error)) = report.errors.first() {
             let mut text = error.clone();
             if !path.as_os_str().is_empty() {
                 let path = self.display_path(path);
@@ -658,18 +743,29 @@ impl State {
             }
         }
         let forgotten = matches!(operation.after, After::Forget) && report.done > 0;
+        let any = forgotten || !report.missing.is_empty();
         let active = (self.tab, self.current_tab().active);
         let follow = operation.typed == self.typed;
         for (t, p) in self.shown.clone() {
             let Some(pane) = self.tabs.get(t).map(|tab| &tab.panes[p]) else {
                 continue;
             };
-            if pane.is_navigating() || !(forgotten || dirs.contains(&pane.dir())) {
+            let touched = if pane.is_list() {
+                !dirs.is_empty()
+            } else {
+                dirs.contains(&pane.dir())
+            };
+            if pane.is_navigating() || !(any || touched) {
                 continue;
             }
+            let list = pane.source.list().and_then(|id| self.file_list(id));
+            let here = |path: &&Path| match list {
+                Some(list) => list.remembers(path),
+                None => path.parent() == Some(pane.dir()),
+            };
             let goal = report
                 .arrived()
-                .filter(|path| follow && (t, p) == active && path.parent() == Some(pane.dir()))
+                .filter(|path| follow && (t, p) == active && here(path))
                 .map_or(Goal::Refresh, |path| Goal::File(path.to_path_buf()));
             let place = pane.source.clone();
             self.request(t, p, Pending::climbing(place, goal));
@@ -804,6 +900,11 @@ impl State {
             Question::EmptyTrash { .. } => {
                 Text::new("ask-empty-trash").with("path", self.display_path(&self.trash_dir))
             }
+            Question::SameNames { n, name, .. } => {
+                let name = crate::text::display_name(name);
+                let name = crate::text::truncate_name(&name, room);
+                Text::new("ask-same-names").with("n", *n).with("name", name)
+            }
             Question::EditAgain { why, .. } => Text::new("ask-edit-again").with("why", why.clone()),
             Question::Quit { .. } => Text::new("ask-quit").with("n", self.operations.len()),
         }
@@ -830,6 +931,12 @@ impl State {
                 self.submit("job-empty-trash".into(), "", After::Emptied, request);
             }
             Question::Quit { save } => self.effects.push(Effect::Quit { save }),
+            Question::SameNames {
+                title,
+                done,
+                request,
+                ..
+            } => self.submit(title, done, After::Record, request),
             Question::EditAgain { bulk, text, .. } => self.edit_names(bulk, text),
         }
     }

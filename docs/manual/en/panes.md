@@ -12,7 +12,8 @@ Change the initial view with [`view`](configuration.md).
 ## Working with two panes
 
 `<tab>` changes pane. `<f5>` copies to the other one and `<f6>` moves. `<a-i>`
-shows the current directory in the other pane, and `<c-u>` swaps them. Move the
+shows the current directory in the other pane (in a [list](lists.md), that of the
+file), and `<c-u>` swaps them. Move the
 separator with `-` and `_`: each press is five columns, and they take a count.
 
 ## The preview
@@ -44,7 +45,8 @@ its own panes and view. Closing the last one quits the program.
 
 ## Sorting, filtering and hidden files
 
-- `S` opens the sort menu. `r` reverses it.
+- `S` opens the sort menu. `r` reverses it. In a [list](lists.md) there is also the
+  original order.
 - `=` leaves only what matches what you type. It is a regular expression, it is
   case-sensitive only if you use capitals, and it goes away when you change
   directory.

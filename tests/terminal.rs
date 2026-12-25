@@ -559,6 +559,57 @@ fn a_file_of_an_archive_is_opened_in_a_copy_that_goes_away() {
     assert!(!copy.exists() && scratch_of(pid).is_empty());
 }
 
+/// `~/d` with three files in three directories, and a command that lists them.
+fn with_a_list() -> Session {
+    let mut s = Session::ferruxe(&["."], |dir| {
+        for name in ["a/uno", "b/dos", "c/tres"] {
+            fs::create_dir_all(dir.join(name).parent().unwrap()).unwrap();
+            fs::write(dir.join(name), name).unwrap();
+        }
+        let config = dir.parent().unwrap().join(".config/ferruxe");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(
+            config.join("config.toml"),
+            "[commands]\nlista = \"!printf '%%s\\n' c/tres nada a/uno b/dos %u\"\n",
+        )
+        .unwrap();
+    });
+    s.shows("a");
+    s.keys(":lista\r");
+    s.shows("3 ficheros");
+    s.shows("tres");
+    s
+}
+
+#[test]
+fn v02_a_real_command_fills_a_list() {
+    let mut s = with_a_list();
+    s.shows("1 línea");
+    s.keys("dd");
+    let gone = s.home.join("d/c/tres");
+    let end = Instant::now() + Duration::from_secs(10);
+    while gone.exists() {
+        assert!(Instant::now() < end, "not cut");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(s.home.join("d/a/uno").exists() && s.home.join("d/b/dos").exists());
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn v18_a_file_deleted_by_another_program_leaves_the_list() {
+    let mut s = with_a_list();
+    // The watch is set from another thread.
+    std::thread::sleep(Duration::from_millis(300));
+    let before = s.output().len();
+    fs::remove_file(s.home.join("d/a/uno")).unwrap();
+    // The row below takes its place, and no key was typed.
+    s.wait_for("the next row", |s| s.output()[before..].contains("dos"));
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
 #[test]
 fn comparing_runs_in_its_own_thread() {
     let mut s = Session::ferruxe(&[".", "../e"], |dir| {
@@ -570,7 +621,7 @@ fn comparing_runs_in_its_own_thread() {
     s.shows("uno");
     s.shows("dos");
     s.keys(":compare\r");
-    s.shows("solo");
+    s.shows("diferencias");
     s.keys("qZQ");
     assert!(s.end().success());
 }

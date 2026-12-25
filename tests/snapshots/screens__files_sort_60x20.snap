@@ -1,0 +1,24 @@
+---
+source: tests/screens.rs
+expression: h.screen()
+---
+" [1 !git ls-files]                    btrfs · 412 GB libres "
+"╭ !git ls-files · 8 ficheros · ~/proyectos/ferruxe ────────╮"
+"│   2  src/ui/mod.rs                 0 B 2026/12/21 10:00 │"
+"│   1  docs/v10.md                   0 B 2026/12/21 10:00 │"
+"│▌  3  …s/de/su/origen/Cargo.toml    1 B 2026/12/21 10:00 │"
+"│   1  foto-d╭ Orden ↑ ─────────────────────╮/12/21 10:00 │"
+"│   2  docs  │  nombre                      │/12/21 10:00 │"
+"│   3  docs/日  nombre (Aa)                 │/12/21 10:00 │" Hidden by multi-width symbols: [(14, " ")]
+"│   4  .confi│  extensión                   │/12/21 10:00 │"
+"│   5  Cargo.│  tamaño                      │/12/21 10:00 │"
+"│             │  fecha                       │             │"
+"│             │▌ orden original              │             │"
+"│             │ Enter elige · r invierte     │             │"
+"│             ╰──────────────────────────────╯             │"
+"│                                                          │"
+"│                                                          │"
+"│                                                          │"
+"╰──────────────────────────────────────────────────────────╯"
+" MENÚ  Cargo.toml  -rw-r--r--  nom05: 3/8  orden original ↑ "
+"                                                            "

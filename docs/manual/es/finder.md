@@ -12,7 +12,7 @@ mientras se recorre el árbol.
 | `<up>`, `<c-p>`, `<c-k>` | Resultado anterior |
 | `<cr>` | Ir al fichero |
 | `<c-v>` | Ir al fichero y dejarlo marcado |
-| `<c-q>` | Dejar los resultados como una lista |
+| `<c-q>` | Abrir los resultados como una [lista](lists.md) sobre la que operar |
 | `<c-h>` | Incluir los ocultos y los que ignora git |
 | `<esc>` | Cerrar y volver a donde estabas |
 

@@ -507,6 +507,7 @@ fn entry_of(
     Entry {
         name: name.to_os_string(),
         dir: None,
+        sign: None,
         kind,
         size: file.map_or(node.size, |f| f.size),
         mode: format | node.mode,

@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -5,6 +7,7 @@ use ratatui::style::{Modifier, Style};
 use super::{Context, framed, title_room};
 use crate::config::{Column, Number};
 use crate::core::{Mode, Pane, Rename, shown};
+use crate::fs::compare::Side;
 use crate::fs::{Entry, Filter};
 use crate::text;
 
@@ -60,11 +63,7 @@ pub fn pane(
         _ => None,
     };
     let mut typing = None;
-    let mut title = cx.state.display_path(pane.dir());
-    if pane.is_archive() {
-        title.push_str(&format!(" [{}]", cx.get("read-only-mark")));
-    }
-    let title = text::truncate_start(&title, title_room(area));
+    let title = title(pane, title_room(area), cx);
     let inner = framed(buffer, area, &title, active, cx);
     let rows = usize::from(inner.height);
     if pane.listing.is_none() {
@@ -88,8 +87,13 @@ pub fn pane(
     let time_width = pane
         .entry(pane.top)
         .map_or(0, |e| text::width(&cx.time(e.mtime)));
-    // Cursor, mark, number, space, icon; and a space at the end.
-    let fixed = 2 + number_width + usize::from(number_width > 0) + cx.icon_width() + 1;
+    // What a comparison said, and a space.
+    let sign_width = match pane.entry(0) {
+        Some(entry) if entry.sign.is_some() => 2,
+        _ => 0,
+    };
+    // Cursor, mark, number, space, sign, icon; and a space at the end.
+    let fixed = 2 + number_width + usize::from(number_width > 0) + sign_width + cx.icon_width() + 1;
     let room = usize::from(inner.width).saturating_sub(fixed);
     let (columns, name_width) = columns(cx, room, time_width);
     let selection = pane.selection();
@@ -134,12 +138,21 @@ pub fn pane(
             buffer.set_string(x, y, text, paint(cx.palette.secondary()));
             x += number_width as u16 + 1;
         }
+        if let Some(sign) = entry.sign.map(sign) {
+            buffer.set_string(x, y, sign, paint(cx.palette.secondary()));
+            x += sign_width as u16;
+        }
         let (icon, style) = cx.look(entry);
         buffer.set_string(x, y, &icon, paint(style));
         x += cx.icon_width() as u16;
         let named = |r: &&Rename| r.from == pane.path_of(entry);
         if let Some(rename) = renaming.filter(named) {
-            let room = usize::from(inner.right().saturating_sub(x));
+            let mut room = usize::from(inner.right().saturating_sub(x));
+            let dir = dir_before(pane, entry);
+            let dir = text::truncate_start(&dir, room / 2);
+            buffer.set_string(x, y, &dir, paint(cx.palette.secondary()));
+            x += text::width(&dir) as u16;
+            room -= text::width(&dir);
             typing = Some((x + edit(buffer, (x, y), room, rename, cx), y));
             continue;
         }
@@ -150,7 +163,12 @@ pub fn pane(
             if *column == Column::Name {
                 let name = text::display_name(&entry.name);
                 let name = text::truncate_name(&name, name_width);
-                buffer.set_string(x, y, &name, paint(style));
+                // The directory gives way, so that the name is always seen.
+                let dir = dir_before(pane, entry);
+                let dir = text::truncate_start(&dir, name_width - text::width(&name));
+                buffer.set_string(x, y, &dir, paint(cx.palette.secondary()));
+                let after = x + text::width(&dir) as u16;
+                buffer.set_string(after, y, &name, paint(style));
                 x += name_width as u16;
                 continue;
             }
@@ -166,6 +184,49 @@ pub fn pane(
         }
     }
     typing
+}
+
+/// The place shown. Of a list, what it is and how many it has come before the
+/// directory it was made from, which gives way first.
+fn title(pane: &Pane, room: usize, cx: &Context) -> String {
+    let dir = cx.state.display_path(pane.dir());
+    let Some((what, count)) = cx.state.list_title(pane) else {
+        let mark = match pane.is_archive() {
+            true => format!(" [{}]", cx.get("read-only-mark")),
+            false => String::new(),
+        };
+        return text::truncate_start(&format!("{dir}{mark}"), room).into_owned();
+    };
+    let what = text::truncate_end(&what, room.saturating_sub(text::width(&count) + 3));
+    let head = format!("{what} · {count}");
+    let left = room.saturating_sub(text::width(&head) + 3);
+    if left < text::width(&dir).min(4) {
+        return text::truncate_end(&head, room).into_owned();
+    }
+    format!("{head} · {}", text::truncate_start(&dir, left))
+}
+
+/// What a comparison said of a file, without colors.
+fn sign(side: Side) -> &'static str {
+    match side {
+        Side::OnlyLeft | Side::OnlyRight => "+",
+        Side::Different => "≠",
+        Side::Unknown => "?",
+    }
+}
+
+/// In a list, the directory of a file, with its slash.
+fn dir_before(pane: &Pane, entry: &Entry) -> String {
+    if entry.dir.is_none() {
+        return String::new();
+    }
+    let label = pane.label(entry);
+    let dir = Path::new(&label).parent().unwrap_or(Path::new(""));
+    match dir.to_string_lossy() {
+        dir if dir.is_empty() => String::new(),
+        dir if dir.ends_with('/') => dir.into_owned(),
+        dir => format!("{}/", text::sanitize(&dir)),
+    }
 }
 
 /// The name while it is edited. Gives the column of the cursor.
@@ -204,10 +265,11 @@ fn note(buffer: &mut Buffer, inner: Rect, text: &str, cx: &Context) {
     }
 }
 
-/// The directory above, with the current one highlighted.
+/// Where `h` leads: the directory above, with the current one highlighted, or
+/// the one that a list was made from.
 pub fn parent(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let pane = cx.state.pane();
-    let Some(dir) = pane.dir().parent() else {
+    let Some(dir) = pane.above() else {
         framed(buffer, area, "", false, cx);
         return;
     };
@@ -217,7 +279,7 @@ pub fn parent(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let Some(listing) = pane.parent.as_ref().filter(|l| l.dir == dir) else {
         return;
     };
-    let name = pane.dir().file_name().unwrap_or_default();
+    let name = pane.name_above().unwrap_or_default();
     let show_hidden = pane.show_hidden || name.as_encoded_bytes().starts_with(b".");
     let visible = Filter::default().apply(&listing.entries, show_hidden);
     let entry = |i: usize| visible.get(i).map(|&i| &listing.entries[i as usize]);

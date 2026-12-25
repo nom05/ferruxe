@@ -20,6 +20,7 @@ Keys are written as in Vim: `<c-w>` is Ctrl and w, `<a-i>` is Alt and i, and
 - [Trash and undo](trash.md)
 - [Conflicts](conflicts.md)
 - [Fuzzy finder](finder.md)
+- [Lists](lists.md)
 
 ## Going further
 

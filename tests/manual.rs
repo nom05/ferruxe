@@ -90,7 +90,7 @@ fn m01_the_manuals_name_everything() {
     assert!(options.contains(&"--cwd-file".to_string()));
     names.extend(options);
     names.push("--write".into());
-    for sort in ["name", "iname", "ext", "size", "mtime"] {
+    for sort in ["name", "iname", "ext", "size", "mtime", "original"] {
         assert!(ferruxe::fs::SortKey::from_id(sort).is_some());
         names.push(sort.into());
     }

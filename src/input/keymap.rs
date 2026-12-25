@@ -204,6 +204,9 @@ impl Keymap {
             ("cc", C::RenameEmpty, "key-rename-empty"),
             ("cW", C::RenameStem, "key-rename-stem"),
             ("za", C::ToggleHidden, "key-hidden"),
+            ("zd", C::DropEntries, "key-drop-entries"),
+            ("gf", C::RealDir, "key-real-dir"),
+            ("gh", C::Parent, "key-parent-or-out"),
             ("=", C::Filter, "key-filter"),
             ("/", C::FuzzyFind, "key-fuzzy"),
             (":", C::CommandLine, "key-command-line"),
@@ -274,6 +277,7 @@ impl Keymap {
             ("zt", C::ScrollTop, "key-scroll-top"),
             ("zz", C::ScrollMiddle, "key-scroll-middle"),
             ("zb", C::ScrollBottom, "key-scroll-bottom"),
+            ("zd", C::DropEntries, "key-drop-entries"),
             ("<c-z>", C::Suspend, "key-suspend"),
         ] {
             m.add(keys, command, description);

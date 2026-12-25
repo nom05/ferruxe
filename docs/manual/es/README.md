@@ -20,6 +20,7 @@ Las teclas se escriben como en Vim: `<c-w>` es Ctrl y w, `<a-i>` es Alt e i, y
 - [Papelera y deshacer](trash.md)
 - [Conflictos](conflicts.md)
 - [Buscador difuso](finder.md)
+- [Listas](lists.md)
 
 ## Más allá
 

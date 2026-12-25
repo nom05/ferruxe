@@ -6,6 +6,7 @@ use std::os::unix::fs::symlink;
 
 use common::{Harness, write};
 use ferruxe::core::{Effect, Message, Mode};
+use ferruxe::fs::compare::Side;
 
 /// Two directories, `a` in the left pane and `b` in the right one.
 fn harness() -> Harness {
@@ -34,32 +35,38 @@ fn harness() -> Harness {
     h
 }
 
-fn lines(h: &Harness) -> Vec<String> {
-    match &h.state.mode {
-        Mode::List { lines, .. } => lines.clone(),
-        _ => panic!("no list: {}", h.notice()),
-    }
+/// The rows of a pane, with what the comparison said of each.
+fn rows(h: &Harness, side: usize) -> Vec<String> {
+    let pane = &h.state.current_tab().panes[side];
+    assert!(pane.is_list(), "no list: {}", h.notice());
+    let row = |i| {
+        let entry = pane.entry(i).unwrap();
+        let sign = match entry.sign.unwrap() {
+            Side::OnlyLeft | Side::OnlyRight => '+',
+            Side::Different => '≠',
+            Side::Unknown => '?',
+        };
+        format!("{sign} {}", pane.label(entry).to_string_lossy())
+    };
+    (0..pane.len()).map(row).collect()
 }
 
 #[test]
 fn d01_lists_what_is_only_on_one_side_or_differs() {
     let mut h = harness();
     h.keys(":compare<cr>");
-    assert_eq!(
-        lines(&h),
-        [
-            "solo allí  alli",
-            "solo aquí  aqui/",
-            "distinto   enlace",
-            "distinto   otro-contenido",
-            "distinto   otro-tamano",
-            "distinto   sub/dentro",
-            "distinto   tipo/",
-        ]
-    );
+    let both = [
+        "≠ enlace",
+        "≠ otro-contenido",
+        "≠ otro-tamano",
+        "≠ sub/dentro",
+        "≠ tipo",
+    ];
+    assert_eq!(rows(&h, 0), [&["+ aqui"], &both[..]].concat());
+    assert_eq!(rows(&h, 1), [&["+ alli"], &both[..]].concat());
+    assert_eq!(h.notice(), "6 en este panel y 6 en el otro");
     assert!(h.state.pane().marked.is_empty());
-    // Enter goes to the file.
-    h.keys("jjjjj<cr>");
+    h.keys("jjjjgf");
     assert_eq!((h.dir(), h.cursor()), ("~/a/sub".into(), "dentro".into()));
 }
 
@@ -67,7 +74,7 @@ fn d01_lists_what_is_only_on_one_side_or_differs() {
 fn d01_hidden_files_count_when_shown() {
     let mut h = harness();
     h.keys("za:compare<cr>");
-    assert!(lines(&h).contains(&"distinto   .oculto".to_string()));
+    assert!(rows(&h, 0).contains(&"≠ .oculto".to_string()));
 }
 
 #[test]
