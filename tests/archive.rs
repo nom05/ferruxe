@@ -6,12 +6,13 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
+use std::sync::Arc;
 
 use common::{Harness, TIME, write};
 use ferruxe::core::{Effect, Message, Mode};
 use ferruxe::fs::{Kind, Sort, archive, list};
 use ferruxe::i18n::Lang;
-use ferruxe::ops::explain;
+use ferruxe::ops::{Control, Engine, Item, Mode as Way, Real, Request, Trash, explain};
 use zip::write::SimpleFileOptions;
 
 /// A tar with whatever names it is given, even the ones no program would.
@@ -485,4 +486,46 @@ fn l08_an_error_of_the_disk_is_not_blamed_on_the_archive() {
     let stop = &mut |_| Err(std::io::ErrorKind::Interrupted.into());
     let error = archive::extract(&file, &[("uno".into(), tmp.path().join("x"))], stop);
     assert_eq!(error.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+}
+
+#[test]
+fn a03_what_cannot_be_extracted_is_one_error_and_the_rest_is_copied() {
+    // `dir/dos`, the last member, does not match the checksum of the index.
+    let tmp = tempfile::tempdir().unwrap();
+    zipped(&tmp.path().join("a.zip"));
+    let mut data = fs::read(tmp.path().join("a.zip")).unwrap();
+    let last = data.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+    patch_zip(&mut data[last..], 14, 0x1234);
+    let archive = tmp.path().join("a.zip");
+    fs::write(&archive, data).unwrap();
+
+    let copy = |names: &[&str]| {
+        let out = tempfile::tempdir().unwrap();
+        let items = names.iter().map(|name| Item {
+            from: archive.join(name),
+            to: out.path().join(Path::new(name).file_name().unwrap()),
+            mode: Way::Copy,
+        });
+        let engine = Engine {
+            sys: Arc::new(Real),
+            trash: Trash::new(out.path().join("trash")),
+            threads: 2,
+        };
+        let report = engine.run(&Request::Transfer(items.collect()), &Control::default());
+        let errors: Vec<_> = report.errors.into_iter().map(|(p, _)| p).collect();
+        let mut left: Vec<_> = fs::read_dir(out.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        (errors, left)
+    };
+    let bad = archive.join("dir/dos");
+    assert_eq!(copy(&["dir/dos"]), (vec![bad.clone()], vec![]));
+    assert_eq!(
+        copy(&["dir/dos", "uno"]),
+        (vec![bad.clone()], vec!["uno".into()])
+    );
+    // A directory is copied without what fails in it.
+    assert_eq!(copy(&["dir"]), (vec![bad], vec!["dir".into()]));
 }

@@ -118,6 +118,8 @@ impl Run<'_> {
             match archive::extract(&file, &list, &mut progress) {
                 Ok(extracted) => {
                     for (path, error) in extracted.errors {
+                        // It is not there to be moved, and that is no other error.
+                        out.retain(|i| i.from != path);
                         let shown = self.origin(&path);
                         self.report().fail(&shown.unwrap_or(path), error);
                     }
