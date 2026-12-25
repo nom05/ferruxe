@@ -112,6 +112,37 @@ impl Request {
     }
 }
 
+impl Request {
+    /// The files that may get another name in their own directory.
+    pub fn renamed(&self) -> HashSet<PathBuf> {
+        let same_dir = |from: &Path, to: &Path| from.parent() == to.parent();
+        match self {
+            Self::Rename { from, .. } => HashSet::from([from.clone()]),
+            Self::RenameMany(pairs) => pairs.iter().map(|(from, _)| from.clone()).collect(),
+            Self::Transfer(items) => items
+                .iter()
+                .filter(|i| i.mode == Mode::Move && same_dir(&i.from, &i.to))
+                .map(|i| i.from.clone())
+                .collect(),
+            Self::Into {
+                files,
+                mode: Mode::Move,
+                ..
+            } => files.iter().map(|(from, _)| from.clone()).collect(),
+            Self::Invert(journal) => journal
+                .steps
+                .iter()
+                .filter_map(|step| match step {
+                    Step::Move { from, to, .. } if same_dir(from, to) => Some(to.clone()),
+                    _ => None,
+                })
+                .collect(),
+            Self::Checked { request, .. } => request.renamed(),
+            _ => HashSet::new(),
+        }
+    }
+}
+
 /// A file that is now somewhere else, for whoever remembers its path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {

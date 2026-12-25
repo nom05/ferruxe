@@ -27,6 +27,24 @@ en tres pasadas alternas, da lo mismo (R-04, 51 a 53 ms frente a 53 a 54; R-06, 
 5,0 ms frente a 4,0 a 4,3). La tecla con 100 000 entradas sí sube un poco: medianas
 de 0,42 a 0,49 ms antes y de 0,52 a 0,75 ahora.
 
+### Con el seguimiento de lo que renombra otro programa (V-26, mismo día)
+
+```
+R-06 arranque, primer fotograma                      mediana    4.36 ms   p99    6.00 ms   n=40
+R-06 arranque, lista visible                         mediana    4.53 ms   p99    6.81 ms   n=40
+R-04 abrir 100 000 entradas                          mediana   52.79 ms   p99   54.61 ms   n=15
+Tecla j/k con 100 000 entradas                       mediana    0.47 ms   p99    0.78 ms   n=200
+V-24 abrir una lista de 10 000 rutas                 mediana   35.46 ms   p99   36.19 ms   n=15
+V-24 tecla j/k en esa lista                          mediana    0.51 ms   p99    1.60 ms   n=200
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.26 ms   p99    0.90 ms   n=512
+R-05 tecla mientras se copian 2 GB                   mediana    0.22 ms   p99    0.86 ms   n=98
+```
+
+Una pasada: todas siguen dentro de su meta. Seguir a un fichero en una lista de 10 000,
+con todos marcados, ocupa el hilo de la interfaz 5,6 ms de mediana y 6,6 como mucho; si
+la lista se había leído antes del aviso, 6,5 y 7,8 (60 cambios de cada, con una prueba
+suelta que no está en el repositorio).
+
 ## Interfaz (2026-12-22, `scripts/bench-ui.py`, caché caliente)
 
 Tiempo desde que se lanza el programa o se escribe la tecla hasta que el texto

@@ -111,6 +111,10 @@ impl History {
     }
 }
 
+/// The old path of some files of a list and the new one. `None` for those that
+/// are gone because another took their name.
+pub type Repathed = HashMap<PathBuf, Option<PathBuf>>;
+
 /// How a list was left, to find it the same on the way back.
 #[derive(Debug, Clone)]
 struct ListView {
@@ -120,6 +124,18 @@ struct ListView {
     file: Option<PathBuf>,
     cursor: usize,
     top: usize,
+}
+
+/// What a list had before a reading that did not find some of it. Another
+/// program may have renamed it, and the watcher takes a moment to say so.
+#[derive(Debug, Clone)]
+struct Lost {
+    listing: Arc<Listing>,
+    marked: HashSet<PathBuf>,
+    /// The file that the cursor was on, and the one it is on since then.
+    cursor: [Option<PathBuf>; 2],
+    /// The same for the start of the selection.
+    anchor: [Option<PathBuf>; 2],
 }
 
 /// One file list. Its files are known by their whole path: in a list two of
@@ -144,6 +160,7 @@ pub struct Pane {
     positions: HashMap<PathBuf, OsString>,
     /// The lists left behind that the history leads to.
     views: HashMap<u64, ListView>,
+    lost: Option<Lost>,
     /// The order of directories, while a list is shown.
     dir_sort: Sort,
     pub pending: Option<Pending>,
@@ -383,8 +400,12 @@ impl Pane {
             }
             self.anchor = None;
             self.last_visual = None;
+            self.lost = None;
             self.info = None;
         }
+        let before = self.listing.clone().filter(|_| !left && self.is_list());
+        let before = before.map(|listing| (listing, self.marked.clone()));
+        let was = [current.clone(), anchor.clone()];
         self.source = source;
         let view = self.source.list().filter(|_| left);
         let view = view.and_then(|id| self.views.remove(&id));
@@ -418,6 +439,37 @@ impl Pane {
         self.listing = Some(listing);
         self.forget_missing_marks();
         self.refilter(goal.as_deref(), anchor.as_deref());
+        self.forget_found();
+        if let Some((listing, mut marked)) = before {
+            marked.retain(|path| !self.marked.contains(path));
+            let gone = |path: &PathBuf| self.position(path).is_none();
+            if !marked.is_empty() || was.iter().flatten().any(gone) {
+                let [cursor, anchor] = was;
+                self.lost = Some(Lost {
+                    listing,
+                    marked,
+                    cursor: [cursor, self.current_path()],
+                    anchor: [anchor, self.anchor.and_then(|a| self.path(a))],
+                });
+            }
+        }
+    }
+
+    /// What was lost and is listed again is not lost.
+    fn forget_found(&mut self) {
+        let (Some(mut lost), Some(listing)) = (self.lost.take(), &self.listing) else {
+            return;
+        };
+        let listed: HashSet<PathBuf> = listing.entries.iter().map(|e| self.path_of(e)).collect();
+        lost.marked.retain(|path| !listed.contains(path));
+        for end in [&mut lost.cursor, &mut lost.anchor] {
+            if end[0].as_ref().is_some_and(|path| listed.contains(path)) {
+                *end = [None, None];
+            }
+        }
+        if !lost.marked.is_empty() || lost.cursor[0].is_some() || lost.anchor[0].is_some() {
+            self.lost = Some(lost);
+        }
     }
 
     /// Leaves the marks of the files that are still listed.
@@ -480,6 +532,69 @@ impl Pane {
                 });
             }
         });
+    }
+
+    /// Goes after the files of a list that have another path.
+    pub fn follow(&mut self, id: u64, repathed: &Repathed) {
+        let after = |path: PathBuf| match repathed.get(&path) {
+            Some(Some(new)) => new.clone(),
+            _ => path,
+        };
+        let marks = |marked: &mut HashSet<PathBuf>| {
+            // The mark of a file that is gone is not for the one that has its
+            // name now.
+            marked.retain(|path| repathed.get(path) != Some(&None));
+            *marked = marked.drain().map(after).collect();
+        };
+        if let Some(view) = self.views.get_mut(&id) {
+            marks(&mut view.marked);
+            view.file = view.file.take().map(after);
+        }
+        if let Some(pending) = &mut self.pending
+            && pending.source.list() == Some(id)
+            && let Goal::File(path) = &mut pending.goal
+        {
+            *path = after(std::mem::take(path));
+        }
+        if self.source.list() != Some(id) {
+            return;
+        }
+        let mut cursor = self.current_path();
+        let mut anchor = self.anchor.and_then(|a| self.path(a));
+        let renamed = |path: &PathBuf| matches!(repathed.get(path), Some(Some(_)));
+        let found = |lost: &mut Lost| {
+            let ends = [&lost.cursor[0], &lost.anchor[0]];
+            lost.marked.iter().any(renamed) || ends.into_iter().flatten().any(renamed)
+        };
+        if let Some(lost) = self.lost.take_if(found) {
+            // The next reading, that comes now, takes out the rest.
+            self.listing = Some(lost.listing);
+            self.marked
+                .extend(lost.marked.into_iter().filter(|path| renamed(path)));
+            for (now, [was, since]) in [(&mut cursor, lost.cursor), (&mut anchor, lost.anchor)] {
+                // Unless it was moved meanwhile.
+                if *now == since && was.as_ref().is_some_and(renamed) {
+                    *now = was;
+                }
+            }
+        }
+        let (cursor, anchor) = (cursor.map(after), anchor.map(after));
+        marks(&mut self.marked);
+        self.last_visual = (self.last_visual.take()).map(|(from, to)| (after(from), after(to)));
+        if let Some(listing) = &mut self.listing {
+            Arc::make_mut(listing).entries.retain_mut(|e| {
+                let dir = e.dir.as_deref().unwrap_or(Path::new(""));
+                let Some(new) = repathed.get(&dir.join(&e.name)) else {
+                    return true;
+                };
+                if let Some(new) = new {
+                    e.name = new.file_name().unwrap_or_default().to_os_string();
+                    e.dir = new.parent().map(Arc::from);
+                }
+                new.is_some()
+            });
+        }
+        self.refilter(cursor.as_deref(), anchor.as_deref());
     }
 
     /// Keeps the cursor on screen with `scrolloff` rows around it.

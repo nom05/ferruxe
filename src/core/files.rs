@@ -6,7 +6,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::pane::{Goal, Pending};
+use super::pane::{Goal, Pending, Repathed};
 use super::{Mode, Source, State};
 use crate::fs::compare::{Comparison, Side};
 use crate::fs::{Listing, Member};
@@ -58,8 +58,8 @@ impl FileList {
 
     /// Goes after the files that an operation moved. A new name is the same
     /// entry; what went to another directory, or to the trash, is remembered
-    /// where it was, in case it comes back.
-    fn follow(&mut self, moved: &[Moved]) {
+    /// where it was, in case it comes back. Says which entries are others.
+    fn follow(&mut self, moved: &[Moved]) -> Repathed {
         let place = |m: &Member| {
             let path = m.away.as_ref().unwrap_or(&m.path);
             path.as_os_str().as_bytes().to_vec()
@@ -116,16 +116,23 @@ impl FileList {
                 changes.push((i, PathBuf::from(std::ffi::OsString::from_vec(new)), renamed));
             }
         }
+        let mut repathed = Repathed::new();
         if changes.is_empty() {
-            return;
+            return repathed;
         }
         let members = Arc::make_mut(&mut self.members);
+        for &i in &forgotten {
+            if members[i].away.is_none() {
+                repathed.insert(members[i].path.clone(), None);
+            }
+        }
         for (i, new, renamed) in changes {
             let member = &mut members[i];
             if new == member.path {
                 member.away = None;
             } else if renamed && member.away.is_none() {
-                member.path = new;
+                let old = std::mem::replace(&mut member.path, new.clone());
+                repathed.insert(old, Some(new));
             } else {
                 member.away = Some(new);
             }
@@ -137,6 +144,7 @@ impl FileList {
                 !forgotten.contains(&(i - 1))
             });
         }
+        repathed
     }
 }
 
@@ -223,7 +231,55 @@ impl State {
     /// Goes after what an operation moved, in every list.
     pub(super) fn follow_in_lists(&mut self, moved: &[Moved]) {
         if !moved.is_empty() {
-            self.lists.values_mut().for_each(|list| list.follow(moved));
+            for list in self.lists.values_mut() {
+                list.follow(moved);
+            }
+        }
+    }
+
+    /// Goes after the files that another program gave a new name, in the
+    /// lists and in the panes that show or remember them.
+    pub(super) fn renamed_outside(&mut self, pairs: Vec<(PathBuf, PathBuf)>) {
+        // The watcher tells what we rename too. After the operation it changes
+        // nothing: nobody has the old name. Before, it would be done twice.
+        let ours = |from: &PathBuf| self.operations.values().any(|o| o.renames.contains(from));
+        let moved: Vec<Moved> = pairs
+            .into_iter()
+            .filter(|(from, _)| !ours(from))
+            .map(|(from, to)| Moved {
+                from,
+                to,
+                trashed: false,
+            })
+            .collect();
+        if moved.is_empty() {
+            return;
+        }
+        let mut changed = HashSet::new();
+        for (&id, list) in &mut self.lists {
+            let repathed = list.follow(&moved);
+            if !repathed.is_empty() {
+                changed.insert(id);
+                for pane in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+                    pane.follow(id, &repathed);
+                }
+            }
+        }
+        // What is being read has the old names: it is asked for again.
+        for t in 0..self.tabs.len() {
+            for p in 0..2 {
+                let of_these = |w: &mut Pending| {
+                    let list = w.source.list();
+                    list.is_some_and(|id| changed.contains(&id))
+                };
+                if let Some(pending) = self.tabs[t].panes[p].pending.take_if(of_these) {
+                    let awaited = self.settling == Some(pending.id);
+                    self.request(t, p, pending);
+                    if awaited {
+                        self.settling = Some(self.next_id);
+                    }
+                }
+            }
         }
     }
 

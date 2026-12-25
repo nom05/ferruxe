@@ -6,10 +6,13 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::{Harness, write};
 use ferruxe::core::{Effect, Message, Mode, Question};
+use ferruxe::fs::{Change, Watcher};
 use ferruxe::input::macros::Output;
+use ferruxe::input::parse_keys;
 use proptest::prelude::*;
 
 const FILES: [&str; 9] = [
@@ -876,10 +879,270 @@ fn the_left_column_shows_where_h_leads() {
     assert!(screen.contains("│▌ b "), "{screen}");
 }
 
+/// What the watcher says when another program renames, from the home.
+fn told(h: &mut Harness, from: &str, to: &str) {
+    let (from, to) = (h.home.join(from), h.home.join(to));
+    let dir = from.parent().unwrap().to_path_buf();
+    h.renamed(vec![(from, to)]);
+    h.changed(&dir);
+}
+
+fn rename_outside(h: &mut Harness, from: &str, to: &str) {
+    fs::rename(h.home.join(from), h.home.join(to)).unwrap();
+    told(h, from, to);
+}
+
+fn marked(h: &Harness) -> Vec<PathBuf> {
+    let marked = &h.state.pane().marked;
+    let mut marked: Vec<PathBuf> = marked
+        .iter()
+        .map(|p| p.strip_prefix(&h.home).unwrap().to_path_buf())
+        .collect();
+    marked.sort();
+    marked
+}
+
+#[test]
+fn v26_a_name_from_outside_keeps_place_mark_and_cursor() {
+    let mut h = five();
+    h.keys("2Gt");
+    rename_outside(&mut h, "p/b/uno.log", "p/b/z.log");
+    let new = [
+        "a/uno.log",
+        "b/z.log",
+        "c/cuatro.log",
+        "a/dos.log",
+        "c/sub/cinco.log",
+    ];
+    assert_eq!(rows(&h), new);
+    assert_eq!(row(&h), "b/z.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/b/z.log")]);
+    // It is the same entry: it comes back to the same place.
+    h.keys("ddu");
+    assert_eq!(rows(&h), new);
+    assert_eq!(text(&h, "p/b/z.log"), "b/uno.log");
+    // With another order and a filter, the original place is still known.
+    h.keys(":sort<space>name<cr>=log<cr>");
+    rename_outside(&mut h, "p/a/uno.log", "p/a/zz.log");
+    assert_eq!(rows(&h).last().unwrap(), "a/zz.log");
+    h.keys("=<esc>SG<cr>");
+    assert_eq!(rows(&h)[0], "a/zz.log");
+}
+
+#[test]
+fn v26_both_ends_of_a_selection_are_followed() {
+    let mut h = five();
+    h.keys("2GVj");
+    rename_outside(&mut h, "p/b/uno.log", "p/b/z.log");
+    rename_outside(&mut h, "p/c/cuatro.log", "p/c/y.log");
+    assert!(matches!(h.state.mode, Mode::Visual));
+    assert_eq!(h.state.pane().selection(), Some((1, 2)));
+    // The file above goes under the name of the first one.
+    rename_outside(&mut h, "p/a/uno.log", "p/a/dos.log");
+    assert_eq!(
+        rows(&h),
+        ["a/dos.log", "b/z.log", "c/y.log", "c/sub/cinco.log"]
+    );
+    assert_eq!(h.state.pane().selection(), Some((1, 2)));
+    h.keys("<esc>");
+    rename_outside(&mut h, "p/b/z.log", "p/b/x.log");
+    h.keys("Ggvd");
+    assert_eq!(rows(&h), ["a/dos.log", "c/sub/cinco.log"]);
+}
+
+#[test]
+fn v26_a_list_left_behind_follows_what_is_seen_from_elsewhere() {
+    let mut h = five();
+    h.keys("2Gtgf");
+    assert_eq!(h.dir(), "~/p/b");
+    rename_outside(&mut h, "p/b/uno.log", "p/b/z.log");
+    h.keys("<c-o>");
+    assert_eq!(rows(&h)[1], "b/z.log");
+    assert_eq!(row(&h), "b/z.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/b/z.log")]);
+}
+
+#[test]
+fn v26_a_directory_takes_what_is_listed_inside() {
+    let mut h = harness();
+    list(&mut h, &["c/sub/cinco.log", "c/sub", "a/uno.log", "c"]);
+    h.keys("t");
+    rename_outside(&mut h, "p/c/sub", "p/c/s");
+    assert_eq!(rows(&h), ["c/s/cinco.log", "c/s", "a/uno.log", "c"]);
+    assert_eq!(row(&h), "c/s/cinco.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/c/s/cinco.log")]);
+    assert!(h.state.watched().contains(&h.home.join("p/c/s")));
+}
+
+#[test]
+fn v26_a_file_that_takes_a_listed_name() {
+    // Both in the list: the row of the one that moved is left.
+    let mut h = five();
+    h.keys("4GtggG4G");
+    rename_outside(&mut h, "p/a/uno.log", "p/a/dos.log");
+    let left = ["a/dos.log", "b/uno.log", "c/cuatro.log", "c/sub/cinco.log"];
+    assert_eq!(rows(&h), left);
+    assert_eq!(row(&h), "a/dos.log");
+    assert!(marked(&h).is_empty(), "the file with the mark is gone");
+
+    // A file written elsewhere and put in its place: it was never listed.
+    let mut h = five();
+    h.keys("4Gt");
+    write(&h.home.join("p/a/.tmp"), "nuevo");
+    rename_outside(&mut h, "p/a/.tmp", "p/a/dos.log");
+    assert_eq!(rows(&h), FIVE);
+    assert_eq!(row(&h), "a/dos.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/a/dos.log")]);
+}
+
+#[test]
+fn v26_what_was_being_read_with_the_old_name_is_read_again() {
+    let mut h = five();
+    h.keys("2Gt");
+    let dir = h.home.join("p/b");
+    let late = h.state.message(Message::DirChanged(dir.clone()));
+    fs::rename(dir.join("uno.log"), dir.join("z.log")).unwrap();
+    let pair = (dir.join("uno.log"), dir.join("z.log"));
+    let again = h.state.message(Message::Renamed(vec![pair]));
+    assert_eq!(rows(&h)[1], "b/z.log", "without waiting for the disk");
+    h.carry_out(late);
+    assert_eq!(row(&h), "b/z.log");
+    h.carry_out(again);
+    h.changed(&dir);
+    assert_eq!(rows(&h).len(), 5);
+    assert_eq!(row(&h), "b/z.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/b/z.log")]);
+}
+
+#[test]
+fn v26_a_list_read_before_the_news_finds_the_row_again() {
+    let new = |h: &Harness| h.home.join("p/b/z.log");
+    let early = |keys: &str| {
+        let mut h = five();
+        h.keys(keys);
+        let dir = h.home.join("p/b");
+        fs::rename(dir.join("uno.log"), new(&h)).unwrap();
+        h.changed(&dir);
+        assert_eq!(rows(&h).len(), 4);
+        h
+    };
+    let mut h = early("2Gt");
+    told(&mut h, "p/b/uno.log", "p/b/z.log");
+    assert_eq!(rows(&h)[1], "b/z.log");
+    assert_eq!(row(&h), "b/z.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/b/z.log")]);
+
+    let mut h = early("2GVj");
+    told(&mut h, "p/b/uno.log", "p/b/z.log");
+    assert_eq!(h.state.pane().selection(), Some((1, 2)));
+
+    // Whoever has moved meanwhile stays there.
+    let mut h = early("2Gt");
+    h.keys("G");
+    told(&mut h, "p/b/uno.log", "p/b/z.log");
+    assert_eq!(row(&h), "c/sub/cinco.log");
+    assert_eq!(marked(&h), [PathBuf::from("p/b/z.log")]);
+
+    // What is deleted does not come back, nor does its mark.
+    let mut h = early("2Gt");
+    fs::remove_file(new(&h)).unwrap();
+    h.changed(&h.home.join("p/b"));
+    rename_outside(&mut h, "p/a/uno.log", "p/a/z.log");
+    assert_eq!(rows(&h).len(), 4);
+    assert!(marked(&h).is_empty());
+}
+
+#[test]
+fn v26_what_came_back_does_not_take_the_cursor() {
+    let mut h = harness();
+    list(&mut h, &["a/uno.log", "c/sub", "b/uno.log", "c"]);
+    // The cursor falls on `c`, and both come back.
+    h.keys("2G2ddggu4G");
+    assert_eq!(row(&h), "c");
+    rename_outside(&mut h, "p/c", "p/n");
+    assert_eq!(rows(&h), ["a/uno.log", "n/sub", "b/uno.log", "n"]);
+    assert_eq!(row(&h), "n");
+}
+
+#[test]
+fn v26_what_ferruxe_renames_is_not_followed_twice() {
+    let mut h = harness();
+    let some = ["a/uno.log", "a/dos.log", "b/uno.log"];
+    list(&mut h, &some);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let watcher = Watcher::start(move |change| {
+        let _ = tx.send(change);
+    });
+    watcher.watch(vec![h.home.join("p/a")]);
+    std::thread::sleep(Duration::from_millis(300));
+    let echo = |h: &mut Harness| {
+        let mut n = 0;
+        while let Ok(change) = rx.recv_timeout(Duration::from_millis(500)) {
+            n += 1;
+            match change {
+                Change::Renamed(pairs) => h.renamed(pairs),
+                Change::Dir(dir) => h.changed(&dir),
+            }
+        }
+        assert!(n > 0, "the watcher said nothing");
+    };
+    for (names, new) in [
+        // Swapped, and one that takes the name that the other leaves.
+        ("a/dos.log\na/uno.log\n", ["a/dos.log", "a/uno.log"]),
+        ("a/dos.log\na/tres.log\n", ["a/dos.log", "a/tres.log"]),
+        ("a/x\na/uno.log\n", ["a/x", "a/uno.log"]),
+    ] {
+        h.keys("ggVjcw");
+        edit(&mut h, names);
+        echo(&mut h);
+        assert_eq!(rows(&h)[..2], new);
+        assert_eq!(text(&h, &format!("p/{}", new[0])), "a/uno.log");
+        h.keys("u");
+        echo(&mut h);
+        assert_eq!(rows(&h), some);
+        assert_eq!(text(&h, "p/a/uno.log"), "a/uno.log");
+    }
+    h.keys("ggccz<cr>");
+    echo(&mut h);
+    assert_eq!(rows(&h), ["a/z", "a/dos.log", "b/uno.log"]);
+}
+
+#[test]
+fn v26_the_watcher_may_speak_before_the_operation_ends() {
+    let mut h = harness();
+    let some = ["a/uno.log", "a/dos.log", "b/uno.log"];
+    list(&mut h, &some);
+    h.keys("Vjcw");
+    edit(&mut h, "a/dos.log\na/tres.log\n");
+    assert_eq!(rows(&h), ["a/dos.log", "a/tres.log", "b/uno.log"]);
+    h.state.push_key(parse_keys("u").unwrap()[0]);
+    let undo = h.state.step(true).unwrap();
+    // Half way: one of the two already has its old name.
+    let a = h.home.join("p/a");
+    h.renamed(vec![(a.join("tres.log"), a.join("dos.log"))]);
+    h.carry_out(undo);
+    assert_eq!(rows(&h), some);
+    // Once it is over, those names are like any other.
+    rename_outside(&mut h, "p/a/dos.log", "p/a/tres.log");
+    assert_eq!(rows(&h)[1], "a/tres.log");
+}
+
+#[test]
+fn v26_if_the_list_does_not_know_yet_nothing_is_touched() {
+    let mut h = five();
+    fs::rename(h.home.join("p/b/uno.log"), h.home.join("p/b/z.log")).unwrap();
+    let before = disk(&h);
+    h.keys("5dd");
+    assert_eq!(disk(&h), before);
+    assert!(h.notice().contains("no se ha tocado"), "{}", h.notice());
+}
+
 #[derive(Debug, Clone)]
 enum Step {
     Keys(&'static str),
     Rename(u8),
+    /// By another program. The odd ones are read before they are known.
+    Outside(u8),
 }
 
 fn steps() -> impl Strategy<Value = Vec<(u8, Step)>> {
@@ -893,6 +1156,7 @@ fn steps() -> impl Strategy<Value = Vec<(u8, Step)>> {
         Just(Step::Keys("uu")),
         Just(Step::Keys("<c-r>")),
         (0..4_u8).prop_map(Step::Rename),
+        (0..4_u8).prop_map(Step::Outside),
     ];
     prop::collection::vec((0..8_u8, step), 1..24)
 }
@@ -908,9 +1172,32 @@ proptest! {
         for (at, step) in &steps {
             h.keys(&format!("{}G", at + 1));
             match step {
-                Step::Keys(keys) => h.keys(keys),
-                Step::Rename(n) => h.keys(&format!("ccn{n}<cr>")),
-            };
+                Step::Keys(keys) => {
+                    h.keys(keys);
+                }
+                Step::Rename(n) => {
+                    h.keys(&format!("ccn{n}<cr>"));
+                }
+                Step::Outside(n) => {
+                    let from = h.state.pane().current_path();
+                    let to = from.as_ref().map(|path| path.with_file_name(format!("n{n}")));
+                    if let (Some(from), Some(to)) = (from, to)
+                        && to.symlink_metadata().is_err()
+                    {
+                        let from = from.strip_prefix(&h.home).unwrap().to_str().unwrap();
+                        let to = to.strip_prefix(&h.home).unwrap().to_str().unwrap();
+                        let shown = h.state.pane().len();
+                        fs::rename(h.home.join(from), h.home.join(to)).unwrap();
+                        if n % 2 == 1 {
+                            h.changed(h.home.join(from).parent().unwrap());
+                        }
+                        told(&mut h, from, to);
+                        let now = h.state.pane().current_path();
+                        prop_assert_eq!(now, Some(h.home.join(to)), "the cursor");
+                        prop_assert_eq!(h.state.pane().len(), shown, "a row lost");
+                    }
+                }
+            }
             // Numbered if it asks; what was there before is left alone.
             if asks_for_numbers(&h) {
                 h.keys("s");

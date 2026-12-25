@@ -49,5 +49,6 @@ añade «orden original». Las listas se olvidan al salir de ferruxe.
 
 La lista enseña lo que existe: lo que cortas desaparece y vuelve con `u`. Si otro
 programa borra un fichero de los que se ven, su fila desaparece sola. Si le cambia
-el nombre, también desaparece: la lista no sabe adónde ha ido. Y si falta alguno de
-los que has elegido, no se toca ninguno y se avisa.
+el nombre sin sacarlo de su directorio, la fila cambia con él y conserva su sitio,
+su marca y el cursor. Si lo lleva a otro directorio, la fila desaparece. Y si falta
+alguno de los que has elegido, no se toca ninguno y se avisa.

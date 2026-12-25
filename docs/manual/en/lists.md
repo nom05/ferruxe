@@ -49,5 +49,7 @@ name. `S` adds “original order”. Lists are forgotten when you quit ferruxe.
 
 The list shows what exists: what you cut goes away and comes back with `u`. If
 another program deletes a file that is on the screen, its row goes away by itself.
-If it renames the file, the row goes away too: the list does not know where it went.
-And if one of those you chose is missing, none is touched and you are told.
+If it renames the file within its directory, the row changes with it and keeps its
+place, its mark and the cursor. If it takes the file to another directory, the row
+goes away. And if one of those you chose is missing, none is touched and you are
+told.

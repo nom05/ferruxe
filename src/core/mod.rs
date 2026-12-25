@@ -146,6 +146,8 @@ pub enum Message {
         dir: PathBuf,
         result: Result<u64, Text>,
     },
+    /// Files that have another name in the same directory, old and new.
+    Renamed(Vec<(PathBuf, PathBuf)>),
     DirChanged(PathBuf),
     Edited {
         id: u64,
@@ -1337,6 +1339,7 @@ impl State {
                     self.error(Text::new("error-at").with("path", path).with("why", e));
                 }
             },
+            Message::Renamed(pairs) => self.renamed_outside(pairs),
             Message::DirChanged(dir) => {
                 for t in 0..self.tabs.len() {
                     for p in 0..2 {

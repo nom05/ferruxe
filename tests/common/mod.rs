@@ -347,6 +347,12 @@ impl Harness {
         self.carry_out(effects);
     }
 
+    /// What the watcher says of files with a new name.
+    pub fn renamed(&mut self, pairs: Vec<(PathBuf, PathBuf)>) {
+        let effects = self.state.message(Message::Renamed(pairs));
+        self.carry_out(effects);
+    }
+
     pub fn cursor(&self) -> String {
         self.state
             .pane()

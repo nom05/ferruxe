@@ -8,7 +8,8 @@ To paste at the top of the draft release, above the notes that GitHub generates.
 pane with files from any directories, instead of a window. Everything works there:
 `3dd`, `V`, `cw`, `.`, `u`, `=`… New keys: `gf` goes to the directory of a file,
 `gh` leaves the list and `zd` takes files out of it without touching them.
-`:compare` opens one list in each pane, with its own differences.
+`:compare` opens one list in each pane, with its own differences. If another
+program renames a file on the screen, its row follows it.
 
 **Shell commands are now off by default.** If you use `:!`, `:!!`, `s`, `:shell`
 or `,t`, add this to your `config.toml` (`,c` opens it) to keep them:

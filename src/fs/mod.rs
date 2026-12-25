@@ -14,4 +14,4 @@ pub use gather::{Member, gather};
 pub use info::{FsInfo, Mount, Users, directory_size, fs_info, mount_of};
 pub use list::{Entry, Kind, Link, Listing, entry, list};
 pub use sort::{Sort, SortKey, natural_cmp};
-pub use watch::Watcher;
+pub use watch::{Change, Watcher};

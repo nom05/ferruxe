@@ -582,6 +582,7 @@ La **carpeta de origen** es la que mostraba el panel cuando se creó la lista. E
 
 - La lista recuerda todas sus rutas y enseña las que existen. Por eso, lo que se corta desaparece y con `u` vuelve a su sitio.
 - Al renombrar desde ferruxe, la entrada cambia de ruta con el fichero, y con ella lo que cuelgue de un directorio. `u` lo deshace. Al mover a otra carpeta, la entrada desaparece.
+- **Si otro programa cambia el nombre** de un fichero de una fila visible, sin sacarlo de su carpeta, la entrada cambia de ruta con él, y con ella lo que cuelgue de un directorio. Conserva su sitio en el orden original, su marca y el cursor. Solo se hace si el nombre viejo ya no existe y el nuevo sí: al guardar, algunos editores renombran el original como copia de seguridad y escriben otro con su nombre, y la fila es de ese. En los demás casos (otra carpeta, filas fuera de la pantalla, avisos del sistema perdidos) la entrada desaparece, como si se hubiera borrado.
 - Se actualiza al terminar una operación propia, al volver a ella y cuando cambia una de las carpetas de las filas visibles. No se vigilan todas las carpetas: con miles de rutas agotaría los límites del sistema.
 - **Antes de operar** se comprueba que existen todos los ficheros elegidos. Si falta alguno, no se toca ninguno, se actualiza la lista y se avisa. Si no, un `5dd` se llevaría otros cinco.
 - Las teclas escritas justo después de una operación esperan a que la lista se actualice, como en las carpetas.
@@ -631,4 +632,5 @@ Cada texto nuevo va en los cuatro catálogos, y el manual en español y en ingl�
 | V-22 | `mX` y `'X` funcionan dentro de una lista y desde otra carpeta |
 | V-23 | Capturas a 60×20, 90×30 y 160×45, los tamaños de `tests/screens.rs`, en las vistas Miller y de dos paneles: el nombre se ve aunque la carpeta se recorte |
 | V-24 | Medido: una lista de 10 000 rutas aparece en menos de 100 ms con caché caliente, y una tecla en ella responde en menos de 16 ms (percentil 99). R-04, R-05 y R-06 siguen dentro de su meta |
-| V-25 | Prueba de propiedades: tras una secuencia al azar de `dd`, `cw`, `zd`, `F6`, `u` y `Ctrl-r` en una lista, no se pierde ningún fichero y toda fila visible existe |
+| V-25 | Prueba de propiedades: tras una secuencia al azar de `dd`, `cw`, `zd`, `F6`, `u`, `Ctrl-r` y cambios de nombre hechos desde fuera en una lista, no se pierde ningún fichero y toda fila visible existe |
+| V-26 | Si otro programa renombra un fichero o un directorio visible dentro de su carpeta, su fila cambia de nombre sin pulsar nada y conserva sitio, marca y cursor. Si el nombre viejo vuelve a existir, la fila se queda con él. Lo renombrado desde ferruxe, también con `u` e intercambiando nombres, queda igual que antes |

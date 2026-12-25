@@ -559,6 +559,21 @@ fn a_file_of_an_archive_is_opened_in_a_copy_that_goes_away() {
     assert!(!copy.exists() && scratch_of(pid).is_empty());
 }
 
+#[test]
+fn v26_a_file_renamed_by_a_command_keeps_the_cursor() {
+    let mut s = with_a_list();
+    std::thread::sleep(Duration::from_millis(300));
+    // The list is read on the way back, before the watcher says anything.
+    s.keys("2G:muda\r");
+    s.shows("zeta");
+    std::thread::sleep(Duration::from_millis(500));
+    s.keys("dd");
+    s.wait_for("the cut", |s| !s.home.join("d/a/zeta").exists());
+    assert!(s.home.join("d/b/dos").exists() && s.home.join("d/c/tres").exists());
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
 /// `~/d` with three files in three directories, and a command that lists them.
 fn with_a_list() -> Session {
     let mut s = Session::ferruxe(&["."], |dir| {
@@ -570,7 +585,8 @@ fn with_a_list() -> Session {
         fs::create_dir_all(&config).unwrap();
         fs::write(
             config.join("config.toml"),
-            "[commands]\nlista = \"!printf '%%s\\n' c/tres nada a/uno b/dos %u\"\n",
+            "[commands]\nlista = \"!printf '%%s\\n' c/tres nada a/uno b/dos %u\"\n\
+             muda = \"!mv a/uno a/zeta\"\n",
         )
         .unwrap();
     });
@@ -606,6 +622,24 @@ fn v18_a_file_deleted_by_another_program_leaves_the_list() {
     fs::remove_file(s.home.join("d/a/uno")).unwrap();
     // The row below takes its place, and no key was typed.
     s.wait_for("the next row", |s| s.output()[before..].contains("dos"));
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn v26_a_file_renamed_by_another_program_stays_in_the_list() {
+    let mut s = with_a_list();
+    // The watch is set from another thread.
+    std::thread::sleep(Duration::from_millis(300));
+    let before = s.output().len();
+    fs::rename(s.home.join("d/a/uno"), s.home.join("d/a/zeta")).unwrap();
+    // No key was typed.
+    s.wait_for("the new name", |s| s.output()[before..].contains("zeta"));
+    assert!(!s.output()[before..].contains("2 ficheros"));
+    // Still the second row.
+    s.keys("2Gdd");
+    s.wait_for("the cut", |s| !s.home.join("d/a/zeta").exists());
+    assert!(s.home.join("d/b/dos").exists() && s.home.join("d/c/tres").exists());
     s.keys("ZQ");
     assert!(s.end().success());
 }

@@ -21,6 +21,8 @@ pruebas (se reescriben solo las de la ventana antigua de `Ctrl-q`, `%u` y
 11. [x] Prueba de propiedades. V-25.
 12. [x] Catálogos, manual, decisiones y notas de la versión.
 13. [x] Medir V-24, R-04, R-05 y R-06.
+14. [x] Seguir a los ficheros que renombra otro programa (`fs::watch`, `core::files`) y
+    volver a medir. V-26.
 
 ## Cómo
 
@@ -44,7 +46,9 @@ El nombre de cada prueba empieza por el identificador.
 | V-14, seguir a lo renombrado | `src/core/files.rs` |
 | V-23 | `tests/screens.rs` (`files_…`) |
 | V-24 | `docs/BENCH.md`, con `scripts/bench-ui.py` |
-| V-25 | `tests/lists.rs`; el 2026-12-25, además, 1600 secuencias con `PROPTEST_CASES` |
+| V-25 | `tests/lists.rs`; el 2026-12-25, además, 1600 secuencias con `PROPTEST_CASES`, y otras 1520 con cambios de nombre desde fuera |
+| V-26 | `tests/lists.rs` y `src/fs/watch.rs` |
+| V-26, con el programa de verdad | `tests/terminal.rs` |
 
 Se han reescrito las pruebas de la ventana antigua: una en `tests/finder.rs`, las
 D-01 en `tests/compare.rs` y la de `:compare` en `tests/terminal.rs`.

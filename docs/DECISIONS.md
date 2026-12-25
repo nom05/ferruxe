@@ -383,3 +383,16 @@ Lo que la sección 14 de la especificación no dice.
   dice «recortada».
 - **La vigilancia** solo mira los directorios de las filas en pantalla: una lista
   puede tocar miles y el sistema limita cuántos se vigilan.
+- **Lo que renombra otro programa** se sigue por los avisos del sistema, en tandas de
+  150 ms, y solo si al acabar la tanda el nombre viejo ya no existe y el nuevo sí.
+- **Límite:** si un editor tarda más que una tanda entre apartar el original y escribir
+  el nuevo, la fila puede quedarse con la copia de seguridad.
+- **Si se pierden avisos** en una tanda, no se sigue ninguno de ella: podría faltar un
+  paso, y la fila acabaría en otro fichero.
+- **Mientras ferruxe renombra unos ficheros**, no se hace caso de los avisos sobre ellos:
+  la lista los sigue al terminar, y hacerlo dos veces la dejaría cruzada.
+- **Si la lista se lee antes de que llegue el aviso** (al volver de `:!mv`, por ejemplo),
+  la fila falta un instante. Al llegar vuelve a su sitio con su marca y, si no te has
+  movido, con el cursor.
+- **Si otro fichero toma el nombre de uno marcado** de la lista, la marca no pasa a él.
+  Si el que llega no estaba en la lista (guardar con un temporal), todo queda igual.

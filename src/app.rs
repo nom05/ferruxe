@@ -25,7 +25,7 @@ use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
 use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State, Then};
 use crate::find;
-use crate::fs::{Users, Watcher, archive, compare, directory_size, fs_info, gather, list};
+use crate::fs::{Change, Users, Watcher, archive, compare, directory_size, fs_info, gather, list};
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
@@ -314,7 +314,12 @@ pub fn run(options: Options) -> Result<u8, Text> {
         queue: Queue::start(Arc::new(Real), trash, move |event| {
             jobs.send(Message::Job(event));
         }),
-        watcher: Watcher::start(move |dir| changes.send(Message::DirChanged(dir))),
+        watcher: Watcher::start(move |change| {
+            changes.send(match change {
+                Change::Renamed(pairs) => Message::Renamed(pairs),
+                Change::Dir(dir) => Message::DirChanged(dir),
+            });
+        }),
         config: config_watch,
         mailbox,
         choose_file: options.choose_file.as_ref().map(in_cwd),

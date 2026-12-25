@@ -91,6 +91,8 @@ pub(super) struct Operation {
     after: After,
     /// Keys handled when it began: a window never opens over later ones.
     typed: u64,
+    /// The files that it gives another name.
+    pub(super) renames: HashSet<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -554,6 +556,7 @@ impl State {
                 done: Some(done).filter(|id| !id.is_empty()),
                 after,
                 typed: self.typed,
+                renames: request.renamed(),
             },
         );
         self.awaited = Some(id);
