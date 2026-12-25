@@ -694,11 +694,15 @@ usage =
 
     ferruxe import-vifmrc [ruta] [--write]
       Traduce un vifmrc. Sen --write só amosa o resultado e o informe.
+    ferruxe mcp [--socket <socket>]
+      Conecta Claude Code cun ferruxe onde se escribise :claude on.
 cli-unknown = opción descoñecida: { $text }
 cli-needs-file = { $name } precisa un ficheiro
 cli-import-one = import-vifmrc admite unha soa ruta
 cli-import-options = import-vifmrc só admite --config e --write
 cli-write = --write é de import-vifmrc
+cli-mcp-options = mcp só admite --socket
+cli-socket = --socket é de mcp
 cli-two-dirs = como moito dous directorios
 app-no-thread = non se pode crear un fío: { $why }
 app-cwd = directorio actual: { $why }

@@ -23,6 +23,10 @@ pub struct Import {
 pub enum Invocation {
     Run(Options),
     Import(Import),
+    /// The server for Claude Code, and the socket of a ferruxe if it is named.
+    Mcp {
+        socket: Option<PathBuf>,
+    },
     Help,
     Version,
 }
@@ -32,6 +36,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Tex
     let mut args = args.into_iter();
     let mut only_dirs = false;
     let mut write = false;
+    let mut socket = None;
     while let Some(arg) = args.next() {
         let text = arg.to_string_lossy().into_owned();
         if only_dirs || !text.starts_with('-') || text == "-" {
@@ -57,6 +62,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Tex
             "--config" => &mut options.config,
             "--cwd-file" => &mut options.cwd_file,
             "--choose-file" => &mut options.choose_file,
+            "--socket" => &mut socket,
             _ => return Err(Text::new("cli-unknown").with("text", text.as_str())),
         };
         let value = match inline {
@@ -66,6 +72,21 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Tex
                 .ok_or_else(|| Text::new("cli-needs-file").with("name", name))?,
         };
         *slot = Some(PathBuf::from(value));
+    }
+    if options.dirs.first().is_some_and(|d| d == "mcp") {
+        let alone = options.dirs.len() == 1
+            && !write
+            && options.config.is_none()
+            && options.cwd_file.is_none()
+            && options.choose_file.is_none();
+        return if alone {
+            Ok(Invocation::Mcp { socket })
+        } else {
+            Err("cli-mcp-options".into())
+        };
+    }
+    if socket.is_some() {
+        return Err("cli-socket".into());
     }
     if options.dirs.first().is_some_and(|d| d == "import-vifmrc") {
         if options.dirs.len() > 2 {
@@ -126,6 +147,28 @@ mod tests {
         assert!(run(&["--nada"]).is_err());
         assert!(run(&["--config"]).is_err());
         assert!(run(&["a", "b", "c"]).is_err());
+    }
+
+    #[test]
+    fn mcp_takes_a_socket_and_nothing_else() {
+        let mcp = |socket: Option<&str>| {
+            let socket = socket.map(PathBuf::from);
+            Ok(Invocation::Mcp { socket })
+        };
+        assert_eq!(run(&["mcp"]), mcp(None));
+        assert_eq!(run(&["mcp", "--socket", "/a b"]), mcp(Some("/a b")));
+        assert_eq!(run(&["mcp", "--socket=x"]), mcp(Some("x")));
+        for wrong in [
+            &["mcp", "a"][..],
+            &["mcp", "--config", "x"],
+            &["mcp", "--write"],
+            &["--socket", "x"],
+            &["a", "--socket", "x"],
+        ] {
+            assert!(run(wrong).is_err(), "{wrong:?}");
+        }
+        // A directory with that name.
+        assert!(matches!(run(&["./mcp"]), Ok(Invocation::Run(_))));
     }
 
     #[test]

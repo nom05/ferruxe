@@ -2,10 +2,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use ferruxe::app;
+use ferruxe::claude::mcp;
 use ferruxe::cli::{self, Invocation};
 use ferruxe::config::{self, Paths};
 use ferruxe::i18n::Catalog;
 use ferruxe::import;
+use ferruxe::ops::explain;
 
 /// The language of the configuration, or else that of the environment.
 fn catalog(config: Option<PathBuf>) -> &'static Catalog {
@@ -30,6 +32,13 @@ fn main() -> ExitCode {
         Ok(Invocation::Import(options)) => {
             config.clone_from(&options.config);
             import::run(&options, catalog(options.config.clone())).map(|()| 0)
+        }
+        Ok(Invocation::Mcp { socket }) => {
+            let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+            let runtime = runtime.filter(|dir| dir.is_absolute());
+            mcp::serve(std::io::stdin(), std::io::stdout(), socket, runtime)
+                .map(|()| 0)
+                .map_err(|e| explain(&e))
         }
         Err(e) => Err(e),
     };

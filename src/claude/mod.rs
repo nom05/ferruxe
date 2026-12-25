@@ -3,8 +3,10 @@
 //!
 //! What this module writes for Claude is in English and is not translated.
 
+pub mod mcp;
 pub mod request;
 pub mod server;
+pub mod tools;
 pub mod wire;
 
 use std::sync::Arc;
