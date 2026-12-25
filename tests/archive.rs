@@ -9,7 +9,9 @@ use std::path::Path;
 
 use common::{Harness, TIME, write};
 use ferruxe::core::{Effect, Message, Mode};
-use ferruxe::fs::{Kind, Sort, list};
+use ferruxe::fs::{Kind, Sort, archive, list};
+use ferruxe::i18n::Lang;
+use ferruxe::ops::explain;
 use zip::write::SimpleFileOptions;
 
 /// A tar with whatever names it is given, even the ones no program would.
@@ -405,4 +407,82 @@ fn a05_a_link_in_the_real_tree_to_an_archive_is_entered() {
     h.changed(&d);
     h.keys("Gl");
     assert_eq!(h.dir(), "~/d/z.tar.gz", "{}", h.notice());
+}
+
+/// Overwrites two bytes in both headers of every member of a zip.
+fn patch_zip(data: &mut [u8], local: usize, value: u16) {
+    for i in 0..data.len() - 4 {
+        let at = match &data[i..i + 4] {
+            b"PK\x03\x04" => i + local,
+            b"PK\x01\x02" => i + local + 2,
+            _ => continue,
+        };
+        data[at..at + 2].copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+/// What is said of `uno` when the preview reads it and when it is copied.
+fn complaints(name: &str, data: &[u8]) -> Vec<String> {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(name);
+    fs::write(&file, data).unwrap();
+    let say = |text| Lang::Es.catalog().text(&text);
+    let out = tmp.path().join("out");
+    let copied = match archive::extract(&file, &[("uno".into(), out)], &mut |_| Ok(())) {
+        Ok(done) => done.errors.into_iter().next().expect(name).1,
+        Err(e) => explain(&e),
+    };
+    let seen = archive::head(&file.join("uno"), 1 << 20).unwrap_err();
+    vec![say(copied), say(explain(&seen))]
+}
+
+#[test]
+fn l08_a_bad_archive_is_explained_in_the_language_of_the_user() {
+    let tmp = tempfile::tempdir().unwrap();
+    zipped(&tmp.path().join("a.zip"));
+    let zip = fs::read(tmp.path().join("a.zip")).unwrap();
+    let long: String = (0..60_000).map(|n| format!("{n}\n")).collect();
+    let tar = raw_tar(&[("uno", tar::EntryType::Regular, "", &long)]);
+    let packed = gzip(&tar);
+
+    let damaged = "el archivo está dañado o incompleto, o ferruxe no sabe leerlo";
+    for (name, data) in [
+        ("a.zip", &b"no es un zip"[..]),
+        ("cortado.zip", &zip[..zip.len() - 30]),
+        ("a.tar", &[7; 2000]),
+        ("cortado.tar", &tar[..5000]),
+        ("a.tar.gz", b"no es un gzip"),
+        ("cortado.tar.gz", &packed[..packed.len() / 2]),
+        ("a.tar.bz2", b"no es un bzip2"),
+        ("a.tar.xz", b"no es un xz, seguro"),
+        ("a.tar.zst", b"no es un zstd, seguro"),
+    ] {
+        assert_eq!(complaints(name, data), [damaged; 2], "{name}");
+    }
+    // The content does not match its checksum.
+    let mut wrong = zip.clone();
+    patch_zip(&mut wrong, 14, 0x1234);
+    assert_eq!(complaints("suma.zip", &wrong), [damaged; 2]);
+    let mut locked = zip.clone();
+    patch_zip(&mut locked, 6, 1);
+    let password = "está cifrado con una contraseña, y ferruxe no sabe abrirlo";
+    assert_eq!(complaints("cifrado.zip", &locked), [password; 2]);
+    let mut method = zip.clone();
+    patch_zip(&mut method, 8, 98);
+    let unknown = "ferruxe no conoce ese método de compresión";
+    assert_eq!(complaints("ppmd.zip", &method), [unknown; 2]);
+}
+
+#[test]
+fn l08_an_error_of_the_disk_is_not_blamed_on_the_archive() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("a.tar.gz");
+    fs::write(&file, gzip(&usual())).unwrap();
+    let there = tmp.path().join("no/existe");
+    let error = archive::extract(&file, &[("uno".into(), there)], &mut |_| Ok(()));
+    assert_eq!(explain(&error.unwrap_err()), "error-not-found".into());
+    // Nor is a cancelled copy.
+    let stop = &mut |_| Err(std::io::ErrorKind::Interrupted.into());
+    let error = archive::extract(&file, &[("uno".into(), tmp.path().join("x"))], stop);
+    assert_eq!(error.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
 }

@@ -37,3 +37,6 @@ confine = "/home/ana"
 **A file given with `--config` has to work.** If it does not exist, cannot be read or
 has a syntax error, ferruxe says so and does not open; it used to open with the
 defaults. If it is your usual `config.toml` that cannot be read, it opens and warns you.
+
+**Errors are in your language.** Those of the system, of a damaged archive and of the
+syntax of `config.toml` used to come in English.

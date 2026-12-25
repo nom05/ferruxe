@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 
 use super::list::{Entry, Kind, Link, Listing};
 use super::sort::Sort;
-use crate::i18n::{Text, failure};
-use crate::ops::explain;
+use crate::i18n::{Text, carried, failure};
+use crate::ops::{cause, explain};
 
 /// Members beyond this are not read: the index lives in memory.
 const MAX_MEMBERS: usize = 500_000;
@@ -276,7 +276,7 @@ impl<R: io::BufRead> Read for Zstd<R> {
                 return Ok(0);
             }
             let frame = ruzstd::decoding::StreamingDecoder::new(source)
-                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             self.frame = Some(frame);
         }
     }
@@ -298,7 +298,29 @@ fn tar_reader(file: File, format: Format) -> tar::Archive<Box<dyn Read>> {
 }
 
 fn zip_error(e: zip::result::ZipError) -> io::Error {
-    io::Error::other(e.to_string())
+    use zip::result::ZipError as E;
+    match e {
+        E::UnsupportedArchive(E::PASSWORD_REQUIRED) | E::InvalidPassword => {
+            failure("archive-password")
+        }
+        E::Io(e) => unreadable(e),
+        e => unreadable(e.into()),
+    }
+}
+
+/// What a library says about an archive, in our words. The errors of the disk
+/// and those that stop the work go on as they are.
+fn unreadable(e: io::Error) -> io::Error {
+    let known = cause(&e);
+    if known.raw_os_error().is_some() || carried(known).is_some() {
+        return e;
+    }
+    match e.kind() {
+        io::ErrorKind::Interrupted => e,
+        io::ErrorKind::OutOfMemory => failure("archive-memory"),
+        io::ErrorKind::Unsupported => failure("archive-method"),
+        _ => failure("archive-damaged"),
+    }
 }
 
 type Zip = zip::ZipArchive<BufReader<File>>;
@@ -457,9 +479,10 @@ pub fn index(archive: &Path) -> io::Result<Arc<Index>> {
     }
     let mut index = Index::new((meta.mtime(), 0));
     match format {
-        Format::Zip => read_zip(archive, &mut index)?,
-        _ => read_tar(archive, format, &mut index)?,
+        Format::Zip => read_zip(archive, &mut index),
+        _ => read_tar(archive, format, &mut index),
     }
+    .map_err(unreadable)?;
     let index = Arc::new(index);
     let mut cache = cache();
     cache.retain(|(s, _)| s.path != stamp.path);
@@ -687,7 +710,8 @@ pub fn extract(
         match result {
             Ok(()) => Ok(()),
             Err(Failure::Member(e)) => {
-                errors.extend(places.into_iter().map(|(p, ..)| (p, explain(&e))));
+                let why = explain(&unreadable(e));
+                errors.extend(places.into_iter().map(|(p, ..)| (p, why.clone())));
                 Ok(())
             }
             Err(Failure::Stop(e)) => Err(e),
@@ -706,8 +730,8 @@ pub fn extract(
         }
         Some(format) => {
             let mut tar = tar_reader(File::open(archive)?, format);
-            for (ordinal, member) in tar.entries()?.enumerate() {
-                take(ordinal, Ok(&mut member?))?;
+            for (ordinal, member) in tar.entries().map_err(unreadable)?.enumerate() {
+                take(ordinal, Ok(&mut member.map_err(unreadable)?))?;
             }
         }
         None => return Err(failure("archive-not-one")),
@@ -761,15 +785,19 @@ pub fn head(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
         .resolved(at)
         .and_then(|f| f.ordinal)
         .ok_or_else(|| failure("archive-not-file"))?;
+    head_of(&archive, file, limit).map_err(unreadable)
+}
+
+fn head_of(archive: &Path, file: usize, limit: u64) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     match archive.file_name().and_then(format_of) {
         Some(Format::Zip) => {
-            let mut zip = open_zip(&archive)?;
+            let mut zip = open_zip(archive)?;
             let member = zip.by_index(file).map_err(zip_error)?;
             member.take(limit).read_to_end(&mut data)?;
         }
         Some(format) => {
-            let mut tar = tar_reader(File::open(&archive)?, format);
+            let mut tar = tar_reader(File::open(archive)?, format);
             let member = tar.entries()?.nth(file).ok_or_else(missing)?;
             member?.take(limit).read_to_end(&mut data)?;
         }

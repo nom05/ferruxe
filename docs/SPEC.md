@@ -568,6 +568,7 @@ El usuario revisa el galego, y el francés un amigo suyo. Hasta entonces, el REA
 | L-05 | Los plurales son correctos con 0, 1 y 2 en los cuatro idiomas (en francés, 0 es singular) |
 | L-06 | Los diálogos caben en 60×20 en los cuatro idiomas, sin recortar ninguna opción |
 | L-07 | R-04 y R-06 siguen dentro de su meta, medidos |
+| L-08 | Ningún error del sistema ni de una biblioteca se enseña con sus palabras: todos los códigos de Linux y los de los comprimidos dañados, cifrados o con un método desconocido tienen mensaje en los cuatro idiomas |
 
 ### Manual
 

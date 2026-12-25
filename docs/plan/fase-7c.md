@@ -18,9 +18,9 @@ captura, y `docs/BENCH.md` tiene T-14. Con `fmt`, `clippy` y `test` limpios.
 8. [x] Prueba de propiedades. T-13.
 9. [x] Catálogos, manual, `scripts/sandbox.sh`, decisiones y notas de la versión.
 10. [x] Medir T-14.
-
 11. [x] Después de probarla: el fichero de `--config` tiene que poder usarse, y el aviso
     del de siempre dice que se usan los valores de fábrica. F-01 a F-06.
+12. [x] Ningún error del sistema ni de una biblioteca sale en inglés. L-08.
 
 ## Cómo
 
@@ -50,3 +50,4 @@ captura, y `docs/BENCH.md` tiene T-14. Con `fmt`, `clippy` y `test` limpios.
 | T-13 | `tests/confine.rs`: `t13_*`, de propiedades |
 | T-14 | `scripts/bench-ui.py --confine`; resultados en `docs/BENCH.md` |
 | F-01 a F-06 | `tests/terminal.rs`: `f01_*` a `f06_*`; los mensajes de TOML, en `src/config/syntax.rs` |
+| L-08 | `src/ops/mod.rs` y `tests/archive.rs`: `l08_*`; `tests/i18n.rs`: `l04_*` |

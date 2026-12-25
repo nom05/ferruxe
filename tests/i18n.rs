@@ -379,10 +379,17 @@ fn l04_no_words_for_the_user_are_left_in_the_program() {
     sources(Path::new("src"), &mut files);
     let mut wrong = Vec::new();
     let mut used = BTreeSet::new();
+    // The words of an error go through `ops::explain`, that has its own.
+    let spoken = regex::Regex::new(r"\b(e|err|error)\.to_string\(\)").unwrap();
     for file in &files {
+        let source = fs::read_to_string(file).unwrap();
+        let program = source.split("#[cfg(test)]\nmod").next().unwrap();
+        if spoken.is_match(program) {
+            wrong.push(format!("{}: the words of an error", file.display()));
+        }
         // The words of the TOML library, to recognize them.
         let foreign = file.ends_with("config/syntax.rs");
-        for (before, text) in literals(&fs::read_to_string(file).unwrap()) {
+        for (before, text) in literals(&source) {
             used.insert(text.clone());
             let crash = before.ends_with(".expect(") || before.ends_with("panic!(");
             let skipped = foreign || crash || not_words.iter().any(|w| text.contains(w));

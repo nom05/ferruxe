@@ -286,8 +286,11 @@
 
 ## Fase 5: idiomas
 
-- **Un error del sistema sin mensaje propio** se enseña como llega, en el idioma
-  que lo dé el sistema.
+- **Un error del sistema sin mensaje propio** se enseña con su número, «error 75 del
+  sistema», que sirve para buscarlo. Sus palabras llegan siempre en inglés, y no se usan.
+- **Lo que dice una biblioteca** tampoco se enseña. Si envuelve un error del disco, se da
+  ese; si no, un comprimido «está dañado o incompleto, o ferruxe no sabe leerlo», que no
+  siempre se distinguen.
 - **La papelera, los trabajos y `:undolist`** guardan datos, no frases: si cambias
   de idioma con el programa abierto, sus títulos cambian también. Los avisos ya
   mostrados (`:messages`) se quedan como salieron.
