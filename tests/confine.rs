@@ -745,6 +745,9 @@ fn t12_paths_outside_are_not_offered() {
     }
 }
 
+/// The error of a link that leads to itself.
+const LOOP: i32 = rustix::io::Errno::LOOP.raw_os_error();
+
 #[derive(Debug, Clone)]
 struct Move {
     at: u8,
@@ -811,6 +814,21 @@ fn moves() -> impl Strategy<Value = Vec<Move>> {
     )
 }
 
+/// Where a pane of the screen really is, if it is beyond the limit. One that
+/// is hidden may have a path that leads now to somewhere else.
+fn astray(h: &Harness, limit: &Path) -> Option<PathBuf> {
+    let tab = h.state.current_tab();
+    let shown = h.state.layout().panes.into_iter();
+    let places = shown.map(|(side, _)| ferruxe::confine::real(tab.panes[side].dir()));
+    let mut real = places.filter_map(|place| match place {
+        // A link that was moved to where it points leads nowhere.
+        Err(e) if e.raw_os_error() == Some(LOOP) => None,
+        // One that was renamed from the other pane is not there.
+        place => Some(place.unwrap()),
+    });
+    real.find(|real| !real.starts_with(limit))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 60, ..ProptestConfig::default() })]
 
@@ -829,13 +847,19 @@ proptest! {
                 h.keys("t");
             }
             h.keys("<esc><esc>");
-            for pane in h.state.tabs.iter().flat_map(|t| &t.panes) {
-                // One that was renamed from the other pane is not there.
-                let real = ferruxe::confine::real(pane.dir()).unwrap();
-                prop_assert!(real.starts_with(&limit), "{real:?} after {step:?}");
-            }
+            let astray = astray(&h, &limit);
+            prop_assert!(astray.is_none(), "{astray:?} after {step:?}");
             prop_assert_eq!(&outside(&h), &before, "after {:?}", step);
         }
+        // Those that were not on the screen are read again to be shown.
+        for _ in 0..h.state.tabs.len() {
+            for keys in ["<tab>", "<tab>", "L"] {
+                h.keys(keys);
+                let astray = astray(&h, &limit);
+                prop_assert!(astray.is_none(), "{astray:?} at the end");
+            }
+        }
+        prop_assert_eq!(&outside(&h), &before);
         let now: HashSet<String> = h.names("").into_iter().collect();
         prop_assert_eq!(now, around);
     }
