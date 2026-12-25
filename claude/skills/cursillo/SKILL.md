@@ -34,8 +34,8 @@ repite, da pistas o cambia de orden si hace falta.
 3. Llama a `practice`. Crea una carpeta con ficheros de prueba y la abre en una pestaña
    nueva. Dile que ahí puede romper lo que quiera, y que ferruxe la borra al salir.
 4. Dile cómo pasar de tu ventana a la de ferruxe. Depende de dónde estéis: en zellij,
-   `Alt` y una flecha; en tmux, `Ctrl-b` y una flecha; en ventanas distintas, como
-   siempre cambie de ventana. Si no lo sabes, pregúntale.
+   `Alt` y una flecha; en tmux, `Ctrl-b` y una flecha; en screen, `Ctrl-a` y
+   Tab; en ventanas distintas, como siempre cambie de ventana. Si no lo sabes, pregúntale.
 5. **Si está en zellij, avísale antes de la lección 2:** con las teclas de fábrica de
    zellij, `Ctrl-q` lo cierra entero, con ferruxe y contigo dentro, y `Ctrl-o` y `Alt-i`
    tampoco llegan a ferruxe. Tiene que pulsar `Ctrl-g` para que zellij las deje pasar, y

@@ -23,6 +23,7 @@ const FAKE: &str = r#"#!/bin/sh
 case "${0##*/}" in
     zellij) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
     tmux) shift 2; exec "$@" ;;
+    screen) [ "$2" != screen ] || { shift 4; exec "$@"; } ;;
     foot) while [ "$1" != -e ]; do shift; done; shift; exec "$@" ;;
     mio) exec "$@" ;;
 esac
@@ -216,6 +217,43 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
             assert_eq!(fs::read(plugin.join(file)).unwrap(), ours);
         }
         assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
+    }
+}
+
+#[test]
+fn k17_screen_gets_a_short_command() {
+    let inside = [("STY", "1.x"), ("TMUX", "x,1,0"), ("ZELLIJ", "0")];
+    let config = "[claude]\nmultiplexer = \"screen\"\n";
+    let programs = ["claude", "screen", "tmux", "zellij"];
+    for (env, config) in [(&inside[..1], ""), (&inside[..], config)] {
+        let mut p = Program::new(&programs, env, config);
+        p.says(":claude curso\r", "Anthropic");
+        p.says("s", "abriendo Claude Code");
+        let words = p.words();
+        assert_eq!(words[0], p.claude_dir().join("work").to_str().unwrap());
+        assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
+        let calls = p.calls();
+        let steps: Vec<Vec<&str>> = calls
+            .split("== screen\n")
+            .skip(1)
+            .map(|step| {
+                step.lines()
+                    .skip(1)
+                    .take_while(|l| !l.starts_with("=="))
+                    .collect()
+            })
+            .collect();
+        let script = p.claude_dir().join(format!("open-{}.sh", p.s.pid()));
+        let script = script.to_str().unwrap();
+        assert_eq!(steps[0], ["-X", "split", "-v"]);
+        assert_eq!(steps[1], ["-X", "focus", "right"]);
+        assert_eq!(
+            steps[2],
+            ["-X", "screen", "-t", "Claude", "/bin/sh", script]
+        );
+        assert!(!calls.contains("== tmux") && !calls.contains("== zellij"));
+        p.says(":claude off\r", "Claude desconectado");
+        assert!(!Path::new(script).exists());
     }
 }
 

@@ -61,15 +61,25 @@ Lo primero que encuentre de esta lista:
 1. Lo que diga `open` en la [configuración](configuration.md#claude).
 2. Un panel de zellij, si estás dentro.
 3. Un panel de tmux, si estás dentro.
-4. Una ventana de la terminal que diga `$TERMINAL`.
-5. Si no hay nada de eso, te enseña una orden, ya copiada, para otra terminal.
+4. Una región de GNU screen, si estás dentro.
+5. Una ventana de la terminal que diga `$TERMINAL`.
+6. Si no hay nada de eso, te enseña una orden, ya copiada, para otra terminal.
 
-En `open`, `%s` es lo que hay que ejecutar:
+Si usas uno dentro de otro, elige con `multiplexer`:
+
+```toml
+[claude]
+multiplexer = "tmux"
+```
+
+Con `open` lo abres donde quieras. `%s` es lo que hay que ejecutar:
 
 ```toml
 [claude]
 open = "foot %s"
 ```
+
+En screen, al cerrar Claude Code queda la región vacía: `Ctrl-a X` la quita.
 
 ### Las teclas de zellij
 

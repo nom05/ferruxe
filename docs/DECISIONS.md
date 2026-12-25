@@ -469,5 +469,12 @@ Lo que la sección 15 de la especificación no dice.
   no cabe en una línea. El fichero se borra con `:claude off` y al salir.
 - **`[claude] open`** solo admite `%s` una vez, suelto y sin comillas: así las rutas
   llegan enteras sin que el shell las vuelva a leer.
+- **`multiplexer`** solo cuenta si se está dentro del elegido: la misma configuración sirve
+  en varias máquinas. Si no, se busca zellij, tmux y screen, por ese orden.
+- **GNU screen** no admite por `-X` una orden tan larga («Remote command too long»): se le
+  da el guion de abrir a mano. Lee `$`, `^` y `\` en las palabras, y se escapan. No dice
+  si algo ha fallado, así que ferruxe tampoco puede avisar. Al acabar Claude Code queda la
+  región vacía: quitarla desde ferruxe podría quitar otra, porque `remove` actúa sobre la
+  que tenga el foco.
 - **zellij** se queda de fábrica con `Ctrl-q` (y se cierra), `Ctrl-o` y `Alt-i`. No se
   cambian los atajos: el manual y el cursillo explican `Ctrl-g`.

@@ -33,13 +33,46 @@ pub enum Opened {
     Script(PathBuf),
 }
 
+/// Programs that share a terminal among others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Multiplexer {
+    Zellij,
+    Tmux,
+    Screen,
+}
+
+impl Multiplexer {
+    /// The first of these is used, if the user does not choose.
+    pub const ALL: [(&'static str, Self); 3] = [
+        ("zellij", Self::Zellij),
+        ("tmux", Self::Tmux),
+        ("screen", Self::Screen),
+    ];
+
+    /// What it leaves in the environment of those inside.
+    fn variable(self) -> &'static str {
+        match self {
+            Self::Zellij => "ZELLIJ",
+            Self::Tmux => "TMUX",
+            Self::Screen => "STY",
+        }
+    }
+}
+
+/// A region at the right with a new window. Each step is another command, and
+/// `screen` does not say whether it went well.
+const SCREEN: &str = "screen -X split -v && screen -X focus right && \
+                      exec screen -X screen -t Claude \"$@\"";
+
 /// What decides where it is opened.
 #[derive(Debug, Clone, Default)]
 pub struct Scene {
     /// `[claude] open`, ready for the shell.
     pub open: Option<String>,
-    pub zellij: bool,
-    pub tmux: bool,
+    /// `[claude] multiplexer`. It counts only inside of it.
+    pub wanted: Option<Multiplexer>,
+    /// Those that ferruxe is inside of.
+    pub inside: Vec<Multiplexer>,
     pub terminal: Option<OsString>,
 }
 
@@ -116,6 +149,18 @@ fn quoted(word: &OsStr) -> OsString {
     OsString::from_vec(out)
 }
 
+/// A word for `screen -X`, that reads variables and control keys in it.
+fn for_screen(word: &OsStr) -> OsString {
+    let mut out = Vec::new();
+    for &byte in word.as_bytes() {
+        if b"\\$^".contains(&byte) {
+            out.push(b'\\');
+        }
+        out.push(byte);
+    }
+    OsString::from_vec(out)
+}
+
 fn joined(words: &[OsString]) -> OsString {
     let words: Vec<OsString> = words.iter().map(|word| quoted(word)).collect();
     words.join(OsStr::new(" "))
@@ -185,14 +230,32 @@ fn in_dir(dir: &Path, words: Vec<OsString>) -> Vec<OsString> {
 }
 
 impl Scene {
-    pub fn from_env(open: Option<String>) -> Self {
+    pub fn from_env(open: Option<String>, wanted: Option<Multiplexer>) -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
         Self {
             open,
-            zellij: var("ZELLIJ").is_some(),
-            tmux: var("TMUX").is_some(),
+            wanted,
+            inside: Multiplexer::ALL
+                .map(|(_, one)| one)
+                .into_iter()
+                .filter(|one| var(one.variable()).is_some())
+                .collect(),
             terminal: var("TERMINAL"),
         }
+    }
+
+    /// Where to make room for it, unless `open` says something else.
+    fn multiplexer(&self) -> Option<Multiplexer> {
+        if self.open.is_some() {
+            return None;
+        }
+        let wanted = self.wanted.filter(|one| self.inside.contains(one));
+        wanted.or_else(|| self.inside.first().copied())
+    }
+
+    /// Whether the whole command is too long for who has to run it.
+    fn needs_script(&self) -> bool {
+        self.multiplexer() == Some(Multiplexer::Screen)
     }
 
     /// What to run and what to call it, or nothing.
@@ -203,17 +266,22 @@ impl Scene {
             out.extend([script, "ferruxe".into()]);
             out
         };
+        let split = |run: &str| run.split(' ').map(OsString::from).collect();
         let (name, mut out) = if let Some(open) = &self.open {
             ("[claude] open".into(), through(open.into()))
-        } else if self.zellij {
-            let run = "zellij run --direction right --close-on-exit --name Claude --";
-            (
-                "zellij".into(),
-                run.split(' ').map(OsString::from).collect(),
-            )
-        } else if self.tmux {
-            let run = "tmux split-window -h";
-            ("tmux".into(), run.split(' ').map(OsString::from).collect())
+        } else if let Some(one) = self.multiplexer() {
+            match one {
+                Multiplexer::Zellij => {
+                    let run = "zellij run --direction right --close-on-exit --name Claude --";
+                    ("zellij".into(), split(run))
+                }
+                Multiplexer::Tmux => ("tmux".into(), split("tmux split-window -h")),
+                Multiplexer::Screen => {
+                    let mut out = through(SCREEN.into());
+                    out.extend(words.iter().map(|word| for_screen(word)));
+                    return Some(("screen".into(), out));
+                }
+            }
         } else {
             let terminal = self.terminal.as_ref()?;
             // It may have options, as `,t` admits.
@@ -293,13 +361,23 @@ pub fn prepare(
     private(&work).map_err(|e| at(&work, &e))?;
     let words = command(claude, &ferruxe, socket, &plugin, start)?;
     let words = in_dir(&work, words);
-    let Some((name, all)) = scene.launcher(&words) else {
+    let as_script = || {
         let mut text = OsString::from("#!/bin/sh\nexec ");
         text.push(joined(&words));
         text.push("\n");
         let path = script(base);
-        write(&path, text.as_bytes(), 0o700).map_err(|e| at(&path, &e))?;
-        return Ok(Err(path));
+        match write(&path, text.as_bytes(), 0o700) {
+            Ok(()) => Ok(path),
+            Err(e) => Err(at(&path, &e)),
+        }
+    };
+    let launcher = if scene.needs_script() {
+        scene.launcher(&["/bin/sh".into(), as_script()?.into()])
+    } else {
+        scene.launcher(&words)
+    };
+    let Some((name, all)) = launcher else {
+        return Ok(Err(as_script()?));
     };
     let mut command = Command::new(&all[0]);
     command
@@ -362,8 +440,8 @@ mod tests {
     fn k17_where_it_is_opened_follows_an_order() {
         let mut scene = Scene {
             open: template("mi-terminal %s"),
-            zellij: true,
-            tmux: true,
+            wanted: None,
+            inside: Multiplexer::ALL.map(|(_, one)| one).to_vec(),
             terminal: Some("foot --app-id x".into()),
         };
         let words = [OsString::from("a b"), "c'd".into()];
@@ -378,13 +456,50 @@ mod tests {
         scene.open = None;
         let expected = "zellij run --direction right --close-on-exit --name Claude --";
         assert_eq!(run(&scene).as_deref(), Some(expected));
-        scene.zellij = false;
+        scene.inside.remove(0);
         assert_eq!(run(&scene).as_deref(), Some("tmux split-window -h"));
-        scene.tmux = false;
+        scene.inside.remove(0);
+        let expected = format!("/bin/sh -c {SCREEN} ferruxe");
+        assert_eq!(run(&scene), Some(expected));
+        scene.inside.clear();
         let expected = "/bin/sh -c exec foot --app-id x -e \"$@\" ferruxe";
         assert_eq!(run(&scene).as_deref(), Some(expected));
         scene.terminal = None;
         assert_eq!(run(&scene), None);
+    }
+
+    #[test]
+    fn k17_the_multiplexer_can_be_chosen() {
+        use Multiplexer::{Screen, Tmux, Zellij};
+        let used = |wanted, inside: &[Multiplexer], open: Option<&str>| {
+            let open = open.and_then(template);
+            let inside = inside.to_vec();
+            let terminal = None;
+            let scene = Scene {
+                open,
+                wanted,
+                inside,
+                terminal,
+            };
+            scene.launcher(&["x".into()]).map(|(name, _)| name)
+        };
+        let all = [Zellij, Tmux, Screen];
+        for (wanted, name) in [
+            (None, "zellij"),
+            (Some(Tmux), "tmux"),
+            (Some(Screen), "screen"),
+        ] {
+            assert_eq!(used(wanted, &all, None).as_deref(), Some(name));
+        }
+        // Out of the one chosen, whatever there is.
+        assert_eq!(
+            used(Some(Zellij), &[Tmux, Screen], None).as_deref(),
+            Some("tmux")
+        );
+        assert_eq!(used(Some(Zellij), &[], None), None);
+        // `open` says it all.
+        let name = used(Some(Tmux), &all, Some("mio %s"));
+        assert_eq!(name.as_deref(), Some("[claude] open"));
     }
 
     #[test]
@@ -397,6 +512,10 @@ mod tests {
         assert_eq!(out, "|a b|it's|$HOME `x` \\ \"|-n|ñ\n*|");
         assert_eq!(by_hand(Path::new("/a/b-1.sh")), "sh /a/b-1.sh");
         assert_eq!(by_hand(Path::new("/a b")), "sh '/a b'");
+        assert_eq!(
+            for_screen(OsStr::new("/a $b^c\\d'%s")),
+            "/a \\$b\\^c\\\\d'%s"
+        );
     }
 
     #[test]

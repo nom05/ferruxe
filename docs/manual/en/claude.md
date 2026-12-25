@@ -61,15 +61,25 @@ The first thing it finds in this list:
 1. What `open` says in the [configuration](configuration.md#claude).
 2. A zellij pane, if you are inside it.
 3. A tmux pane, if you are inside it.
-4. A window of the terminal that `$TERMINAL` names.
-5. If there is none of that, it shows you a command, already copied, for another terminal.
+4. A region of GNU screen, if you are inside it.
+5. A window of the terminal that `$TERMINAL` names.
+6. If there is none of that, it shows you a command, already copied, for another terminal.
 
-In `open`, `%s` is what has to be run:
+If you use one inside another, choose with `multiplexer`:
+
+```toml
+[claude]
+multiplexer = "tmux"
+```
+
+With `open` you open it wherever you like. `%s` is what has to be run:
 
 ```toml
 [claude]
 open = "foot %s"
 ```
+
+In screen, closing Claude Code leaves the region empty: `Ctrl-a X` removes it.
 
 ### The keys of zellij
 

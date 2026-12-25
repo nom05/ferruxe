@@ -11,7 +11,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::claude::open::template;
+use crate::claude::open::{Multiplexer, template};
 use crate::confine::Limit;
 use crate::i18n::{Lang, Text, failure};
 use crate::input::Keymap;
@@ -99,6 +99,8 @@ pub struct Config {
     pub confine: Option<Limit>,
     /// Where to open Claude Code: a script that gets it as its arguments.
     pub claude_open: Option<String>,
+    /// Which one to use, if there are several.
+    pub claude_multiplexer: Option<Multiplexer>,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -133,6 +135,7 @@ impl Default for Config {
             shell: false,
             confine: None,
             claude_open: None,
+            claude_multiplexer: None,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -364,8 +367,11 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
             }
             "claude" => {
                 for (key, value) in r.expect_table(key, value) {
-                    if key.get_ref() != "open" {
-                        r.unknown(key, &["open"]);
+                    if key.get_ref() == "multiplexer" {
+                        let choices = Multiplexer::ALL.map(|(name, one)| (name, Some(one)));
+                        r.choice(&mut config.claude_multiplexer, key, value, &choices);
+                    } else if key.get_ref() != "open" {
+                        r.unknown(key, &["open", "multiplexer"]);
                     } else if let Some(text) = r.string(key, value) {
                         config.claude_open = template(&text);
                         if config.claude_open.is_none() {

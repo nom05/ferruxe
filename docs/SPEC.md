@@ -407,6 +407,7 @@ run = "pdftotext -nopgbrk %c -"
 
 [claude]
 open = "kitty %s"          # sin valor de fábrica; dónde abrir Claude Code (sección 15)
+multiplexer = "tmux"       # sin valor de fábrica: zellij, tmux o screen, el primero que haya
 ```
 
 `shell` solo se activa en este fichero: con `false`, lo que se teclea nunca llega a un shell como código (sección 8). `confine` tampoco tiene `:set`, y se explica más abajo.
@@ -746,10 +747,11 @@ Ejemplo: escribes `:claude` y le pides «enséñame los vídeos de más de 1 GB 
 1. `[claude] open`, si está en la configuración: una orden de shell donde `%s` es lo que hay que ejecutar.
 2. Dentro de zellij (`$ZELLIJ`): `zellij run --direction right --close-on-exit -- …`.
 3. Dentro de tmux (`$TMUX`): `tmux split-window -h …`.
-4. `$TERMINAL` con `-e`, que entienden casi todas las terminales. Para las demás está `open`.
-5. Si no hay nada, ferruxe escucha y enseña la orden para copiarla.
+4. Dentro de GNU screen (`$STY`): una región a la derecha, con `screen -X split -v`, `focus right` y `screen`. No admite una orden tan larga: se le da un guion.
+5. `$TERMINAL` con `-e`, que entienden casi todas las terminales. Para las demás está `open`.
+6. Si no hay nada, ferruxe escucha y enseña la orden para copiarla.
 
-Si uno está dentro del otro, no se puede saber cuál es el de dentro: gana el orden anterior, y `open` lo corrige. `[claude] open` es la única clave nueva.
+Si uno está dentro del otro, no se puede saber cuál es el de dentro: gana el orden anterior. `[claude] multiplexer` (`zellij`, `tmux` o `screen`) elige otro. Si no se está dentro del elegido, se busca como si no se hubiera puesto. `open` gana a los dos. Son las dos únicas claves nuevas.
 
 ### Con qué se lanza Claude Code
 
@@ -877,9 +879,9 @@ Las pruebas automáticas usan un cliente propio, sin red ni cuenta de Claude. Lo
 | K-14 | Prueba de propiedades: ninguna secuencia de llamadas, con argumentos válidos o no, cambia un fichero del usuario ni provoca un `panic`. `practice` solo escribe dentro de `$XDG_STATE_HOME/ferruxe/claude/`, y al salir se borran solo las carpetas creadas en esa sesión |
 | K-15 | Un título o un nombre con secuencias de terminal no llega sin sanear a la pantalla |
 | K-16 | La última orden aparece en `state` en la carpeta de prácticas y en ningún otro sitio. Nunca lo escrito en `:` o al renombrar |
-| K-17 | `:claude` elige bien entre `open`, zellij, tmux, `$TERMINAL` y nada, con programas de mentira. Los argumentos llegan enteros con espacios y comillas en las rutas |
+| K-17 | `:claude` elige bien entre `open`, `multiplexer`, zellij, tmux, screen, `$TERMINAL` y nada, con programas de mentira. Los argumentos llegan enteros con espacios y comillas en las rutas |
 | K-18 | La primera vez se pregunta; con «no», no se abre nada y se vuelve a preguntar la próxima vez |
 | K-19 | Los ejercicios de cada lección, hechos con teclas simuladas en la carpeta de prácticas, dan el resultado que la `skill` espera |
 | K-20 | Medido: `state` contesta en menos de 20 ms con 10 000 entradas y 200 marcados. R-04, R-05 y R-06 siguen dentro de su meta con un cliente conectado que pregunta cada 100 ms |
-| K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo del principio funciona y las lecciones 1 y 3 se completan. Se prueba en zellij y en tmux |
+| K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo del principio funciona y las lecciones 1 y 3 se completan. Se prueba en zellij, en tmux y en screen |
 | K-22 | Con `confine`, `go`, `find` y `practice` hacia fuera dan un error y no cambian nada, y `show_list` abre solo lo de dentro y dice cuántas ha descartado |

@@ -59,7 +59,9 @@ Con Claude Code 2.1.358 de verdad, en modo `-p`, y ferruxe confinado en `/tmp`:
 - [x] Solo tiene `Skill` y las ocho herramientas de ferruxe.
 - [x] El ejemplo del principio: encuentra los dos vídeos y los abre como lista.
 - [x] Las lecciones 1 y 3 completas, dos veces, con un guion que pulsa las teclas.
-- [x] En zellij 0.46.2, `:claude curso` abre el panel con todas las opciones, con un `claude`
-  de mentira.
-- [ ] Todo junto y a mano, con la ventana interactiva de Claude Code, en zellij.
-- [ ] En tmux: no está instalado en esta máquina. Solo se ha probado con uno de mentira.
+- [x] Con un `claude` de mentira, `:claude curso` abre el panel con todas las opciones en
+  zellij 0.46.2, tmux 3.8a y GNU screen 5.0.4, y en tmux dentro de screen con
+  `multiplexer = "screen"`. En tmux y screen, también con `$`, `^`, `\` y espacios en la ruta.
+- [ ] Todo junto y a mano, con la ventana interactiva de Claude Code, en los tres.
+
+GNU screen y `[claude] multiplexer` se añadieron al acabar la fase, a petición del usuario.

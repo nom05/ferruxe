@@ -4,8 +4,8 @@ To paste at the top of the draft release, above the notes that GitHub generates.
 
 ## Next version
 
-**Claude at the side.** `:claude` opens Claude Code next to ferruxe, in zellij, tmux or a
-new window, and it sees your pane. Ask it for “the videos over 1 GB that I have not
+**Claude at the side.** `:claude` opens Claude Code next to ferruxe, in zellij, tmux,
+GNU screen or a new window, and it sees your pane. Ask it for “the videos over 1 GB that I have not
 touched since January” and it opens them as a list, where you decide. `:claude course`
 teaches you ferruxe in eight short lessons. Its tools only look and point: they cannot
 create, change, move, delete or open your files, nor read them. The names, sizes and dates
