@@ -819,3 +819,6 @@ import-icon-regex = regular expressions do not work for icons
 import-icon-parent = ferruxe does not show the “..” entry
 import-icon-type = there are no icons for that type
 import-icon-suffix = ferruxe does not add suffixes to names
+
+# Claude
+claude-dir-not-ours = the directory of the socket is not yours or is not a directory

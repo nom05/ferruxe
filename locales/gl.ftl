@@ -819,3 +819,6 @@ import-icon-regex = as expresións regulares non serven para iconas
 import-icon-parent = ferruxe non amosa a entrada «..»
 import-icon-type = non hai iconas para ese tipo
 import-icon-suffix = ferruxe non engade sufixos aos nomes
+
+# Claude
+claude-dir-not-ours = o directorio do socket non é teu ou non é un directorio

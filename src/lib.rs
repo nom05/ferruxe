@@ -1,6 +1,7 @@
 //! ferruxe: a TUI file manager with the grammar of vifm.
 
 pub mod app;
+pub mod claude;
 pub mod cli;
 pub mod config;
 pub mod confine;

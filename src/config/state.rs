@@ -68,7 +68,7 @@ pub struct PaneState {
 
 /// TOML text is UTF-8 and paths are bytes: what is not UTF-8, and `%`, is
 /// written as `%XX`.
-fn encode(path: &Path) -> String {
+pub fn encode(path: &Path) -> String {
     let mut out = String::new();
     for chunk in path.as_os_str().as_bytes().utf8_chunks() {
         out.push_str(&chunk.valid().replace('%', "%25"));
@@ -79,7 +79,7 @@ fn encode(path: &Path) -> String {
     out
 }
 
-fn decode(text: &str) -> PathBuf {
+pub fn decode(text: &str) -> PathBuf {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

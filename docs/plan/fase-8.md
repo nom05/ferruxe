@@ -9,7 +9,7 @@ hace a mano, con el Claude Code de verdad.
 Un commit por paso.
 
 0. [x] Especificación: sección 15 y punto 8 en `docs/SPEC.md`, y lo que contradecían.
-1. [ ] Socket, saludo, permisos y limpieza, con un cliente de prueba. K-02, K-03, K-04.
+1. [x] Socket, saludo, permisos y limpieza, con un cliente de prueba. K-02, K-03, K-04.
 2. [ ] Un reloj en `core`, `state` y `wait`. K-06, K-07, K-16.
 3. [ ] `ferruxe mcp`. K-05.
 4. [ ] `go`, `mark` y `show_list`, sin estorbar. K-08, K-09, K-10, K-11, K-12, K-15, K-22.

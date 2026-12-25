@@ -387,8 +387,11 @@ fn l04_no_words_for_the_user_are_left_in_the_program() {
         if spoken.is_match(program) {
             wrong.push(format!("{}: the words of an error", file.display()));
         }
+        // What is written for Claude and not for the user. There, an error is
+        // not a message, but the rest is.
+        let for_claude = file.starts_with("src/claude");
         // The words of the TOML library, to recognize them.
-        let foreign = file.ends_with("config/syntax.rs");
+        let foreign = for_claude || file.ends_with("config/syntax.rs");
         for (before, text) in literals(&source) {
             used.insert(text.clone());
             let crash = before.ends_with(".expect(") || before.ends_with("panic!(");
@@ -396,7 +399,9 @@ fn l04_no_words_for_the_user_are_left_in_the_program() {
             if words.is_match(&text) && !skipped {
                 wrong.push(format!("{}: {text}", file.display()));
             }
-            if takes_message.is_match(&before) && !known.contains_key(&text) {
+            let message = takes_message.is_match(&before)
+                && (!for_claude || before.ends_with("Text::new(") || before.ends_with("failure("));
+            if message && !known.contains_key(&text) {
                 wrong.push(format!("{}: no message {text}", file.display()));
             }
         }
