@@ -203,6 +203,20 @@ type = "dir"
 icon = "/"
 ```
 
+## Claude
+
+| Key of `[claude]` | Default | What it is |
+| --- | --- | --- |
+| `open` | no value | What opens Claude Code, if what ferruxe finds is not right |
+
+It is a shell command. In it, `%s` is Claude Code with all its options, and it goes on
+its own, only once and without quotes:
+
+```toml
+[claude]
+open = "kitty %s"
+```
+
 ## The state
 
 Tabs, marks, registers and histories are kept apart, in

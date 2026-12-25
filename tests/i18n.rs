@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{Harness, write};
+use ferruxe::claude::open::Start;
 use ferruxe::config;
 use ferruxe::core::{CHOICES, COMPARE, Effect, JobOrder, Message, Mode, Question};
 use ferruxe::i18n::{Lang, Text};
@@ -307,6 +308,7 @@ fn l06_the_dialogs_fit_in_a_small_terminal() {
             Question::DeleteForever(vec![long(3), long(4)]),
             Question::EmptyTrash { near: "/".into() },
             Question::Quit { save: true },
+            Question::Claude(Start::Open),
             Question::SameNames {
                 n: 1000,
                 name: "n".repeat(200).into(),

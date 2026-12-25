@@ -2,6 +2,8 @@
 //! only inside a temporary directory.
 #![allow(dead_code)]
 
+pub mod session;
+
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Component, Path, PathBuf};

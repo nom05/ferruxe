@@ -11,6 +11,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use crate::claude::open::template;
 use crate::confine::Limit;
 use crate::i18n::{Lang, Text, failure};
 use crate::input::Keymap;
@@ -96,6 +97,8 @@ pub struct Config {
     pub shell: bool,
     /// The directory that is not left.
     pub confine: Option<Limit>,
+    /// Where to open Claude Code: a script that gets it as its arguments.
+    pub claude_open: Option<String>,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -129,6 +132,7 @@ impl Default for Config {
             timeoutlen: 500,
             shell: false,
             confine: None,
+            claude_open: None,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -358,6 +362,18 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                     read_behavior(&mut config, &mut r, key, value);
                 }
             }
+            "claude" => {
+                for (key, value) in r.expect_table(key, value) {
+                    if key.get_ref() != "open" {
+                        r.unknown(key, &["open"]);
+                    } else if let Some(text) = r.string(key, value) {
+                        config.claude_open = template(&text);
+                        if config.claude_open.is_none() {
+                            r.error(value.span(), "config-claude-open");
+                        }
+                    }
+                }
+            }
             "marks" => {
                 for (key, value) in r.expect_table(key, value) {
                     let mut name = key.get_ref().chars();
@@ -421,6 +437,7 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                 key,
                 &[
                     "ui", "behavior", "marks", "keys", "commands", "open", "preview", "icon",
+                    "claude",
                 ],
             ),
         }

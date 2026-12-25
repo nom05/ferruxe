@@ -203,6 +203,20 @@ type = "dir"
 icon = "/"
 ```
 
+## Claude
+
+| Clave de `[claude]` | De fábrica | Qué es |
+| --- | --- | --- |
+| `open` | sin valor | Con qué se abre Claude Code, si no vale lo que ferruxe encuentra |
+
+Es una orden de shell. En ella, `%s` es Claude Code con todas sus opciones, y va suelto,
+una sola vez y sin comillas:
+
+```toml
+[claude]
+open = "kitty %s"
+```
+
 ## El estado
 
 Las pestañas, las marcas, los registros y los historiales se guardan aparte, en

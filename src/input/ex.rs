@@ -48,8 +48,9 @@ pub enum Statement {
 }
 
 /// Every command with its shortest abbreviation and the message that says what it does.
-pub const COMMANDS: [(&str, usize, &str); 40] = [
+pub const COMMANDS: [(&str, usize, &str); 41] = [
     ("cd", 2, "cmd-cd"),
+    ("claude", 2, "cmd-claude"),
     ("pwd", 2, "cmd-pwd"),
     ("mkdir", 3, "cmd-mkdir"),
     ("touch", 3, "cmd-touch"),

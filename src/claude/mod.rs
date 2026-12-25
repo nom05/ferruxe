@@ -7,6 +7,7 @@ pub mod errand;
 pub mod find;
 pub mod manual;
 pub mod mcp;
+pub mod open;
 pub mod practice;
 pub mod request;
 pub mod say;
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::config::state::encode;
 use crate::fs::{Entry, Kind};
+use crate::i18n::Text;
 
 /// Both ends of the socket must be the same program.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -75,13 +77,24 @@ pub enum News {
         id: u64,
         outcome: Result<errand::Outcome, String>,
     },
+    /// What became of `:claude`. The error is for the user.
+    Opened(Result<open::Opened, Text>),
 }
 
 /// What `core` asks to be done.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
-    Reply { call: Call, reply: Reply },
+    Reply {
+        call: Call,
+        reply: Reply,
+    },
     Run(errand::Errand),
+    /// Listen, and maybe open Claude Code.
+    Start(open::Start),
+    /// Nobody can connect any more, and whoever was is out.
+    Stop,
+    /// The user agrees, and is not asked again.
+    Agree,
 }
 
 fn kind_name(kind: Kind) -> &'static str {

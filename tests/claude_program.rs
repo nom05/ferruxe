@@ -1,0 +1,285 @@
+//! Section 15: `:claude` in the real program. Claude Code, zellij and the rest
+//! are scripts that leave what they get in a file. Nothing leaves the
+//! temporary directory: `confine` is set.
+
+#[path = "common/client.rs"]
+mod client;
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use client::Client;
+use common::session::Session;
+use rustix::process::Signal;
+use serde_json::{Value, json};
+
+/// Leaves its name, its directory and its arguments, one per line, and then
+/// runs what comes after `--` or `-h`, as the real ones do.
+const FAKE: &str = r#"#!/bin/sh
+{ echo "== ${0##*/}"; pwd; for word in "$@"; do printf '%s\n' "$word"; done; } >> "$HOME/calls"
+case "${0##*/}" in
+    zellij) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
+    tmux) shift 2; exec "$@" ;;
+    foot) while [ "$1" != -e ]; do shift; done; shift; exec "$@" ;;
+    mio) exec "$@" ;;
+esac
+"#;
+
+struct Program {
+    s: Session,
+}
+
+impl Program {
+    /// `programs` are those installed, besides the shell and its tools.
+    fn new(programs: &[&str], env: &[(&str, &str)], config: &str) -> Self {
+        let mut all = vec![
+            ("PATH", "@/un sitio:/usr/bin:/bin"),
+            ("XDG_RUNTIME_DIR", "@/run"),
+        ];
+        all.extend(env);
+        let exe = Path::new(env!("CARGO_BIN_EXE_ferruxe"));
+        let s = Session::with(exe, &["--config", "../conf/config.toml"], &all, |dir| {
+            let home = dir.parent().unwrap();
+            for made in ["un sitio", "run", "conf"] {
+                fs::create_dir(home.join(made)).unwrap();
+            }
+            for name in programs {
+                let path = home.join("un sitio").join(name);
+                fs::write(&path, FAKE).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let limit = home.to_str().unwrap();
+            let config = format!("[behavior]\nconfine = \"{limit}\"\n{config}");
+            fs::write(home.join("conf/config.toml"), config).unwrap();
+            fs::write(dir.join("primero"), "").unwrap();
+        });
+        s.shows("primero");
+        Self { s }
+    }
+
+    fn sockets(&self) -> Vec<PathBuf> {
+        let entries = fs::read_dir(self.s.home.join("run/ferruxe"));
+        entries
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap().path())
+            .collect()
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(self.s.home.join("calls")).unwrap_or_default()
+    }
+
+    /// Sends keys and waits for what they show.
+    fn says(&mut self, keys: &str, text: &str) {
+        self.s.output.lock().unwrap().clear();
+        self.s.keys(keys);
+        self.s.shows(text);
+    }
+
+    fn claude_dir(&self) -> PathBuf {
+        self.s.home.join(".local/state/ferruxe/claude")
+    }
+
+    /// The words that Claude Code got.
+    fn words(&self) -> Vec<String> {
+        self.s
+            .wait_for("claude", |_| self.calls().contains("== claude\n"));
+        // It writes them all at once, but not in one go.
+        self.s
+            .wait_for("its words", |_| self.calls().contains("--plugin-dir\n"));
+        std::thread::sleep(Duration::from_millis(50));
+        let calls = self.calls();
+        let (_, last) = calls.rsplit_once("== claude\n").unwrap();
+        last.lines().map(String::from).collect()
+    }
+}
+
+#[test]
+fn k01_without_asking_for_it_there_is_nothing() {
+    let mut p = Program::new(&["claude", "zellij"], &[("ZELLIJ", "0")], "");
+    p.s.keys("j:marks\rma");
+    p.says(":claude off\r", "Claude no estaba conectado");
+    assert!(!p.s.home.join("run/ferruxe").exists());
+    assert!(!p.claude_dir().exists() && p.calls().is_empty());
+    p.s.keys("ZZ");
+    assert!(p.s.end().success());
+    assert!(!p.s.home.join("run/ferruxe").exists());
+    assert!(!p.s.state().contains("claude = true"), "{}", p.s.state());
+}
+
+#[test]
+fn k01_on_listens_and_off_puts_the_client_out() {
+    let mut p = Program::new(&[], &[], "");
+    // Claude Code is not needed to listen.
+    p.says(":claude on\r", "Anthropic");
+    p.says("s", "Claude puede conectarse");
+    let sockets = p.sockets();
+    let [socket] = sockets.as_slice() else {
+        panic!("{sockets:?}")
+    };
+    let mut client = Client::connect(socket);
+    p.s.shows("Claude  ");
+    client.ask(1, "state", json!({}));
+    let state = client.read().unwrap();
+    assert_eq!(state["ok"]["mode"], "normal", "{state}");
+    p.says(":claude off\r", "Claude desconectado");
+    assert!(client.read().is_none());
+    assert!(p.sockets().is_empty());
+    // And again, one after another.
+    p.s.keys(":claude on\r:claude off\r:claude on\r");
+    p.s.wait_for("the last one", |_| p.sockets().len() == 1);
+    std::thread::sleep(Duration::from_millis(200));
+    let sockets = p.sockets();
+    assert_eq!(sockets.len(), 1);
+    let mut client = Client::connect(&sockets[0]);
+    client.ask(1, "state", json!({}));
+    assert!(client.read().unwrap()["ok"].is_object());
+}
+
+#[test]
+fn k02_the_socket_goes_with_the_program() {
+    for signal in [None, Some(Signal::TERM), Some(Signal::HUP)] {
+        let mut p = Program::new(&[], &[], "");
+        p.says(":claude on\r", "Anthropic");
+        p.says("s", "Claude puede conectarse");
+        assert_eq!(p.sockets().len(), 1);
+        match signal {
+            None => p.s.keys("ZQ"),
+            Some(signal) => p.s.signal(signal),
+        }
+        p.s.end();
+        assert!(p.sockets().is_empty(), "{signal:?}");
+        // The answer does not wait for the end of the session.
+        assert!(p.s.state().contains("claude = true"), "{signal:?}");
+    }
+}
+
+#[test]
+fn k17_claude_code_gets_its_options_wherever_it_opens() {
+    let open = "[claude]\nopen = \"mio %s\"\n";
+    let all: &[(&str, &str)] = &[
+        ("ZELLIJ", "0"),
+        ("TMUX", "x,1,0"),
+        ("TERMINAL", "foot -a b"),
+    ];
+    let programs = ["claude", "zellij", "tmux", "foot", "mio"];
+    for (config, env, name, first) in [
+        (
+            "",
+            all,
+            "zellij",
+            "run --direction right --close-on-exit --name Claude --",
+        ),
+        ("", &all[1..], "tmux", "split-window -h"),
+        ("", &all[2..], "foot", "-a b -e"),
+        (open, all, "mio", ""),
+    ] {
+        let mut p = Program::new(&programs, env, config);
+        p.says(":claude curso\r", "Anthropic");
+        p.says("s", "abriendo Claude Code");
+        let words = p.words();
+        let calls = p.calls();
+        let opener: Vec<&str> = calls
+            .lines()
+            .skip(2)
+            .take_while(|w| *w != "/bin/sh")
+            .collect();
+        assert!(calls.starts_with(&format!("== {name}\n")), "{calls}");
+        assert_eq!(opener.join(" "), first, "{calls}");
+
+        let base = p.claude_dir();
+        let work = base.join("work");
+        assert_eq!(words[0], work.to_str().unwrap(), "never that of the pane");
+        assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+        let after = |option: &str| {
+            let at = words.iter().position(|w| w == option);
+            &words[at.unwrap_or_else(|| panic!("{option}: {words:?}")) + 1]
+        };
+        assert_eq!(after("--tools"), "Skill");
+        assert_eq!(after("--allowedTools"), "mcp__ferruxe__*");
+        assert_eq!(after("--settings"), r#"{"enableArtifact":false}"#);
+        assert!(words.iter().any(|w| w == "--strict-mcp-config"));
+        let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
+        let server = &servers["mcpServers"]["ferruxe"];
+        assert_eq!(server["command"], env!("CARGO_BIN_EXE_ferruxe"));
+        let socket = p.sockets().remove(0);
+        assert_eq!(server["args"], json!(["mcp", "--socket", socket]));
+        assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
+        let plugin = Path::new(after("--plugin-dir"));
+        assert_eq!(plugin, base.join("plugin"));
+        for file in [".claude-plugin/plugin.json", "skills/cursillo/SKILL.md"] {
+            let ours = fs::read(Path::new("claude").join(file)).unwrap();
+            assert_eq!(fs::read(plugin.join(file)).unwrap(), ours);
+        }
+        assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
+    }
+}
+
+#[test]
+fn k17_with_nowhere_to_open_it_the_command_is_shown() {
+    let mut p = Program::new(&["claude"], &[], "");
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "En otra terminal");
+    p.s.shows("open-");
+    assert_eq!(p.sockets().len(), 1);
+    assert!(p.calls().is_empty());
+    let script = p.claude_dir().join(format!("open-{}.sh", p.s.pid()));
+    let run = std::process::Command::new("sh")
+        .arg(&script)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &p.s.home)
+        .stdin(std::process::Stdio::null())
+        .status();
+    assert!(run.unwrap().success());
+    let words = p.words();
+    assert_eq!(words[0], p.claude_dir().join("work").to_str().unwrap());
+    assert_eq!(
+        words.last().unwrap(),
+        p.claude_dir().join("plugin").to_str().unwrap()
+    );
+    p.says("q:claude off\r", "Claude desconectado");
+    assert!(!script.exists());
+}
+
+#[test]
+fn k17_what_cannot_be_opened_is_explained() {
+    // It is not installed.
+    let mut p = Program::new(&["zellij"], &[("ZELLIJ", "0")], "");
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "instala Claude Code");
+    assert!(p.sockets().is_empty() && p.calls().is_empty());
+    // There is nowhere to listen.
+    let mut p = Program::new(&["claude"], &[("XDG_RUNTIME_DIR", "")], "");
+    p.says(":claude on\r", "Anthropic");
+    p.says("s", "XDG_RUNTIME_DIR");
+    // The program that opens it fails.
+    let config = "[claude]\nopen = \"exit 3; %s\"\n";
+    let mut p = Program::new(&["claude"], &[], config);
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "no se pudo abrir");
+    assert_eq!(p.sockets().len(), 1, "it can still be connected by hand");
+}
+
+#[test]
+fn k18_the_first_time_it_asks() {
+    let mut p = Program::new(&["claude", "zellij"], &[("ZELLIJ", "0")], "");
+    for _ in 0..2 {
+        p.says(":claude\r", "Anthropic");
+        p.s.keys("n");
+        p.says(":pwd\r", "/d");
+        assert!(p.sockets().is_empty() && p.calls().is_empty());
+        assert!(!p.s.state().contains("claude = true"));
+    }
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "abriendo Claude Code");
+    p.words();
+    p.s.wait_for("the answer", |s| s.state().contains("claude = true"));
+    // Not again.
+    p.says(":claude off\r", "Claude desconectado");
+    p.says(":claude on\r", "Claude puede conectarse");
+}

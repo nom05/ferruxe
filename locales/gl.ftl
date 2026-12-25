@@ -411,6 +411,7 @@ output-late = a saída de «{ $title }» chega tarde: descártase
 ## commands
 
 cmd-cd = cambiar de directorio
+cmd-claude = que Claude vexa o panel, ao lado
 cmd-pwd = amosar o directorio
 cmd-mkdir = crear directorios
 cmd-touch = crear ficheiros baleiros
@@ -841,3 +842,19 @@ claude-listed =
 claude-key-dropped = Claude acaba de cambiar o panel: tecla descartada
 claude-practice = Claude: directorio de prácticas, { $path }
 claude-practice-kept = consérvase { $path }: ten algo que non é do cursiño
+ask-claude = Deixar que Claude vexa o que hai na pantalla? Os nomes, tamaños e datas que consulte saen desta máquina cara a Anthropic. O contido dos ficheiros, non. Non pode cambiar nin abrir nada
+claude-usage = uso: claude [curso|on|off]
+claude-missing = non se atopa «claude»: instala Claude Code e proba outra vez
+claude-no-runtime = falta XDG_RUNTIME_DIR, que é onde ferruxe escoitaría
+claude-on = Claude pode conectarse. :claude off apágao
+claude-off = Claude desconectado
+claude-not-on = Claude non estaba conectado
+claude-already = Claude xa está conectado
+claude-opened = abrindo Claude Code…
+claude-not-listening = Claude non pode conectarse: { $why }
+claude-not-opened = non se puido abrir Claude Code con { $name }: { $why }. ferruxe segue escoitando; :claude off apágao
+claude-path = Claude Code non admite esta ruta, que non é UTF-8: { $path }
+claude-updated = ferruxe actualizouse: péchao e ábreo para usar Claude
+claude-by-hand = para abrir Claude Code, noutra terminal: { $command }
+claude-by-hand-title = Noutra terminal (xa copiado)
+config-claude-open = en open ten que estar %s unha vez, solto e sen comiñas: aí vai Claude Code

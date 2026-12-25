@@ -9,6 +9,7 @@ use regex::bytes::{Regex, RegexBuilder};
 use super::files::{Extent, LIMIT};
 use super::operate::{After, first_renamed};
 use super::{Effect, Goal, Mark, Mode, Question, Source, State, UNNAMED};
+use crate::claude::open::Start;
 use crate::config::View;
 use crate::confine::Refused;
 use crate::fs::{Filter, Listing, Member, Sort, SortKey};
@@ -340,6 +341,7 @@ impl State {
                 .map(|k| k.id())
                 .collect(),
             "trash" => vec!["empty"],
+            "claude" => vec!["course", "curso", "off", "on"],
             "focus" => vec!["other", "left", "right"],
             _ => Vec::new(),
         };
@@ -1127,6 +1129,22 @@ impl State {
             },
             "empty" if words.is_empty() => self.ask_to_empty_trash()?,
             "empty" => return Err("empty-no-args".into()),
+            "claude" => {
+                let start = match text.as_deref() {
+                    None => Start::Open,
+                    Some("curso" | "course") => Start::Course,
+                    Some("on") => Start::Listen,
+                    Some("off") => {
+                        self.stop_claude();
+                        return Ok(());
+                    }
+                    Some(_) => return Err("claude-usage".into()),
+                };
+                if words.len() > 1 {
+                    return Err("claude-usage".into());
+                }
+                self.start_claude(start);
+            }
             "jobs" => self.focus_jobs(),
             "back" => self.history(1, true),
             "forward" => self.history(1, false),

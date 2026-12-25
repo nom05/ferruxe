@@ -404,6 +404,9 @@ background = true
 [[preview]]
 match = ["*.pdf", "application/pdf"]
 run = "pdftotext -nopgbrk %c -"
+
+[claude]
+open = "kitty %s"          # sin valor de fábrica; dónde abrir Claude Code (sección 15)
 ```
 
 `shell` solo se activa en este fichero: con `false`, lo que se teclea nunca llega a un shell como código (sección 8). `confine` tampoco tiene `:set`, y se explica más abajo.
@@ -752,11 +755,13 @@ Si uno está dentro del otro, no se puede saber cuál es el de dentro: gana el o
 
 ```
 claude --tools Skill --allowedTools 'mcp__ferruxe__*'
+       --settings '{"enableArtifact":false}' --no-chrome
        --strict-mcp-config --mcp-config '<ferruxe mcp --socket RUTA>'
        --plugin-dir <directorio del cursillo>
 ```
 
 - `--tools Skill` le quita las herramientas de ejecutar órdenes y de leer o editar ficheros. `--strict-mcp-config` deja fuera los demás servidores MCP del usuario. `--allowedTools` evita que pregunte por cada consulta, que es inofensiva.
+- `--settings` apaga las páginas de Claude (*artifacts*), que son un servidor de fábrica y se saltan `--strict-mcp-config`; `--no-chrome`, el control del navegador.
 - Comprobado con Claude Code 2.1.358 y un servidor de mentira: con esas opciones solo quedan `Skill` y las herramientas de ferruxe.
 - Se lanza en un directorio propio y vacío, `$XDG_STATE_HOME/ferruxe/claude/work`, y **nunca en el del panel**: así no lee el `CLAUDE.md` ni la configuración de una carpeta ajena.
 - El `CLAUDE.md` personal y los *hooks* del usuario siguen activos: son suyos. El manual lo dice.

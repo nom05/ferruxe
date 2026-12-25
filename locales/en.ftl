@@ -411,6 +411,7 @@ output-late = the output of “{ $title }” comes too late: discarded
 ## commands
 
 cmd-cd = change directory
+cmd-claude = let Claude see the pane, at the side
 cmd-pwd = show the directory
 cmd-mkdir = create directories
 cmd-touch = create empty files
@@ -841,3 +842,19 @@ claude-listed =
 claude-key-dropped = Claude has just changed the pane: key discarded
 claude-practice = Claude: directory to practise in, { $path }
 claude-practice-kept = { $path } is kept: it has something that is not from the course
+ask-claude = Let Claude see what is on the screen? The names, sizes and dates that it looks at leave this machine for Anthropic. What is in the files does not. It cannot change or open anything
+claude-usage = usage: claude [course|on|off]
+claude-missing = “claude” is not found: install Claude Code and try again
+claude-no-runtime = XDG_RUNTIME_DIR is missing, and that is where ferruxe would listen
+claude-on = Claude can connect. :claude off turns it off
+claude-off = Claude disconnected
+claude-not-on = Claude was not connected
+claude-already = Claude is already connected
+claude-opened = opening Claude Code…
+claude-not-listening = Claude cannot connect: { $why }
+claude-not-opened = Claude Code could not be opened with { $name }: { $why }. ferruxe is still listening; :claude off turns it off
+claude-path = Claude Code does not take this path, that is not UTF-8: { $path }
+claude-updated = ferruxe has been updated: close it and open it to use Claude
+claude-by-hand = to open Claude Code, in another terminal: { $command }
+claude-by-hand-title = In another terminal (already copied)
+config-claude-open = open must have %s once, on its own and without quotes: Claude Code goes there

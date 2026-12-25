@@ -78,7 +78,9 @@ fn m01_the_manuals_name_everything() {
     names.extend(["[ui]", "[behavior]", "[marks]", "[commands]"].map(String::from));
     names.extend(["[keys.normal]", "[keys.visual]"].map(String::from));
     names.extend(["[[open]]", "[[preview]]", "[[icon]]"].map(String::from));
-    assert_eq!(keys_of("").len(), 8, "a new table: add it above");
+    names.push("[claude]".into());
+    names.extend(keys_of("[claude]"));
+    assert_eq!(keys_of("").len(), 9, "a new table: add it above");
     names.extend(keys_of("[[open]]"));
     names.extend(keys_of("[[icon]]"));
     names.extend(admitted(Theme::parse("zz = \"#000000\"", Path::new("t")).1));

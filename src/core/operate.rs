@@ -6,6 +6,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use super::{Bulk, Effect, Goal, Mode, Pending, State};
+use crate::claude::open::Start;
 use crate::i18n::Text;
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator, Target};
 use crate::ops::{
@@ -57,6 +58,8 @@ pub enum Question {
     Quit {
         save: bool,
     },
+    /// What Claude looks at leaves the machine.
+    Claude(Start),
     /// Some would land on others of the same operation. A yes gives them the
     /// numbers that the request already has.
     SameNames {
@@ -922,6 +925,7 @@ impl State {
                 Text::new("ask-same-names").with("n", *n).with("name", name)
             }
             Question::EditAgain { why, .. } => Text::new("ask-edit-again").with("why", why.clone()),
+            Question::Claude(_) => "ask-claude".into(),
             Question::Quit { .. } => Text::new("ask-quit").with("n", self.operations.len()),
         }
     }
@@ -947,6 +951,7 @@ impl State {
                 self.submit("job-empty-trash".into(), "", After::Emptied, request);
             }
             Question::Quit { save } => self.effects.push(Effect::Quit { save }),
+            Question::Claude(start) => self.agree_with_claude(start),
             Question::SameNames {
                 title,
                 done,

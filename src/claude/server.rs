@@ -62,10 +62,13 @@ impl Outbox {
     }
 }
 
+/// Clients have a number that no other has, even of another server: news of one
+/// that is gone may come late.
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
 struct Shared {
     report: Box<dyn Fn(News) + Send + Sync>,
     client: Mutex<Option<Client>>,
-    next: AtomicU64,
     greeting: AtomicUsize,
     closed: AtomicBool,
     /// The interface cannot answer: the terminal is lent to a program.
@@ -149,7 +152,6 @@ impl Server {
         let shared = Arc::new(Shared {
             report: Box::new(report),
             client: Mutex::new(None),
-            next: AtomicU64::new(1),
             greeting: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
             away: AtomicBool::new(false),
@@ -275,7 +277,7 @@ fn greet(
         lines,
         pending: Arc::new(AtomicUsize::new(0)),
     };
-    let id = shared.next.fetch_add(1, Ordering::Relaxed);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
     {
         let mut client = lock(&shared.client);
         if client.is_some() {

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{self, Event, KeyCode as TermCode, KeyEventKind, KeyModifiers};
@@ -21,6 +21,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
+use crate::claude::open::{self as launch, Opened, Scene, Start};
 use crate::claude::server::Server;
 use crate::claude::{News, Order, practice, say};
 use crate::cli::{Options, absolute};
@@ -87,6 +88,67 @@ impl Mailbox {
     }
 }
 
+/// Where Claude is attended, if it is. Its workers may be late: each one has
+/// its turn, and one of before does not undo what was asked for later.
+struct Desk {
+    slot: Mutex<Option<(u64, Server)>>,
+    /// What opens Claude Code by hand, if it was written.
+    script: PathBuf,
+}
+
+impl Desk {
+    fn lock(&self) -> MutexGuard<'_, Option<(u64, Server)>> {
+        self.slot.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The socket of the server of this turn, that may be there already.
+    /// `None` if the turn is over.
+    fn open(
+        &self,
+        ours: u64,
+        turn: &AtomicU64,
+        start: impl FnOnce() -> Result<Server, Text>,
+    ) -> Option<Result<PathBuf, Text>> {
+        let mut slot = self.lock();
+        if turn.load(Ordering::Relaxed) != ours {
+            return None;
+        }
+        if slot.as_ref().is_some_and(|(of, _)| *of != ours) {
+            // Both would have the same name: that one goes first.
+            *slot = None;
+        }
+        if slot.is_none() {
+            match start() {
+                Ok(server) => *slot = Some((ours, server)),
+                Err(why) => return Some(Err(why)),
+            }
+        }
+        slot.as_ref().map(|(_, server)| Ok(server.path().into()))
+    }
+
+    /// Ends those of before a turn. Says whether there was one.
+    fn close(&self, turn: u64) -> bool {
+        let mut slot = self.lock();
+        let is_old = slot.as_ref().is_some_and(|(of, _)| *of < turn);
+        if is_old {
+            *slot = None;
+            let _ = fs::remove_file(&self.script);
+        }
+        is_old
+    }
+}
+
+/// Lets Claude connect.
+fn listen(dir: PathBuf, mailbox: &Mailbox) -> Result<Server, Text> {
+    let runtime = environment("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let runtime = runtime.filter(|dir| dir.is_absolute());
+    let runtime = runtime.ok_or("claude-no-runtime")?;
+    let reports = mailbox.clone();
+    let report = move |news| reports.send(Message::Claude(news));
+    Server::start(&runtime, dir, report)
+        .map_err(|e| Text::new("claude-not-listening").with("why", explain(&e)))
+}
+
 type Stamp = Option<(SystemTime, u64)>;
 
 /// Follows the configuration files, and reads them again when they change.
@@ -141,6 +203,9 @@ impl ConfigWatch {
     }
 }
 
+/// What opens a pane or a window fails before this, if it does.
+const LAUNCH: Duration = Duration::from_secs(5);
+
 struct App {
     state: State,
     term: Term,
@@ -159,7 +224,9 @@ struct App {
     comparison: Arc<AtomicU64>,
     started: Instant,
     /// Where Claude connects, while it can.
-    server: Arc<Mutex<Option<Server>>>,
+    desk: Arc<Desk>,
+    /// Goes up with each `:claude off`: whoever was about to listen does not.
+    turn: Arc<AtomicU64>,
     /// The directory that the server says.
     told: PathBuf,
 }
@@ -349,7 +416,11 @@ pub fn run(options: Options) -> Result<u8, Text> {
         scratch: Scratch::new(),
         comparison: Arc::default(),
         started: Instant::now(),
-        server: Arc::default(),
+        desk: Arc::new(Desk {
+            slot: Mutex::default(),
+            script: launch::script(&paths.claude_dir()),
+        }),
+        turn: Arc::default(),
         told: PathBuf::new(),
     };
     app.mailbox.spawn("users", |mailbox| {
@@ -364,6 +435,8 @@ pub fn run(options: Options) -> Result<u8, Text> {
         .main_loop(&tty, &reader, &messages, &terminate)
         .map_err(io_error)?;
 
+    let turn = app.turn.fetch_add(1, Ordering::Relaxed) + 1;
+    app.desk.close(turn);
     let App {
         state,
         term,
@@ -518,18 +591,22 @@ impl App {
             if let Some(quit) = self.quit {
                 return Ok(quit);
             }
-            if self.told != self.state.pane().dir() {
-                self.told = self.state.pane().dir().to_path_buf();
-                self.with_server(|server| server.set_dir(&self.told));
+            let dir = self.state.pane().dir();
+            if self.told != dir && self.with_server(|server| server.set_dir(dir)) {
+                self.told = dir.to_path_buf();
             }
         }
     }
 
-    fn with_server(&self, tell: impl FnOnce(&Server)) {
-        let server = self.server.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(server) = &*server {
-            tell(server);
-        }
+    /// Says whether there was somebody to tell. A server that is starting or
+    /// going away has no client to wait for anything.
+    fn with_server(&self, tell: impl FnOnce(&Server)) -> bool {
+        let slot = match self.desk.slot.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        slot.as_ref().map(|(_, server)| tell(server)).is_some()
     }
 
     /// Lends the terminal. Nobody answers Claude meanwhile but its server.
@@ -542,7 +619,31 @@ impl App {
 
     fn claude(&mut self, order: Order) {
         match order {
-            Order::Reply { call, reply } => self.with_server(|server| server.reply(&call, reply)),
+            Order::Reply { call, reply } => {
+                self.with_server(|server| server.reply(&call, reply));
+            }
+            Order::Start(start) => self.start_claude(start),
+            Order::Stop => {
+                let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
+                let desk = self.desk.clone();
+                self.mailbox.spawn("claude", move |mailbox| {
+                    let text = if desk.close(turn) {
+                        "claude-off"
+                    } else {
+                        "claude-not-on"
+                    };
+                    mailbox.send(Message::Notice(Severity::Info, text.into()));
+                });
+            }
+            Order::Agree => {
+                let file = self.config.paths.state.clone();
+                self.mailbox.spawn("state", move |mailbox| {
+                    if let Err(e) = saved::agree(&file) {
+                        let text = Text::new("app-state-unsaved").with("why", explain(&e));
+                        mailbox.send(Message::Notice(Severity::Error, text));
+                    }
+                });
+            }
             Order::Run(errand) => {
                 let id = errand.id;
                 // Somebody waits for an answer, whatever happens.
@@ -559,6 +660,54 @@ impl App {
                 }
             }
         }
+    }
+
+    fn start_claude(&self, start: Start) {
+        let base = self.config.paths.claude_dir();
+        let scene = Scene::from_env(self.state.config.claude_open.clone());
+        let dir = self.state.pane().dir().to_path_buf();
+        let (desk, turn) = (self.desk.clone(), self.turn.clone());
+        let ours = turn.load(Ordering::Relaxed);
+        self.mailbox.spawn("claude", move |mailbox| {
+            let say = |opened| mailbox.send(Message::Claude(News::Opened(opened)));
+            // Looked for first: without it there is nothing to listen for.
+            let claude = launch::find_program("claude", &open::search_path());
+            if claude.is_none() && start != Start::Listen {
+                return say(Err("claude-missing".into()));
+            }
+            let socket = match desk.open(ours, &turn, || listen(dir, mailbox)) {
+                Some(Ok(socket)) => socket,
+                Some(Err(why)) => return say(Err(why)),
+                // Somebody typed `:claude off` meanwhile.
+                None => return,
+            };
+            let Some(claude) = claude.filter(|_| start != Start::Listen) else {
+                return say(Ok(Opened::Listening));
+            };
+            let mut launcher = match launch::prepare(&base, &scene, &claude, &socket, start) {
+                Ok(Ok(launcher)) => launcher,
+                Ok(Err(script)) => return say(Ok(Opened::Script(script))),
+                Err(why) => return say(Err(why)),
+            };
+            let failed = |why: Text| {
+                let text = Text::new("claude-not-opened");
+                Err(text.with("name", launcher.name.clone()).with("why", why))
+            };
+            let begun = Instant::now();
+            let mut child = match launcher.command.spawn() {
+                Ok(child) => child,
+                Err(e) => return say(failed(explain(&e))),
+            };
+            say(Ok(Opened::Launched));
+            // A terminal lasts as long as Claude Code: how it ends then is of
+            // no interest.
+            if let Ok(status) = child.wait()
+                && !status.success()
+                && begun.elapsed() < LAUNCH
+            {
+                say(failed(ending(status)));
+            }
+        });
     }
 
     /// Pasted text is text: it is never run as commands.

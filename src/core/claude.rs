@@ -4,14 +4,16 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use super::files::Extent;
-use super::{Effect, Goal, Mode, Pane, Pending, Source, State, Tab};
+use super::{Effect, Goal, Mode, Pane, Pending, Question, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
+use crate::claude::open::{Opened, Start, by_hand};
 use crate::claude::request::Request;
 use crate::claude::{Call, News, Order, Reply, VERSION, describe, manual, say};
 use crate::config::View;
@@ -20,6 +22,7 @@ use crate::fs::Member;
 use crate::i18n::{Lang, Text};
 use crate::input::{Key, keys_to_string};
 use crate::ops::JobState;
+use crate::text::sanitize;
 
 /// Files that are named of the marked ones, and of the selected ones.
 const NAMED: usize = 200;
@@ -101,6 +104,8 @@ pub(super) struct Aside {
     finding: HashMap<u64, Call>,
     /// The files that Claude marked.
     marked: HashSet<PathBuf>,
+    /// The user knows what Claude sees and agrees.
+    pub(super) agreed: bool,
 }
 
 impl State {
@@ -144,16 +149,7 @@ impl State {
                 self.aside.glimpse = self.glimpse();
                 self.aside.unseen = true;
             }
-            News::Gone(client) => {
-                self.aside.waits.retain(|w| w.call.client != client);
-                self.aside.finding.retain(|_, c| c.client != client);
-                if matches!(&self.aside.doing, Some(d) if d.call.client == client) {
-                    self.give_up(say::BUSY);
-                }
-                if self.aside.client == Some(client) {
-                    self.aside.client = None;
-                }
-            }
+            News::Gone(client) => self.claude_gone(client),
             News::Cancelled(call) => {
                 self.aside.waits.retain(|w| w.call != call);
                 self.aside.finding.retain(|_, c| *c != call);
@@ -162,10 +158,66 @@ impl State {
                 }
             }
             News::Done { id, outcome } => self.errand_done(id, outcome),
+            News::Opened(Ok(Opened::Listening)) => self.info("claude-on"),
+            News::Opened(Ok(Opened::Launched)) => self.info("claude-opened"),
+            News::Opened(Ok(Opened::Script(path))) => self.show_script(&path),
+            News::Opened(Err(why)) => self.error(why),
             News::Asked { call, tool, args } => match Request::parse(&tool, args) {
                 Ok(request) => self.asked(call, request),
                 Err(why) => self.reply(call, Err(why)),
             },
+        }
+    }
+
+    fn claude_gone(&mut self, client: u64) {
+        self.aside.waits.retain(|w| w.call.client != client);
+        self.aside.finding.retain(|_, c| c.client != client);
+        if matches!(&self.aside.doing, Some(d) if d.call.client == client) {
+            self.give_up(say::BUSY);
+        }
+        if self.aside.client == Some(client) {
+            self.aside.client = None;
+        }
+    }
+
+    // --- `:claude` -------------------------------------------------------
+
+    pub(super) fn start_claude(&mut self, start: Start) {
+        if self.has_claude() {
+            self.info("claude-already");
+        } else if self.aside.agreed {
+            self.effects.push(Effect::Claude(Order::Start(start)));
+        } else {
+            self.mode = Mode::Confirm(Question::Claude(start));
+        }
+    }
+
+    pub(super) fn agree_with_claude(&mut self, start: Start) {
+        self.aside.agreed = true;
+        self.effects.push(Effect::Claude(Order::Agree));
+        self.start_claude(start);
+    }
+
+    pub(super) fn stop_claude(&mut self) {
+        if let Some(client) = self.aside.client {
+            self.claude_gone(client);
+        }
+        self.effects.push(Effect::Claude(Order::Stop));
+    }
+
+    /// There was nowhere to open it: how to do it by hand.
+    fn show_script(&mut self, path: &Path) {
+        let by_hand = by_hand(path);
+        let line = sanitize(&by_hand.to_string_lossy()).into_owned();
+        self.effects.push(Effect::Clipboard(by_hand.into_vec()));
+        self.info(Text::new("claude-by-hand").with("command", line.clone()));
+        if matches!(self.mode, Mode::Normal) {
+            self.mode = Mode::List {
+                title: self.catalog().get("claude-by-hand-title"),
+                lines: vec![line],
+                paths: vec![None],
+                cursor: 0,
+            };
         }
     }
 

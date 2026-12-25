@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct State {
     pub active_tab: usize,
+    /// The user knows what Claude sees and agrees.
+    pub claude: bool,
     pub marks: BTreeMap<char, Mark>,
     pub registers: BTreeMap<char, Vec<Held>>,
     pub tabs: Vec<TabState>,
@@ -145,6 +147,7 @@ pub fn save(file: &Path, state: &State) -> io::Result<()> {
     let mut merged = state.clone();
     match load(file) {
         Ok(old) => {
+            merged.claude |= old.claude;
             if merged.commands.is_empty() {
                 merged.commands = old.commands;
             }
@@ -156,7 +159,23 @@ pub fn save(file: &Path, state: &State) -> io::Result<()> {
             let _ = fs::rename(file, file.with_extension("toml.bad"));
         }
     }
-    let text = toml::to_string(&merged).map_err(io::Error::other)?;
+    write(file, &merged)
+}
+
+/// Remembers at once that the user agrees with what Claude sees. The rest
+/// waits for the end of the session.
+pub fn agree(file: &Path) -> io::Result<()> {
+    let mut state = load(file)?;
+    state.claude = true;
+    write(file, &state)
+}
+
+fn write(file: &Path, state: &State) -> io::Result<()> {
+    let dir = file
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+    fs::create_dir_all(dir)?;
+    let text = toml::to_string(state).map_err(io::Error::other)?;
     let temporary = dir.join(format!(".state.{}.tmp", std::process::id()));
     let write = || -> io::Result<()> {
         let mut out = File::create(&temporary)?;

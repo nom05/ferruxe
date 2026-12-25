@@ -58,6 +58,7 @@ actúan sobre lo marcado o, si no hay nada, sobre el fichero actual.
 
 | Orden | Qué hace |
 | --- | --- |
+| `:claude` | Abre Claude Code al lado, que ve el panel. Admite `curso`, `on` y `off` |
 | `:sync` | Lleva al otro panel este directorio, o el que digas |
 | `:focus` | Cambia de panel: `other`, `left` o `right` |
 | `:view` | Muestra u oculta la vista previa |

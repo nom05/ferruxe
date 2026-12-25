@@ -476,6 +476,7 @@ impl State {
             );
         }
         self.commands.clone_from(&saved.commands);
+        self.aside.agreed = saved.claude;
         for (name, held) in &saved.registers {
             let held = held.iter().filter(|h| h.path.is_absolute());
             self.registers.insert(
@@ -517,6 +518,7 @@ impl State {
         let active = active.min(left.saturating_sub(1));
         state::State {
             active_tab: active,
+            claude: self.aside.agreed,
             marks: self
                 .marks
                 .iter()
