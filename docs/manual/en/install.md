@@ -95,7 +95,7 @@ end
 | Option | What it does |
 | --- | --- |
 | `ferruxe [directory] [directory2]` | Opens one or two directories. With none, it goes back to the previous session |
-| `--config` | Uses another `config.toml` |
+| `--config` | Uses another `config.toml`. If it cannot be used, ferruxe [does not start](troubleshooting.md#it-does-not-start-with---config) |
 | `--cwd-file` | On exit, writes the last directory to that file |
 | `--choose-file` | Opening a file writes its path there and quits. Lets another program use ferruxe to pick files |
 | `-h`, `--help` | Shows the help |

@@ -19,6 +19,9 @@ captura, y `docs/BENCH.md` tiene T-14. Con `fmt`, `clippy` y `test` limpios.
 9. [x] Catálogos, manual, `scripts/sandbox.sh`, decisiones y notas de la versión.
 10. [x] Medir T-14.
 
+11. [x] Después de probarla: el fichero de `--config` tiene que poder usarse, y el aviso
+    del de siempre dice que se usan los valores de fábrica. F-01 a F-06.
+
 ## Cómo
 
 - `Limit` guarda la ruta escrita, para los avisos, y la real, para comparar.
@@ -46,3 +49,4 @@ captura, y `docs/BENCH.md` tiene T-14. Con `fmt`, `clippy` y `test` limpios.
 | T-12 | `tests/confine.rs`: `t12_*` |
 | T-13 | `tests/confine.rs`: `t13_*`, de propiedades |
 | T-14 | `scripts/bench-ui.py --confine`; resultados en `docs/BENCH.md` |
+| F-01 a F-06 | `tests/terminal.rs`: `f01_*` a `f06_*`; los mensajes de TOML, en `src/config/syntax.rs` |

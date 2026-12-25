@@ -7,6 +7,8 @@ error-quota = se ha agotado la cuota de disco
 error-access = permiso denegado
 error-not-permitted = operación no permitida
 error-not-found = no existe
+error-not-text = no es texto UTF-8
+error-loop = enlaces simbólicos en círculo
 error-exists = ya existe
 error-read-only = el sistema de ficheros es de solo lectura
 error-io = error de lectura o escritura del disco
@@ -681,6 +683,7 @@ cli-two-dirs = como mucho dos directorios
 app-no-thread = no se puede crear un hilo: { $why }
 app-cwd = directorio actual: { $why }
 app-state-damaged = estado guardado ilegible, se aparta al salir: { $why }
+state-content = su contenido no se entiende
 app-state-unsaved = no se pudo guardar el estado: { $why }
 app-paste-ignored = lo pegado se ignora fuera de un texto
 app-clipboard = portapapeles: { $why }
@@ -697,15 +700,32 @@ press-a-key = Pulsa una tecla para volver a ferruxe
 
 ## configuration
 
+config-asked = No se puede usar el fichero de --config: { $what }
+config-defaults = { $what }. Se usan los valores de fábrica
 config-theme = no se puede leer el tema: { $why }
+toml-twice = ya está definida más arriba
+toml-equals = sobra un «=»
+toml-comma-extra = sobra una coma
+toml-comma-missing = falta una coma
+toml-no-value = falta el valor: se escribe «clave = valor»
+toml-quotes = falta el valor, o es un texto sin comillas
+toml-escape = «\» no admite lo que lleva detrás: para una barra, «\\», o el texto entre comillas simples
+toml-unclosed = falta cerrar un corchete o una llave
+toml-extra = sobra algo en la línea
+toml-key = clave mal escrita: letras, números, «-» y «_», o entre comillas
+toml-number = número mal escrito
+toml-boolean = solo puede ser true o false
+toml-text = texto sin cerrar, o con un carácter que no se admite
+toml-other = no es TOML válido
 config-mark-path = la marca necesita una ruta absoluta
 config-mark-letter = una marca es una sola letra, a-z o A-Z
 config-key = atajo «{ $keys }»: { $why }
 config-icon-type = «type» es dir, exe, reg o link
 config-icon = el icono es un solo carácter de una columna
+config-icon-glob = el patrón «{ $glob }» no es válido
 config-miller = «miller» necesita tres enteros positivos
 config-theme-name = el tema es un nombre, no una ruta
-config-time = formato de fecha: { $why }
+config-time = «{ $format }» no es un formato de fecha de strftime
 config-rule = la regla necesita «match» y «run»
 config-color = un color se escribe «#rrggbb»
 config-unknown = no existe «{ $name }»; se admite: { $valid }

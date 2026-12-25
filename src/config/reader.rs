@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use toml::Spanned;
 use toml::de::{DeArray, DeString, DeTable, DeValue};
 
-use super::Diagnostic;
+use super::syntax::explain_toml;
+use super::{Diagnostic, Trouble};
 use crate::i18n::Text;
 
 pub type Key<'a> = Spanned<DeString<'a>>;
@@ -29,7 +30,8 @@ impl<'a> Reader<'a> {
     pub fn parse(&mut self) -> Spanned<DeTable<'a>> {
         let (root, errors) = DeTable::parse_recoverable(self.text);
         for error in errors {
-            self.error(error.span().unwrap_or(0..0), Text::raw(error.message()));
+            let span = error.span().unwrap_or(0..0);
+            self.note(span, explain_toml(error.message()), Trouble::Syntax);
         }
         root
     }
@@ -44,6 +46,15 @@ impl<'a> Reader<'a> {
     }
 
     pub fn error(&mut self, span: Range<usize>, message: impl Into<Text>) {
+        self.note(span, message, Trouble::Value);
+    }
+
+    /// The same, for the limit, that cannot be left at its default.
+    pub fn limit(&mut self, span: Range<usize>, message: impl Into<Text>) {
+        self.note(span, message, Trouble::Limit);
+    }
+
+    fn note(&mut self, span: Range<usize>, message: impl Into<Text>, kind: Trouble) {
         let start = span.start.min(self.text.len());
         let line = self.text.as_bytes()[..start]
             .iter()
@@ -53,16 +64,8 @@ impl<'a> Reader<'a> {
             file: self.file.clone(),
             line: Some(line + 1),
             message: message.into(),
-            fatal: false,
+            kind,
         });
-    }
-
-    /// The same, for what cannot be left at its default.
-    pub fn fatal(&mut self, span: Range<usize>, message: impl Into<Text>) {
-        self.error(span, message);
-        if let Some(last) = self.diagnostics.last_mut() {
-            last.fatal = true;
-        }
     }
 
     pub fn diagnostics(&self) -> &[Diagnostic] {
@@ -150,18 +153,16 @@ impl<'a> Reader<'a> {
     }
 
     pub fn unknown(&mut self, key: &Key, valid: &[&str]) {
-        self.error(
-            key.span(),
-            Text::new("config-unknown")
-                .with("name", key.get_ref().as_ref())
-                .with("valid", valid.join(", ")),
-        );
         // Whoever sets a limit counts on it, wherever it is written.
-        if key.get_ref() == "confine"
-            && let Some(last) = self.diagnostics.last_mut()
-        {
-            last.fatal = true;
-        }
+        let kind = if key.get_ref() == "confine" {
+            Trouble::Limit
+        } else {
+            Trouble::Value
+        };
+        let message = Text::new("config-unknown")
+            .with("name", key.get_ref().as_ref())
+            .with("valid", valid.join(", "));
+        self.note(key.span(), message, kind);
     }
 
     fn wrong_type(&mut self, key: &Key, value: &Value, expected: impl Into<Text>) {

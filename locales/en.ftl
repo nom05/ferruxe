@@ -7,6 +7,8 @@ error-quota = disk quota exceeded
 error-access = permission denied
 error-not-permitted = operation not permitted
 error-not-found = does not exist
+error-not-text = it is not UTF-8 text
+error-loop = symbolic links in a circle
 error-exists = already exists
 error-read-only = the file system is read-only
 error-io = disk read or write error
@@ -681,6 +683,7 @@ cli-two-dirs = two directories at most
 app-no-thread = a thread cannot be created: { $why }
 app-cwd = current directory: { $why }
 app-state-damaged = unreadable saved state, set aside on exit: { $why }
+state-content = its content is not understood
 app-state-unsaved = the state could not be saved: { $why }
 app-paste-ignored = what is pasted is ignored outside a text
 app-clipboard = clipboard: { $why }
@@ -697,15 +700,32 @@ press-a-key = Press a key to go back to ferruxe
 
 ## configuration
 
+config-asked = The file of --config cannot be used: { $what }
+config-defaults = { $what }. The defaults are used
 config-theme = the theme cannot be read: { $why }
+toml-twice = it is already defined above
+toml-equals = there is an extra “=”
+toml-comma-extra = there is an extra comma
+toml-comma-missing = a comma is missing
+toml-no-value = the value is missing: it is written “key = value”
+toml-quotes = the value is missing, or it is a text without quotes
+toml-escape = “\” does not take what follows it: for a backslash, “\\”, or put the text in single quotes
+toml-unclosed = a bracket or a brace is not closed
+toml-extra = there is something extra in the line
+toml-key = wrong key: letters, numbers, “-” and “_”, or in quotes
+toml-number = wrong number
+toml-boolean = it can only be true or false
+toml-text = text that is not closed, or with a character that is not allowed
+toml-other = it is not valid TOML
 config-mark-path = a mark needs an absolute path
 config-mark-letter = a mark is a single letter, a-z or A-Z
 config-key = shortcut “{ $keys }”: { $why }
 config-icon-type = “type” is dir, exe, reg or link
 config-icon = an icon is a single character, one column wide
+config-icon-glob = the pattern “{ $glob }” is not valid
 config-miller = “miller” needs three positive integers
 config-theme-name = a theme is a name, not a path
-config-time = date format: { $why }
+config-time = “{ $format }” is not a date format of strftime
 config-rule = a rule needs “match” and “run”
 config-color = a color is written “#rrggbb”
 config-unknown = there is no “{ $name }”; allowed: { $valid }

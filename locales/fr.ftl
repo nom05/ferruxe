@@ -7,6 +7,8 @@ error-quota = quota de disque dépassé
 error-access = permission refusée
 error-not-permitted = opération non permise
 error-not-found = n'existe pas
+error-not-text = n'est pas du texte UTF-8
+error-loop = liens symboliques en boucle
 error-exists = existe déjà
 error-read-only = le système de fichiers est en lecture seule
 error-io = erreur de lecture ou d'écriture du disque
@@ -681,6 +683,7 @@ cli-two-dirs = deux répertoires au maximum
 app-no-thread = impossible de créer un fil d'exécution : { $why }
 app-cwd = répertoire courant : { $why }
 app-state-damaged = état enregistré illisible, mis de côté en quittant : { $why }
+state-content = son contenu est incompréhensible
 app-state-unsaved = l'état n'a pas pu être enregistré : { $why }
 app-paste-ignored = le texte collé est ignoré hors d'une saisie
 app-clipboard = presse-papiers : { $why }
@@ -697,15 +700,32 @@ press-a-key = Appuyez sur une touche pour revenir à ferruxe
 
 ## configuration
 
+config-asked = Impossible d'utiliser le fichier de --config : { $what }
+config-defaults = { $what }. Les valeurs par défaut sont utilisées
 config-theme = impossible de lire le thème : { $why }
+toml-twice = déjà défini plus haut
+toml-equals = il y a un « = » en trop
+toml-comma-extra = il y a une virgule en trop
+toml-comma-missing = il manque une virgule
+toml-no-value = il manque la valeur : on écrit « clé = valeur »
+toml-quotes = il manque la valeur, ou c'est un texte sans guillemets
+toml-escape = « \ » n'admet pas ce qui le suit : pour une barre, « \\ », ou mettez le texte entre guillemets simples
+toml-unclosed = un crochet ou une accolade n'est pas fermé
+toml-extra = il y a quelque chose en trop sur la ligne
+toml-key = clé mal écrite : lettres, chiffres, « - » et « _ », ou entre guillemets
+toml-number = nombre mal écrit
+toml-boolean = seulement true ou false
+toml-text = texte non fermé, ou avec un caractère non admis
+toml-other = ce n'est pas du TOML valide
 config-mark-path = une marque demande un chemin absolu
 config-mark-letter = une marque est une seule lettre, a-z ou A-Z
 config-key = raccourci « { $keys } » : { $why }
 config-icon-type = « type » est dir, exe, reg ou link
 config-icon = une icône est un seul caractère d'une colonne
+config-icon-glob = le motif « { $glob } » n'est pas valide
 config-miller = « miller » demande trois entiers positifs
 config-theme-name = un thème est un nom, pas un chemin
-config-time = format de date : { $why }
+config-time = « { $format } » n'est pas un format de date de strftime
 config-rule = une règle demande « match » et « run »
 config-color = une couleur s'écrit « #rrggbb »
 config-unknown = « { $name } » n'existe pas ; admis : { $valid }

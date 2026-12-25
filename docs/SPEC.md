@@ -364,7 +364,7 @@ Los textos nuevos van en los cuatro catálogos y el manual en los dos idiomas (L
 
 ## 9. Configuración
 
-`$XDG_CONFIG_HOME/ferruxe/config.toml`. Todo tiene valor por defecto: sin fichero, ferruxe funciona completo. Un error muestra fichero, línea y motivo, y se arranca con lo demás, salvo con un `confine` incorrecto (más abajo). Los cambios se aplican al guardar.
+`$XDG_CONFIG_HOME/ferruxe/config.toml`. Todo tiene valor por defecto: sin fichero, ferruxe funciona completo. Un error muestra fichero, línea y motivo, y se arranca con lo demás, salvo con un `confine` incorrecto o un fichero de `--config` que no se puede usar (más abajo). Los cambios se aplican al guardar.
 
 ```toml
 [ui]
@@ -411,6 +411,22 @@ El estado (pestañas, historiales, registros, marcas puestas con `m`) se guarda 
 
 Opciones de arranque: `ferruxe [dir] [dir2]`, `--config`, `--cwd-file <fichero>` (escribe al salir el directorio final, para que el shell pueda seguirlo), `--choose-file <fichero>` y `--version`.
 
+**Si la configuración no se puede leer**, depende de quién la haya elegido:
+
+- **La de siempre** (`$XDG_CONFIG_HOME/ferruxe/config.toml`): ferruxe se abre con los valores de fábrica y avisa del fichero y del motivo. Con un error de sintaxis, avisa y aplica lo demás. Que no exista no es un error y no se avisa, salvo que sea un enlace que no lleva a ninguna parte.
+- **La de `--config`:** quien nombra un fichero cuenta con él. Si no existe, no se puede leer o tiene un error de sintaxis, ferruxe no se abre: escribe en la terminal el fichero, la línea si la hay y el motivo, y sale con error. Un valor incorrecto en un fichero bien escrito solo da un aviso.
+
+Con ferruxe ya abierto, que el fichero se estropee o desaparezca nunca lo cierra. Se avisa, salvo si se borra el de siempre, que es quedarse sin configuración.
+
+| Id | Criterio |
+| --- | --- |
+| F-01 | Con `--config`, un fichero que no existe, sin permiso de lectura, que es un directorio, que no es texto UTF-8 o con un error de sintaxis: sale con error, sin abrirse, y da el fichero, la línea si la hay y el motivo |
+| F-02 | Con `--config`, un valor incorrecto en un fichero bien escrito: se abre y avisa |
+| F-03 | Sin `--config`, un fichero que no se puede leer o con un error de sintaxis: se abre y avisa. Sin fichero, se abre sin avisar |
+| F-04 | Con `--config` y ferruxe abierto, borrar el fichero o romper su sintaxis solo avisa. Si se borra, se conserva el límite de `confine` |
+| F-05 | `import-vifmrc --write --config` crea el fichero si no existe |
+| F-06 | El motivo de un error de la configuración sale en el idioma del usuario, también los de sintaxis de TOML |
+
 El comando corto `fe` es una función de shell que llama a `ferruxe` con `--cwd-file` y, al salir, cambia al directorio final. Documéntala para bash, zsh y fish. No instales un segundo binario `fe`: el compilador del lenguaje Fe usa ese nombre, y como función cada cual puede renombrarla.
 
 ### No salir de una carpeta
@@ -426,7 +442,7 @@ Con `confine`, nada de lo que hace ferruxe por su cuenta sale de esa carpeta, qu
 
 - **Solo una ruta absoluta**, escrita entera, de una carpeta que existe. Así quien la pone sabe exactamente cuál es. No se admiten `~`, variables, rutas relativas ni `..`, aunque `[marks]` sí admita `~`: `~` depende de `HOME`, que cambia con `sudo` y puede faltar, y entonces ferruxe usa `/`, que no limita nada. Quien tenga una ruta relativa o con `~` la convierte antes en su terminal: `readlink -f ~/Documentos` escribe la que hay que poner. ferruxe no la convierte por su cuenta.
 - Se aplica al guardar el fichero, sin reiniciar.
-- **Un valor incorrecto no se deja pasar.** Al arrancar, ferruxe no se abre: escribe en la terminal el fichero, la línea, el motivo y cómo obtener la ruta absoluta (`readlink -f`), y sale con error. Es la única excepción a arrancar con lo demás, porque quien pone un límite cuenta con él. Al recargar, se conserva el límite anterior, o ninguno si no lo había, y el error lo dice.
+- **Un valor incorrecto no se deja pasar.** Al arrancar, ferruxe no se abre: escribe en la terminal el fichero, la línea, el motivo y cómo obtener la ruta absoluta (`readlink -f`), y sale con error. Es una excepción a arrancar con lo demás, porque quien pone un límite cuenta con él. Al recargar, se conserva el límite anterior, o ninguno si no lo había, y el error lo dice.
 - Solo se cambia en `config.toml`. No existe `:set confine`: una orden tecleada por error no lo quita. `,c` abre la configuración aunque esté fuera del límite.
 
 **Qué está dentro**

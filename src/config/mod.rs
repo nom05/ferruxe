@@ -3,14 +3,16 @@
 mod icons;
 mod reader;
 pub mod state;
+mod syntax;
 mod theme;
 
 use std::collections::BTreeMap;
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::confine::Limit;
-use crate::i18n::{Lang, Text};
+use crate::i18n::{Lang, Text, failure};
 use crate::input::Keymap;
 use crate::ops::explain;
 pub use icons::{CLASSES, IconRule, IconSet};
@@ -140,14 +142,26 @@ impl Default for Config {
     }
 }
 
+/// What a problem takes along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    /// One value, that keeps its default.
+    Value,
+    /// It is not TOML, and nobody knows what is missing.
+    Syntax,
+    /// The whole file.
+    Unread,
+    /// The limit. Nothing can go on as if it had not been set.
+    Limit,
+}
+
 /// A problem in a configuration file. The rest of the file still counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub file: PathBuf,
     pub line: Option<usize>,
     pub message: Text,
-    /// Nothing can go on as if it were not there: a limit that is not one.
-    pub fatal: bool,
+    pub kind: Trouble,
 }
 
 /// Where things live, from the environment.
@@ -155,6 +169,8 @@ pub struct Diagnostic {
 pub struct Paths {
     pub home: PathBuf,
     pub config: PathBuf,
+    /// `config` comes from `--config`: whoever names a file counts on it.
+    pub asked: bool,
     pub state: PathBuf,
     /// The language of the environment.
     pub lang: Lang,
@@ -175,6 +191,7 @@ impl Paths {
                 .join("ferruxe")
         };
         Self {
+            asked: config.is_some(),
             config: config
                 .unwrap_or_else(|| base("XDG_CONFIG_HOME", ".config").join("config.toml")),
             state: base("XDG_STATE_HOME", ".local/state").join("state.toml"),
@@ -200,28 +217,60 @@ pub struct Loaded {
     /// The one to use: that of the file, or else that of the environment.
     pub lang: Lang,
     pub diagnostics: Vec<Diagnostic>,
-    /// There is a file and nobody knows what it says.
-    pub unread: bool,
+}
+
+impl Loaded {
+    /// Why the program does not open with this, if it does not.
+    pub fn refusal(&self, paths: &Paths) -> Option<Text> {
+        let place = |d: &Diagnostic| {
+            let line = d.line.map(|l| format!(":{l}")).unwrap_or_default();
+            Text::new("error-at")
+                .with("path", format!("{}{line}", d.file.to_string_lossy()))
+                .with("why", d.message.clone())
+        };
+        let limit = |d: &&Diagnostic| d.kind == Trouble::Limit;
+        if let Some(wrong) = self.diagnostics.iter().find(limit) {
+            return Some(place(wrong));
+        }
+        // Those of a theme are in another file, and that one was not named.
+        let wrong = self.diagnostics.iter().find(|d| {
+            paths.asked
+                && d.file == paths.config
+                && matches!(d.kind, Trouble::Syntax | Trouble::Unread)
+        })?;
+        Some(Text::new("config-asked").with("what", place(wrong)))
+    }
+}
+
+/// The text of a file. That it is not text is said by the library in English.
+fn read_text(file: &Path) -> io::Result<String> {
+    std::fs::read_to_string(file).map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidData => failure("error-not-text"),
+        _ => e,
+    })
 }
 
 /// Reads the files. Blocks: call it before drawing or from a worker.
 pub fn load(paths: &Paths) -> Loaded {
     let mut diagnostics = Vec::new();
-    let mut unread = false;
-    let config = match std::fs::read_to_string(&paths.config) {
+    let config = match read_text(&paths.config) {
         Ok(text) => {
             let (config, found) = parse(&text, &paths.config, &paths.home);
             diagnostics = found;
             config
         }
         Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                unread = true;
+            // Without a file there is nothing to say, unless somebody named it
+            // or it is a link that leads nowhere.
+            if e.kind() != io::ErrorKind::NotFound
+                || paths.asked
+                || std::fs::symlink_metadata(&paths.config).is_ok()
+            {
                 diagnostics.push(Diagnostic {
                     file: paths.config.clone(),
                     line: None,
                     message: explain(&e),
-                    fatal: false,
+                    kind: Trouble::Unread,
                 });
             }
             Config::default()
@@ -233,13 +282,12 @@ pub fn load(paths: &Paths) -> Loaded {
         config,
         theme,
         diagnostics,
-        unread,
     }
 }
 
 fn load_theme(name: &str, paths: &Paths, diagnostics: &mut Vec<Diagnostic>) -> Theme {
     let file = paths.themes_dir().join(format!("{name}.toml"));
-    match std::fs::read_to_string(&file) {
+    match read_text(&file) {
         Ok(text) => {
             let (theme, found) = Theme::parse(&text, &file);
             diagnostics.extend(found);
@@ -251,7 +299,7 @@ fn load_theme(name: &str, paths: &Paths, diagnostics: &mut Vec<Diagnostic>) -> T
                 file,
                 line: None,
                 message: Text::new("config-theme").with("why", explain(&e)),
-                fatal: false,
+                kind: Trouble::Value,
             });
             Theme::default()
         }
@@ -285,9 +333,8 @@ fn mentions_confine(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Every value that is wrong keeps its default and leaves a diagnostic. Those
-/// of `confine` are fatal, and it is the only one that is looked for on the
-/// disk.
+/// Every value that is wrong keeps its default and leaves a diagnostic.
+/// `confine` is the only one that is looked for on the disk.
 pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) {
     let mut config = Config::default();
     let mut r = Reader::new(text, file);
@@ -374,7 +421,7 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
         }
     }
     if let Some(first) = broken.first()
-        && !r.diagnostics().iter().any(|d| d.fatal)
+        && !r.diagnostics().iter().any(|d| d.kind == Trouble::Limit)
     {
         let line = |at: usize| text[..at].matches('\n').count() + 1;
         let lost = mentions_confine(text).into_iter().find(|span| {
@@ -383,7 +430,7 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
         });
         if let Some(span) = lost {
             let why = Text::new("config-confine-broken").with("why", first.message.clone());
-            r.fatal(span, Text::new("config-confine").with("why", why));
+            r.limit(span, Text::new("config-confine").with("why", why));
         }
     }
     (config, r.finish())
@@ -538,9 +585,9 @@ fn read_ui<'a>(
             if let Some(format) = r.string(key, value) {
                 match jiff::fmt::strtime::format(&format, &jiff::ZonedDateTime::default()) {
                     Ok(_) => config.time_format = format,
-                    Err(e) => r.error(
+                    Err(_) => r.error(
                         value.span(),
-                        Text::new("config-time").with("why", e.to_string()),
+                        Text::new("config-time").with("format", format),
                     ),
                 }
             }
@@ -598,7 +645,7 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
             };
             match limit {
                 Ok(limit) => config.confine = Some(limit),
-                Err(why) => r.fatal(value.span(), Text::new("config-confine").with("why", why)),
+                Err(why) => r.limit(value.span(), Text::new("config-confine").with("why", why)),
             }
         }
         "editor" => {
@@ -710,6 +757,19 @@ mod tests {
         assert_eq!(config.view, View::Dual);
         assert!(!errors.is_empty());
         assert!(errors[0].starts_with("c.toml:"), "{errors:?}");
+    }
+
+    #[test]
+    fn f06_no_library_speaks_for_itself() {
+        let (_, errors) =
+            read("ui.time_format = \"%\"\n[[icon]]\nmatch = [\"a[\"]\nicon = \"x\"\n[ui.b\n");
+        for why in [
+            "«%» no es un formato de fecha de strftime",
+            "el patrón «a[» no es válido",
+            "falta cerrar un corchete o una llave",
+        ] {
+            assert!(errors.iter().any(|e| e.ends_with(why)), "{why}: {errors:?}");
+        }
     }
 
     #[test]

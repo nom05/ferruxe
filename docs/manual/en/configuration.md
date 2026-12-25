@@ -6,7 +6,11 @@
 have to exist: everything has a default. `,c` opens it, and changes apply when you
 save, except `images`, which is read at startup.
 
-If there is a mistake, you are told the line number and the rest still applies.
+If there is a mistake, you are told the line number and the rest still applies. If the
+file cannot be read, ferruxe opens with the defaults and warns you.
+
+It is stricter with the file of `--config`: if it does not exist, cannot be read or has a
+syntax error, ferruxe [does not start](troubleshooting.md#it-does-not-start-with---config).
 
 ## Appearance
 

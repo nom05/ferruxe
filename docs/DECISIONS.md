@@ -407,7 +407,16 @@ Lo que la sección 9 de la especificación no dice.
 - **Un `confine` que no se puede leer** cuenta como incorrecto: si un error de sintaxis
   del fichero lo tapa, o está escrito fuera de `[behavior]`, ferruxe no arranca. Si es
   el fichero entero lo que no se puede leer, al recargar se conserva el límite; al
-  arrancar se abre como siempre, porque no se sabe que hubiera uno.
+  arrancar se abre con los valores de fábrica y un aviso, porque no se sabe que hubiera
+  uno. Con `--config` no se abre.
+- **El fichero de `--config`** solo impide arrancar si no se puede leer o no es TOML
+  válido; una clave repetida tampoco lo es. Un valor incorrecto o un tema con errores
+  avisan, como siempre: se sabe qué falta y el resto se aplica.
+- **Los errores de TOML** los da la biblioteca en inglés y con más detalle del que ayuda.
+  Se agrupan por lo que hay que corregir, en los cuatro idiomas; uno desconocido dice «no
+  es TOML válido» con su línea. Si una versión nueva cambia sus textos, falla una prueba.
+- **Si el fichero de `--config` desaparece** con ferruxe abierto, se avisa y se conserva
+  el límite. Si desaparece el de siempre, no hay configuración y tampoco límite.
 - **Abrir, ver, editar y `:file`** esperan a que un hilo mire adónde lleva el
   fichero. Sin `confine` no hay ese paso.
 - **Un sitio que no se puede comprobar** (sin permiso para leer su carpeta, por ejemplo)

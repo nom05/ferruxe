@@ -28,6 +28,10 @@ pub struct IconSet {
     classes: [Option<char>; 4],
 }
 
+fn wrong_glob(error: &globset::Error) -> Text {
+    Text::new("config-icon-glob").with("glob", error.glob().unwrap_or_default())
+}
+
 impl IconSet {
     /// Also the globs that could not be read.
     pub fn new(rules: &[IconRule]) -> (Self, Vec<Text>) {
@@ -56,13 +60,13 @@ impl IconSet {
                         builder.add(glob);
                         icons.push(icon);
                     }
-                    Err(e) => wrong.push(Text::raw(e.to_string())),
+                    Err(e) => wrong.push(wrong_glob(&e)),
                 }
             }
         }
         match (files.build(), dirs.build()) {
             (Ok(files), Ok(dirs)) => (set.files, set.dirs) = (files, dirs),
-            (Err(e), _) | (_, Err(e)) => wrong.push(Text::raw(e.to_string())),
+            (Err(e), _) | (_, Err(e)) => wrong.push(wrong_glob(&e)),
         }
         (set, wrong)
     }

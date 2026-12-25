@@ -95,7 +95,7 @@ end
 | Opción | Qué hace |
 | --- | --- |
 | `ferruxe [directorio] [directorio2]` | Abre uno o dos directorios. Sin ninguno, recupera la sesión anterior |
-| `--config` | Usa otro `config.toml` |
+| `--config` | Usa otro `config.toml`. Si no se puede usar, ferruxe [no arranca](troubleshooting.md#no-arranca-con---config) |
 | `--cwd-file` | Al salir, escribe en ese fichero el directorio final |
 | `--choose-file` | Abrir un fichero escribe ahí su ruta y sale. Sirve para elegir ficheros desde otro programa |
 | `-h`, `--help` | Enseña la ayuda |

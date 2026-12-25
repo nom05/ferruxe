@@ -1,6 +1,6 @@
 //! What survives between sessions: tabs, histories, marks and registers.
 
-use crate::i18n::{Text, failure};
+use crate::i18n::failure;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, File};
@@ -127,8 +127,8 @@ mod paths {
 /// A missing file is an empty state. A damaged one is an error, and is kept
 /// aside when a new state is saved.
 pub fn load(file: &Path) -> io::Result<State> {
-    match fs::read_to_string(file) {
-        Ok(text) => toml::from_str(&text).map_err(|e| failure(Text::raw(e.message()))),
+    match super::read_text(file) {
+        Ok(text) => toml::from_str(&text).map_err(|_| failure("state-content")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(State::default()),
         Err(e) => Err(e),
     }
@@ -221,7 +221,10 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("state.toml");
         fs::write(&file, "tabs = 3 =").unwrap();
-        assert!(load(&file).is_err());
+        assert_eq!(
+            crate::ops::explain(&load(&file).unwrap_err()),
+            "state-content".into()
+        );
         save(&file, &State::default()).unwrap();
         assert!(load(&file).is_ok());
         assert!(tmp.path().join("state.toml.bad").exists());

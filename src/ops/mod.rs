@@ -55,6 +55,7 @@ pub fn explain(error: &io::Error) -> Text {
         Errno::FBIG => "error-too-big",
         Errno::XDEV => "error-other-fs",
         Errno::MFILE | Errno::NFILE => "error-too-many-open",
+        Errno::LOOP => "error-loop",
         Errno::INVAL => "error-unsupported",
         _ => return Text::raw(error.to_string()),
     })

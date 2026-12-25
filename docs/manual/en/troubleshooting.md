@@ -38,6 +38,12 @@ the limit that you asked for: the message gives the file, the line and the reaso
 there what `readlink -f` writes for your folder, or delete the line. It also happens if
 another error in the file prevents reading `confine`: fix that error first.
 
+## It does not start with `--config`
+
+The file that you gave does not exist, cannot be read or has a syntax error, and ferruxe
+does not open with another configuration instead. The message gives the file, the reason
+and, for a syntax error, the line. To begin a new one, create it empty first.
+
 ## `<c-i>` changes pane
 
 The terminal sends the same for Ctrl-i and for Tab. Use `:forward`.

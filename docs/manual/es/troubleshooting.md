@@ -37,6 +37,12 @@ límite que has pedido: el mensaje da el fichero, la línea y el motivo. Copia a
 escriba `readlink -f` con tu carpeta, o borra la línea. También pasa si otro error del
 fichero no deja leer `confine`: corrige antes ese error.
 
+## No arranca con `--config`
+
+El fichero que has indicado no existe, no se puede leer o tiene un error de sintaxis, y
+ferruxe no se abre con otra configuración en su lugar. El mensaje da el fichero, el motivo
+y, si es un error de sintaxis, la línea. Para empezar uno nuevo, créalo antes vacío.
+
 ## `<c-i>` cambia de panel
 
 La terminal envía lo mismo para Ctrl-i y para el tabulador. Usa `:forward`.

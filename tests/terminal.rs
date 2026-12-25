@@ -790,3 +790,205 @@ fn t11_the_limit_is_set_and_removed_by_saving_the_file() {
     s.keys("ZQ");
     assert!(s.end().success());
 }
+
+/// Its name, what writes the file and what comes after its path.
+type Case = (&'static str, fn(&Path), &'static str);
+
+/// Starts with a file of its own in `--config`, left there by `fill`.
+fn asked(fill: impl FnOnce(&Path)) -> Session {
+    Session::ferruxe(&["--config", "../propio.toml"], |dir| {
+        two_files(dir);
+        fill(&dir.join("../propio.toml"));
+    })
+}
+
+#[test]
+fn f01_a_file_of_config_that_cannot_be_used_does_not_open_the_program() {
+    let unreadable = |file: &Path| {
+        fs::write(file, "").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o0)).unwrap();
+    };
+    let cases: [Case; 7] = [
+        ("missing", |_| (), ": no existe"),
+        ("unreadable", unreadable, ": permiso denegado"),
+        (
+            "a directory",
+            |file| fs::create_dir(file).unwrap(),
+            ": es un directorio",
+        ),
+        (
+            "not text",
+            |file| fs::write(file, b"\xff\xfe[ui]").unwrap(),
+            ": ",
+        ),
+        (
+            "syntax",
+            |file| fs::write(file, "[ui]\nview = \"dual\"\n= 3\n").unwrap(),
+            ":3: ",
+        ),
+        (
+            "a key twice",
+            |file| fs::write(file, "[ui]\nscrolloff = 1\nscrolloff = 2\n").unwrap(),
+            ":3: ",
+        ),
+        // There is a wrong value before, but it is not what stops it.
+        (
+            "no value",
+            |file| fs::write(file, "[ui]\nzz = 1\nview = \n").unwrap(),
+            ":3: ",
+        ),
+    ];
+    for (name, fill, why) in cases {
+        let mut s = asked(fill);
+        assert_eq!(s.end().code(), Some(1), "{name}: {}", s.output());
+        s.shows("No se puede usar el fichero de --config");
+        let output = s.output();
+        assert!(!output.contains("\x1b[?1049h"), "{name}: {output}");
+        let place = format!("{}{why}", s.home.join("propio.toml").display());
+        assert!(output.contains(&place), "{name}: {output}");
+        assert!(!s.is_raw());
+    }
+}
+
+#[test]
+fn f02_a_wrong_value_in_the_file_of_config_only_warns() {
+    let mut s = asked(|file| fs::write(file, "[ui]\nview = 5\n").unwrap());
+    s.shows("segundo");
+    s.shows("propio.toml:2:");
+    s.keys("ZQ");
+    assert!(s.end().success());
+    // Its theme is another file.
+    let mut s = asked(|file| {
+        fs::write(file, "[ui]\ntheme = \"roto\"\n").unwrap();
+        let themes = file.parent().unwrap().join("themes");
+        fs::create_dir(&themes).unwrap();
+        fs::write(themes.join("roto.toml"), "= 3\n").unwrap();
+    });
+    s.shows("segundo");
+    s.shows("themes/roto.toml:1:");
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn f03_the_usual_file_warns_and_the_program_opens() {
+    let usual = |fill: fn(&Path)| {
+        Session::ferruxe(&[], |dir| {
+            two_files(dir);
+            configure(dir, "");
+            fill(&dir.join("../.config/ferruxe/config.toml"));
+        })
+    };
+    let unreadable = |file: &Path| {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o0)).unwrap();
+    };
+    let nowhere = |file: &Path| {
+        fs::remove_file(file).unwrap();
+        std::os::unix::fs::symlink("/no/existe", file).unwrap();
+    };
+    for (fill, why) in [
+        (unreadable as fn(&Path), "permiso denegado"),
+        (nowhere, "no existe"),
+    ] {
+        let mut s = usual(fill);
+        s.shows("segundo");
+        s.shows(&format!("config.toml: {why}. Se usan los valores"));
+        s.keys("ZQ");
+        assert!(s.end().success());
+    }
+    let mut s = usual(|file| fs::write(file, "[ui]\n= 3\n").unwrap());
+    s.shows("segundo");
+    s.shows("config.toml:2:");
+    s.keys("ZQ");
+    assert!(s.end().success());
+    // Without a file there is nothing to say.
+    let mut s = usual(|file| fs::remove_file(file).unwrap());
+    s.shows("segundo");
+    s.keys("ZQ");
+    assert!(s.end().success());
+    assert!(!s.output().contains("Se usan"), "{}", s.output());
+}
+
+#[test]
+fn f04_once_open_the_file_of_config_can_break_or_go_away() {
+    let mut s = Session::ferruxe(&["--config", "../propio.toml"], |dir| {
+        confined(dir, "");
+        let text = format!("[behavior]\nconfine = {dir:?}\n");
+        fs::write(dir.join("../propio.toml"), text).unwrap();
+    });
+    s.shows("segundo");
+    // The watch is set from another thread.
+    std::thread::sleep(Duration::from_millis(300));
+    let file = s.home.join("propio.toml");
+    fs::remove_file(&file).unwrap();
+    s.shows("propio.toml: no existe");
+    // The limit was in it, and it stays.
+    s.keys(":cd ../fuera\r");
+    s.shows("Fuera del límite");
+    fs::write(&file, "[ui]\n= 3\n").unwrap();
+    s.shows("propio.toml:2:");
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn f05_the_importer_writes_a_file_of_config_that_was_not_there() {
+    let mut s = Session::ferruxe(
+        &[
+            "import-vifmrc",
+            "../vifmrc",
+            "--write",
+            "--config",
+            "../propio.toml",
+        ],
+        |dir| fs::write(dir.join("../vifmrc"), "set number\n").unwrap(),
+    );
+    assert!(s.end().success(), "{}", s.output());
+    assert!(s.home.join("propio.toml").exists());
+}
+
+#[test]
+fn f06_what_is_wrong_is_said_in_the_language_of_the_user() {
+    let cases: [Case; 6] = [
+        (
+            "bytes",
+            |file| fs::write(file, b"\xff\xfe[ui]").unwrap(),
+            ": no es texto UTF-8",
+        ),
+        (
+            "a loop",
+            |file| std::os::unix::fs::symlink(file, file).unwrap(),
+            ": enlaces simbólicos en círculo",
+        ),
+        (
+            "an equals sign",
+            |file| fs::write(file, "[ui]\nview = = 3\n").unwrap(),
+            ":2: sobra un «=»",
+        ),
+        (
+            "twice",
+            |file| fs::write(file, "[ui]\n[ui]\n").unwrap(),
+            ":2: ya está definida más arriba",
+        ),
+        (
+            "without quotes",
+            |file| fs::write(file, "[ui]\nview = dual\n").unwrap(),
+            ":2: falta el valor, o es un texto sin comillas",
+        ),
+        (
+            "without an end",
+            |file| fs::write(file, "[ui]\nmiller = [1, 2\n").unwrap(),
+            ": falta cerrar un corchete o una llave",
+        ),
+    ];
+    for (name, fill, why) in cases {
+        let mut s = asked(fill);
+        assert_eq!(s.end().code(), Some(1), "{name}: {}", s.output());
+        s.shows(why);
+        assert!(
+            s.output().trim_end().ends_with(why),
+            "{name}: {}",
+            s.output()
+        );
+    }
+}

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::config::state::{self, PaneState, TabState};
-use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, View};
+use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, Trouble, View};
 use crate::confine::{Limit, Refused};
 use crate::find::{Found, Query};
 use crate::fs::compare::Comparison;
@@ -1471,8 +1471,9 @@ impl State {
         let before = self.config.confine.take();
         self.lang = loaded.lang;
         self.config = loaded.config;
-        let wrong = loaded.diagnostics.iter().find(|d| d.fatal);
-        if wrong.is_some() || loaded.unread {
+        let first = |kind| loaded.diagnostics.iter().find(|d| d.kind == kind);
+        let wrong = first(Trouble::Limit);
+        if wrong.is_some() || first(Trouble::Unread).is_some() {
             // Whoever set a limit counts on it.
             self.config.confine.clone_from(&before);
         }
@@ -1501,14 +1502,14 @@ impl State {
         if let Some(first) = wrong.or(loaded.diagnostics.first()) {
             let more = loaded.diagnostics.len() - 1;
             let mut text = self.describe(first);
-            if first.fatal {
-                text = match &self.config.confine {
-                    Some(limit) => Text::new("config-confine-kept")
-                        .with("what", text)
-                        .with("limit", limit.shown()),
-                    None => Text::new("config-confine-none").with("what", text),
-                };
-            }
+            text = match (first.kind, &self.config.confine) {
+                (Trouble::Limit, Some(limit)) => Text::new("config-confine-kept")
+                    .with("what", text)
+                    .with("limit", limit.shown()),
+                (Trouble::Limit, None) => Text::new("config-confine-none").with("what", text),
+                (Trouble::Unread, _) => Text::new("config-defaults").with("what", text),
+                (Trouble::Value | Trouble::Syntax, _) => text,
+            };
             if more > 0 {
                 text = Text::new("and-more").with("what", text).with("n", more);
             }

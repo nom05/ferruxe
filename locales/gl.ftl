@@ -7,6 +7,8 @@ error-quota = esgotouse a cota de disco
 error-access = permiso denegado
 error-not-permitted = operación non permitida
 error-not-found = non existe
+error-not-text = non é texto UTF-8
+error-loop = ligazóns simbólicas en círculo
 error-exists = xa existe
 error-read-only = o sistema de ficheiros é de só lectura
 error-io = erro de lectura ou escritura do disco
@@ -681,6 +683,7 @@ cli-two-dirs = como moito dous directorios
 app-no-thread = non se pode crear un fío: { $why }
 app-cwd = directorio actual: { $why }
 app-state-damaged = estado gardado ilexible, apártase ao saír: { $why }
+state-content = o seu contido non se entende
 app-state-unsaved = non se puido gardar o estado: { $why }
 app-paste-ignored = o pegado ignórase fóra dun texto
 app-clipboard = portapapeis: { $why }
@@ -697,15 +700,32 @@ press-a-key = Preme unha tecla para volver a ferruxe
 
 ## configuration
 
+config-asked = Non se pode usar o ficheiro de --config: { $what }
+config-defaults = { $what }. Úsanse os valores de fábrica
 config-theme = non se pode ler o tema: { $why }
+toml-twice = xa está definida máis arriba
+toml-equals = sobra un «=»
+toml-comma-extra = sobra unha coma
+toml-comma-missing = falta unha coma
+toml-no-value = falta o valor: escríbese «clave = valor»
+toml-quotes = falta o valor, ou é un texto sen comiñas
+toml-escape = «\» non admite o que leva detrás: para unha barra, «\\», ou o texto entre comiñas simples
+toml-unclosed = falta pechar un corchete ou unha chave
+toml-extra = sobra algo na liña
+toml-key = clave mal escrita: letras, números, «-» e «_», ou entre comiñas
+toml-number = número mal escrito
+toml-boolean = só pode ser true ou false
+toml-text = texto sen pechar, ou cun carácter que non se admite
+toml-other = non é TOML válido
 config-mark-path = a marca precisa unha ruta absoluta
 config-mark-letter = unha marca é unha soa letra, a-z ou A-Z
 config-key = atallo «{ $keys }»: { $why }
 config-icon-type = «type» é dir, exe, reg ou link
 config-icon = a icona é un só carácter dunha columna
+config-icon-glob = o patrón «{ $glob }» non é válido
 config-miller = «miller» precisa tres enteiros positivos
 config-theme-name = o tema é un nome, non unha ruta
-config-time = formato de data: { $why }
+config-time = «{ $format }» non é un formato de data de strftime
 config-rule = a regra precisa «match» e «run»
 config-color = unha cor escríbese «#rrggbb»
 config-unknown = non existe «{ $name }»; admítese: { $valid }

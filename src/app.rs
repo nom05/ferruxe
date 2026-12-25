@@ -259,13 +259,8 @@ pub fn run(options: Options) -> Result<u8, Text> {
     let in_cwd = |p: &PathBuf| absolute(p, &cwd);
     let paths = Paths::from_env(options.config.as_ref().map(in_cwd));
     let loaded = config::load(&paths);
-    if let Some(wrong) = loaded.diagnostics.iter().find(|d| d.fatal) {
-        // Whoever sets a limit counts on it: nothing opens without it.
-        let line = wrong.line.map(|l| format!(":{l}")).unwrap_or_default();
-        let place = format!("{}{line}", wrong.file.to_string_lossy());
-        return Err(Text::new("error-at")
-            .with("path", place)
-            .with("why", wrong.message.clone()));
+    if let Some(why) = loaded.refusal(&paths) {
+        return Err(why);
     }
     let session = saved::load(&paths.state);
 

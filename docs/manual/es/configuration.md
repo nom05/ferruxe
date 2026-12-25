@@ -6,7 +6,11 @@
 que exista: todo tiene un valor de fábrica. `,c` lo abre, y los cambios se aplican
 al guardar, salvo `images`, que se lee al arrancar.
 
-Si hay un error, se avisa con el número de línea y se aplica lo demás.
+Si hay un error, se avisa con el número de línea y se aplica lo demás. Si no se puede
+leer el fichero, ferruxe se abre con los valores de fábrica y lo avisa.
+
+Con el fichero de `--config` es más estricto: si no existe, no se puede leer o tiene un
+error de sintaxis, ferruxe [no arranca](troubleshooting.md#no-arranca-con---config).
 
 ## Aspecto
 
