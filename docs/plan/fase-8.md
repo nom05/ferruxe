@@ -67,6 +67,7 @@ Con Claude Code 2.1.358 de verdad, en modo `-p`, y ferruxe confinado en `/tmp`:
   `claude` de mentira al lado; `u` deshace allí un `dd` de antes, `ZZ` cierra el
   multiplexor, y al cerrar la ventana no queda ningún proceso.
 - [ ] Todo junto y a mano, con la ventana interactiva de Claude Code, en los tres.
+  Con `scripts/sandbox.sh --release --claude [zellij|tmux|screen]`.
 
 GNU screen, `[claude] multiplexer` y la mudanza a un multiplexor (K-23) se añadieron al
 acabar la fase, a petición del usuario.
