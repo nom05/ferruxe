@@ -32,6 +32,8 @@ pub struct Harness {
     pub trash: PathBuf,
     queue: Queue,
     events: Receiver<Event>,
+    /// What the clock of the state says.
+    pub now: Duration,
     /// Conflicts that got their answer, as job and conflict.
     answered: HashSet<(u64, u64)>,
     /// In another file system.
@@ -116,6 +118,7 @@ impl Harness {
             trash,
             queue,
             events,
+            now: Duration::ZERO,
             answered: HashSet::new(),
             far,
             tmp,
@@ -370,6 +373,14 @@ impl Harness {
                 self.carry_out(effects);
             }
         }
+        self
+    }
+
+    /// The clock goes on.
+    pub fn advance(&mut self, by: Duration) -> &mut Self {
+        self.now += by;
+        let effects = self.state.tick(self.now);
+        self.carry_out(effects);
         self
     }
 

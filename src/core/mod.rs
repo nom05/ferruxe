@@ -2,6 +2,7 @@
 //! back effects for others to carry out.
 
 mod bulk;
+mod claude;
 mod command;
 mod compare;
 mod confine;
@@ -137,6 +138,7 @@ pub enum Effect {
     /// Show the differences between two files.
     Compare(PathBuf, PathBuf),
     Clipboard(Vec<u8>),
+    Claude(crate::claude::Order),
     Quit {
         save: bool,
     },
@@ -201,6 +203,7 @@ pub enum Message {
     Config(Box<Loaded>),
     Notice(Severity, Text),
     Job(Event),
+    Claude(crate::claude::News),
     /// What a command with `%m` or `%u` printed.
     Output {
         title: String,
@@ -398,6 +401,7 @@ pub struct State {
     strays: HashSet<PathBuf>,
     /// The `[[preview]]` rules, shared with each request.
     viewers: Arc<[Rule]>,
+    aside: claude::Aside,
 }
 
 impl State {
@@ -451,6 +455,7 @@ impl State {
             lists: BTreeMap::new(),
             strays: HashSet::new(),
             viewers: Arc::from([]),
+            aside: claude::Aside::default(),
         };
         state.configure(loaded);
         state
@@ -650,7 +655,12 @@ impl State {
         self.notice = None;
         match self.mode {
             Mode::Normal | Mode::Visual => {
+                let normal = matches!(self.mode, Mode::Normal) && !noremap;
+                let typed = normal.then(|| self.typed_in_practice(Some(key)));
                 let mut outcomes = self.parser.feed(key, noremap);
+                if let Some(typed) = typed {
+                    self.remember_typed(typed);
+                }
                 // A binding ends where its keys end: nothing more is coming.
                 if noremap && !matches!(self.typeahead.front(), Some((_, true))) {
                     outcomes.extend(self.parser.timeout());
@@ -672,15 +682,21 @@ impl State {
             Mode::Comparing { .. } => self.comparing_key(key),
         }
         self.settle();
+        self.stir(true);
         Some(std::mem::take(&mut self.effects))
     }
 
     /// `timeoutlen` passed without another key.
     pub fn timeout(&mut self) -> Vec<Effect> {
         self.show_hints = false;
+        let typed = matches!(self.mode, Mode::Normal).then(|| self.typed_in_practice(None));
         let outcomes = self.parser.timeout();
+        if let Some(typed) = typed {
+            self.remember_typed(typed);
+        }
         self.run(outcomes);
         self.settle();
+        self.stir(true);
         std::mem::take(&mut self.effects)
     }
 
@@ -1458,8 +1474,10 @@ impl State {
             }
             Message::Notice(severity, text) => self.notify(severity, &text),
             Message::Job(event) => self.job_event(event),
+            Message::Claude(news) => self.claude_news(news),
         }
         self.settle();
+        self.stir(false);
         std::mem::take(&mut self.effects)
     }
 

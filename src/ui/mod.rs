@@ -286,6 +286,9 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
     };
 
     let mut right = String::new();
+    if state.has_claude() {
+        right.push_str("Claude  ");
+    }
     if pane.is_navigating() {
         right.push_str(&cx.get("loading"));
         right.push_str("  ");

@@ -3,13 +3,19 @@
 //!
 //! What this module writes for Claude is in English and is not translated.
 
+pub mod request;
 pub mod server;
 pub mod wire;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde_json::Value;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::config::state::encode;
+use crate::fs::{Entry, Kind};
 
 /// Both ends of the socket must be the same program.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -57,4 +63,45 @@ pub enum News {
         args: Value,
     },
     Cancelled(Call),
+}
+
+/// What `core` asks to be done.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Order {
+    Reply { call: Call, reply: Reply },
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::File => "file",
+        Kind::Dir => "directory",
+        Kind::Symlink => "link",
+        Kind::Fifo => "fifo",
+        Kind::Socket => "socket",
+        Kind::CharDevice | Kind::BlockDevice => "device",
+        Kind::Unknown => "unknown",
+    }
+}
+
+/// A file, for Claude: its path, and what a pane says of it.
+pub fn describe(path: &Path, entry: &Entry) -> Value {
+    let mut out = json!({
+        "path": encode(path),
+        "type": kind_name(entry.kind),
+        "size": entry.size,
+        "modified": moment(entry.mtime.0),
+    });
+    if let Some(link) = &entry.link {
+        out["target"] = json!(encode(&link.target));
+        out["leads_to"] = json!(link.kind.map_or("nothing", kind_name));
+    }
+    out
+}
+
+/// In UTC, without the fractions.
+fn moment(seconds: i64) -> Value {
+    match jiff::Timestamp::from_second(seconds) {
+        Ok(time) => json!(time.to_string()),
+        Err(_) => Value::Null,
+    }
 }

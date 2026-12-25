@@ -21,6 +21,8 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
+use crate::claude::Order;
+use crate::claude::server::Server;
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
 use crate::confine::Refused;
@@ -148,6 +150,11 @@ struct App {
     scratch: Scratch,
     /// The comparison wanted; an older one stops.
     comparison: Arc<AtomicU64>,
+    started: Instant,
+    /// Where Claude connects, while it can.
+    server: Arc<Mutex<Option<Server>>>,
+    /// The directory that the server says.
+    told: PathBuf,
 }
 
 /// A directory of our own in the temporary one, made when first needed and
@@ -333,6 +340,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
         quit: None,
         scratch: Scratch::new(),
         comparison: Arc::default(),
+        started: Instant::now(),
+        server: Arc::default(),
+        told: PathBuf::new(),
     };
     app.mailbox.spawn("users", |mailbox| {
         mailbox.send(Message::Users(Users::load()));
@@ -400,6 +410,7 @@ impl App {
                 busy_since
                     .filter(|_| self.state.is_waiting())
                     .map(|t| t + PATIENCE),
+                self.state.deadline().map(|t| self.started + t),
             ];
             let timeout = deadlines
                 .iter()
@@ -427,6 +438,8 @@ impl App {
             let mut drain = [0; 256];
             while matches!((&*reader).read(&mut drain), Ok(n) if n > 0) {}
 
+            let effects = self.state.tick(self.started.elapsed());
+            self.execute(effects);
             // Reading events also notices a change of size.
             while event::poll(Duration::ZERO)? {
                 match event::read()? {
@@ -490,6 +503,31 @@ impl App {
             if let Some(quit) = self.quit {
                 return Ok(quit);
             }
+            if self.told != self.state.pane().dir() {
+                self.told = self.state.pane().dir().to_path_buf();
+                self.with_server(|server| server.set_dir(&self.told));
+            }
+        }
+    }
+
+    fn with_server(&self, tell: impl FnOnce(&Server)) {
+        let server = self.server.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(server) = &*server {
+            tell(server);
+        }
+    }
+
+    /// Lends the terminal. Nobody answers Claude meanwhile but its server.
+    fn lend<T>(&mut self, run: impl FnOnce() -> T) -> io::Result<T> {
+        self.with_server(|server| server.set_away(true));
+        let result = self.term.lend(run);
+        self.with_server(|server| server.set_away(false));
+        result
+    }
+
+    fn claude(&mut self, order: Order) {
+        match order {
+            Order::Reply { call, reply } => self.with_server(|server| server.reply(&call, reply)),
         }
     }
 
@@ -643,7 +681,7 @@ impl App {
                 self.config.check(&self.mailbox, theme);
             }
             Effect::Suspend => {
-                let result = self.term.lend(|| emulate_default_handler(SIGTSTP));
+                let result = self.lend(|| emulate_default_handler(SIGTSTP));
                 self.resume(result);
             }
             Effect::Submit { id, title, request } => self.queue.submit(id, title, request),
@@ -668,6 +706,7 @@ impl App {
                 self.foreground(command, false);
             }
             Effect::Clipboard(text) => self.clipboard(text),
+            Effect::Claude(order) => self.claude(order),
             Effect::Quit { save } => {
                 self.quit = Some(if save { Quit::Save } else { Quit::Discard });
             }
@@ -767,7 +806,7 @@ impl App {
         script.push(" \"$@\"");
         let mut command = Command::new("/bin/sh");
         command.arg("-c").arg(script).arg("ferruxe").arg(&file);
-        let result = self.term.lend(|| command.status());
+        let result = self.lend(|| command.status());
         let status = self.resume(result);
         let text = status
             .filter(ExitStatus::success)
@@ -836,7 +875,7 @@ impl App {
             Output::Show if !run.background => {
                 let pause = run.pause;
                 let prompt = self.state.catalog().get("press-a-key");
-                let result = self.term.lend(|| -> io::Result<ExitStatus> {
+                let result = self.lend(|| -> io::Result<ExitStatus> {
                     let status = command.status()?;
                     // What a failed command said must not vanish either.
                     if pause || !status.success() {
@@ -914,7 +953,7 @@ impl App {
     }
 
     fn foreground(&mut self, mut command: Command, report: bool) {
-        let result = self.term.lend(|| command.status());
+        let result = self.lend(|| command.status());
         let status = self.resume(result);
         if let Some(status) = status.filter(|s| report && !s.success()) {
             self.notice(

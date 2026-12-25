@@ -45,6 +45,10 @@ impl Filter {
         &self.text
     }
 
+    pub fn is_excluding(&self) -> bool {
+        self.excluding
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
