@@ -32,6 +32,8 @@ Gestor de ficheros TUI con la gramática de vifm. `docs/SPEC.md` manda.
   `docs/DECISIONS.md`. Si puede perder datos, pregunta.
 - Comprueba en crates.io y docs.rs la versión y la API de cada dependencia.
 - Las pruebas solo tocan directorios temporales; nunca ficheros ni papelera reales.
+- Al ejecutar ferruxe para probarlo, a mano o desde un script, ponle siempre `confine`
+  en un directorio de `/tmp` (`scripts/sandbox.sh` lo hace), salvo que se acuerde otra cosa.
 - No des por cumplido lo que no hayas medido.
 - `input` y `core` son puros. Nada toca el disco en el hilo de la interfaz.
 - Todo texto ajeno pasa por `text::sanitize` antes de dibujarse.
