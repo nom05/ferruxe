@@ -556,9 +556,15 @@ impl App {
                     let theme = self.state.config.theme.clone();
                     self.config.check(&self.mailbox, theme);
                 }
+                // Claude may ask often, and looking changes nothing here.
+                let only_looks = matches!(
+                    &message,
+                    Message::Claude(News::Asked { tool, .. })
+                        if matches!(tool.as_str(), "state" | "wait" | "manual")
+                );
                 let effects = self.state.message(message);
                 self.execute(effects);
-                dirty = true;
+                dirty |= !only_looks;
             }
 
             loop {

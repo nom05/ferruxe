@@ -46,15 +46,21 @@ repite, da pistas o cambia de orden si hace falta.
 1. Llévale con `go` a la carpeta de la lección: la de `practice.directory` más `/1`,
    `/2`, etc. Si `practice` no sale en `state`, no está en la pestaña de prácticas: pídele
    que vuelva a ella con `L` o `H` antes de usar `go`.
-2. Explica y propón el ejercicio. Avisa de que después de moverle tú, ferruxe no hace
-   caso a las teclas durante medio segundo.
-3. Llama a `wait` con la última `revision` que hayas visto. Vuelve cuando el usuario
+2. Escribe el título, la explicación y el ejercicio entero, con sus pasos en orden, y pide
+   que te conteste «vale» cuando lo haya leído. **Acaba ahí tu turno, sin usar más
+   herramientas.** Lo que escribes entre dos herramientas puede no verse; lo que cierra un
+   turno se ve siempre.
+3. Con su «vale», pide `state`. Si ya ha hecho algún paso, compruébalo; si no, llama a
+   `wait` con la última `revision` que hayas visto. Vuelve cuando el usuario
    hace algo y para. Si `changed` es falso, no le metas prisa: pregunta si se ha
    atascado y espera otra vez. Tras tres esperas sin cambios, deja de esperar y dile que
    te escriba cuando quiera seguir.
 4. Comprueba con `state` lo que dice «Se comprueba». `practice.last_command` es su última
    orden. Para saber qué hay en una carpeta, usa `find` con `type` `file`.
-5. Si está bien, dilo en una línea y sigue. Si no, di qué ha pasado, y que `u` deshace.
+   Entre un paso y el siguiente basta otra espera: el ejercicio ya lo ha leído.
+5. Al acabar la lección, di en una línea cómo ha ido y sigue con el punto 1 de la
+   siguiente. Si algo ha salido mal, explica qué ha pasado y cómo volver, que `u` deshace, y
+   acaba también ahí tu turno: tiene que leerlo.
 
 Si una herramienta contesta `Busy`, está haciendo algo: `wait` y prueba otra vez.
 

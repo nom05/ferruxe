@@ -2,29 +2,40 @@
 """Mide R-04 (abrir 100 000 entradas), R-05 (teclas durante una copia),
 R-06 (arranque) y V-24 (lista de 10 000 rutas) en un pseudoterminal.
 
-Uso: scripts/bench-ui.py [--confine] [ejecutable]
+Uso: scripts/bench-ui.py [--confine] [--claude] [--state] [--tmp] [ejecutable]
 Con --confine, todo se mide con `confine` en el directorio temporal, salvo la copia
 de 2 GB: su origen está en /dev/shm y el límite que tiene dentro los dos es `/` (T-14).
-Trabaja en un directorio temporal dentro de target/, que borra al acabar. Para
+Con --claude, además, un cliente conectado pide `state` cada 100 ms (K-20), y se mide
+cuánto tarda en contestar. R-06 no cambia: al arrancar no hay nadie conectado.
+Con --state, solo se mide eso último, en unos segundos.
+Con --tmp, todo va en /tmp, también lo que se copia, y `confine` no sale de ahí.
+Si no, trabaja en un directorio temporal dentro de target/, que borra al acabar. Para
 R-05 usa además otro en /dev/shm, con 2 GB.
 """
 import fcntl
+import json
 import os
 import pty
 import select
 import shutil
 import signal
+import socket
 import statistics
 import struct
 import sys
 import tempfile
 import termios
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIRST = b"!!primera"
 CONFINE = "--confine" in sys.argv
-ARGS = [a for a in sys.argv[1:] if a != "--confine"]
+STATE = "--state" in sys.argv
+CLAUDE = STATE or "--claude" in sys.argv
+TMP = "--tmp" in sys.argv
+ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
+ANSWERS = []
 
 
 def configure(home, base, text=""):
@@ -32,6 +43,52 @@ def configure(home, base, text=""):
     limit = f'[behavior]\nconfine = "{base}"\n' if CONFINE else ""
     with open(f"{home}/.config/ferruxe/config.toml", "w") as f:
         f.write(limit + text)
+    if CLAUDE:
+        # Ya ha dicho que sí.
+        os.makedirs(f"{home}/.local/state/ferruxe", exist_ok=True)
+        with open(f"{home}/.local/state/ferruxe/state.toml", "w") as f:
+            f.write("claude = true\n")
+        os.makedirs(f"{home}/run", mode=0o700, exist_ok=True)
+
+
+class Client:
+    """Pide `state` cada 100 ms desde otro hilo, hasta que se cierra."""
+
+    def __init__(self, path, every=0.1):
+        self.socket = socket.socket(socket.AF_UNIX)
+        self.socket.connect(path)
+        self.lines = self.socket.makefile("rb")
+        version = json.loads(self.lines.readline())["ferruxe"]
+        self.write({"version": version})
+        assert json.loads(self.lines.readline()) == {"welcome": True}
+        self.times, self.last, self.every = [], None, every
+        self.ended = threading.Event()
+        self.thread = threading.Thread(target=self.ask, daemon=True)
+        self.thread.start()
+
+    def write(self, value):
+        self.socket.sendall(json.dumps(value).encode() + b"\n")
+
+    def ask(self):
+        n = 0
+        while not self.ended.wait(self.every):
+            n += 1
+            start = time.perf_counter()
+            try:
+                self.write({"id": n, "tool": "state", "args": {}})
+                line = self.lines.readline()
+            except OSError:
+                return
+            if not line:
+                return
+            self.times.append(time.perf_counter() - start)
+            self.last = line
+
+    def close(self):
+        self.ended.set()
+        self.thread.join(5)
+        self.socket.close()
+        ANSWERS.extend(self.times)
 
 
 class Program:
@@ -41,7 +98,9 @@ class Program:
             "PATH": "/usr/bin:/bin",
             "TERM": "xterm-256color",
             "COLORTERM": "truecolor",
+            "XDG_RUNTIME_DIR": f"{home}/run",
         }
+        self.home, self.client = home, None
         self.start = time.perf_counter()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
@@ -67,10 +126,29 @@ class Program:
         os.write(self.fd, keys)
 
     def quiet(self):
+        end = time.perf_counter() + 5
         while select.select([self.fd], [], [], 0.03)[0]:
             self.seen += os.read(self.fd, 65536)
+            if time.perf_counter() > end:
+                raise SystemExit("ferruxe no para de dibujar")
+
+    def connect(self, every=0.1):
+        """Con --claude, deja un cliente preguntando."""
+        if not CLAUDE:
+            return
+        self.send(b":claude on\r")
+        path = f"{self.home}/run/ferruxe/{self.pid}.sock"
+        end = time.perf_counter() + 5
+        while not os.path.exists(path):
+            if time.perf_counter() > end:
+                raise SystemExit("ferruxe no escucha")
+            self.quiet()
+        self.client = Client(path, every)
+        self.quiet()
 
     def close(self):
+        if self.client:
+            self.client.close()
         os.kill(self.pid, signal.SIGKILL)
         os.waitpid(self.pid, 0)
         os.close(self.fd)
@@ -89,13 +167,15 @@ def report(name, times):
 def main():
     exe = os.path.abspath(ARGS[0] if ARGS else f"{ROOT}/target/release/ferruxe")
     os.makedirs(f"{ROOT}/target", exist_ok=True)
-    base = tempfile.mkdtemp(prefix="bench-ui-", dir=f"{ROOT}/target")
+    base = tempfile.mkdtemp(prefix="bench-ui-", dir="/tmp" if TMP else f"{ROOT}/target")
     try:
         home, small, big = f"{base}/home", f"{base}/small", f"{base}/up/big"
         for d in (home, small, big):
             os.makedirs(d)
-        if CONFINE:
-            configure(home, base)
+        configure(home, base)
+        if STATE:
+            big_state(exe, base, home)
+            return
         for name in ("!!primera", "b", "c"):
             open(f"{small}/{name}", "w").close()
         open(f"{big}/{FIRST.decode()}", "w").close()
@@ -115,6 +195,7 @@ def main():
         for _ in range(15):
             p = Program(exe, ["."], f"{base}/up", home)
             p.until(b"big")
+            p.connect()
             p.send(b"l")
             opened.append(p.until(FIRST))
             p.close()
@@ -122,6 +203,7 @@ def main():
 
         p = Program(exe, ["."], big, home)
         p.until(FIRST)
+        p.connect()
         keys = []
         for i in range(200):
             p.send(b"j" if i % 2 == 0 else b"k")
@@ -131,8 +213,35 @@ def main():
         shutil.rmtree(big)
         long_list(exe, base)
         during_copies(exe, base, home)
+        if CLAUDE:
+            report("state, en todo lo anterior", ANSWERS)
+            big_state(exe, base, home)
     finally:
         shutil.rmtree(base)
+
+
+def big_state(exe, base, home):
+    """K-20: 10 000 entradas y 200 marcados."""
+    top = f"{base}/muchos"
+    os.makedirs(top)
+    open(f"{top}/{FIRST.decode()}", "w").close()
+    for i in range(9_999):
+        name = "marcado" if i < 200 else "fichero"
+        open(f"{top}/{name}-{i}.txt", "w").close()
+    p = Program(exe, ["."], top, home)
+    p.until(FIRST)
+    p.connect(every=0.005)
+    # Lo último: otra orden quitaría las marcas.
+    p.send(b":select marcado*\r")
+    time.sleep(3)
+    client = p.client
+    p.close()
+    state = json.loads(client.last)["ok"]
+    pane = state["panes"][0]
+    assert (pane["entries"], pane["marked"]["count"]) == (10_000, 200), pane["marked"]["count"]
+    # Las del principio son de antes de marcar.
+    report("K-20 state, 10 000 entradas y 200 marcados", client.times[100:])
+    shutil.rmtree(top)
 
 
 def long_list(exe, base):
@@ -157,6 +266,7 @@ def long_list(exe, base):
         opened.append(p.until(FIRST))
         if n == 0:
             p.until(b"10000 ")
+            p.connect()
             for i in range(200):
                 p.send(b"j" if i % 2 == 0 else b"k")
                 keys.append(first(p))
@@ -169,15 +279,18 @@ def long_list(exe, base):
 def during_copies(exe, base, home):
     """R-05: el destino está en el disco; el origen, en el disco o en memoria."""
     small = f"{base}/copia-1/a/arbol"
-    for i in range(50_000):
+    # En memoria, 50 000 se copian antes de poder medir nada.
+    count = 200_000 if TMP else 50_000
+    for i in range(count):
         if i % 500 == 0:
             os.makedirs(f"{small}/d{i // 500}")
         with open(f"{small}/d{i // 500}/f{i}", "wb") as f:
             f.write(b"x" * 4096)
     rounds = [t for _ in range(4) for t in keys_while(exe, home, small)]
-    report("R-05 tecla mientras se copian 50 000 de 4 KB", rounds)
-    memory = tempfile.mkdtemp(prefix="ferruxe-bench-", dir="/dev/shm")
-    if CONFINE:
+    report(f"R-05 tecla mientras se copian {count // 1000} 000 de 4 KB", rounds)
+    shutil.rmtree(f"{base}/copia-1")
+    memory = tempfile.mkdtemp(prefix="ferruxe-bench-", dir=base if TMP else "/dev/shm")
+    if CONFINE and not TMP:
         configure(home, "/")
     try:
         with open(f"{memory}/grande", "wb") as f:
@@ -206,6 +319,7 @@ def keys_while(exe, home, source):
     # Con la ruta del enlace, para que `h` vuelva a `top`.
     p = Program(exe, [f"{top}/a"], home, home)
     p.until(os.path.basename(source).encode())
+    p.connect()
     p.send(b"yyhjl")
     p.until(names[1])
     p.send(b"p")

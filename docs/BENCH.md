@@ -3,6 +3,28 @@
 Máquina: 24 hilos, 30 GB de memoria, btrfs sobre volumen cifrado (`/dev/mapper`),
 Linux 7.2.11, Rust 1.97, compilación `release`.
 
+## Claude al lado (K-20, 2026-12-26, `scripts/bench-ui.py --confine --tmp`)
+
+Con Linux 7.3.9. Va en `/tmp`, que está en memoria, y con `confine` ahí: sirve para
+comparar una columna con la otra, no con las medidas de abajo, que son en disco. En
+memoria se copian 200 000 ficheros en vez de 50 000, o la copia acaba antes de medir. Con
+`--claude`, un cliente pide `state` cada 100 ms. Una pasada de cada, seguidas; mediana · p99:
+
+| Medida | Sin cliente | Con cliente | Meta |
+| --- | --- | --- | --- |
+| R-04 abrir 100 000 entradas | 63,35 · 68,47 ms | 58,20 · 70,21 ms | 100 ms |
+| Tecla j/k con 100 000 entradas | 0,33 · 1,13 ms | 0,45 · 3,72 ms | |
+| V-24 abrir una lista de 10 000 rutas | 29,72 · 31,70 ms | 30,41 · 32,52 ms | 100 ms |
+| V-24 tecla j/k en esa lista | 0,38 · 0,66 ms | 0,65 · 1,59 ms | 16 ms |
+| R-05 copiando 200 000 de 4 KB | 0,17 · 0,36 ms | 0,18 · 0,41 ms | 16 ms |
+| R-05 copiando 2 GB | 0,19 · 1,11 ms | 0,21 · 1,12 ms | 16 ms |
+
+R-06, el arranque, da lo mismo (3,5 · 5,8 y 3,5 · 5,3 ms): entonces no hay nadie conectado.
+La tecla que más tarda es la que coincide con una pregunta en una carpeta de 100 000.
+
+`state` con 10 000 entradas y 200 marcados, una pregunta cada 5 ms, en tres pasadas de
+`--state`: mediana de 1,1 a 1,2 ms y máximo de 3,1. La meta es menos de 20 ms.
+
 ## Listas (2026-12-25, `scripts/bench-ui.py`, caché caliente)
 
 Al acabar la fase 7, con Rust 1.97. La lista de V-24 son 10 000 ficheros de 1000

@@ -458,6 +458,10 @@ Lo que la sección 15 de la especificación no dice.
   minúsculas vale también para mayúsculas.
 - **La carpeta de prácticas** se conserva, con un aviso, si tiene algo que no es de
   ferruxe.
+- **El cursillo pide un «vale» por lección.** Con Claude Code 2.1.358, una explicación
+  escrita justo antes de llamar a `wait` llegó siempre como resumen de razonamiento y no
+  como mensaje (en las ocho pruebas): el usuario no sabría qué pulsar. Lo que cierra un
+  turno sí se ve.
 - **El sí a la pregunta** se guarda en el momento, aunque se salga con `ZQ`.
 - **`:claude off`** gana a un `:claude` que aún se esté abriendo. La ventana de Claude
   Code no se cierra: es del usuario.

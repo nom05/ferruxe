@@ -81,7 +81,9 @@ pub fn all() -> Vec<Value> {
             "Waits until the state is not that of a revision and nothing has moved for half a \
              second, and gives the new state. If nothing changes in time, it gives the state with \
              `changed` false. Use it after asking the user to do something, instead of asking for \
-             `state` again and again.",
+             `state` again and again. The user sees only the text that you write, not what you \
+             think, and you cannot write while you wait: before each call, write a message that \
+             says what to do.",
             json!({
                 "revision": {
                     "type": "integer",

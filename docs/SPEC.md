@@ -532,7 +532,7 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 7. **Listas operables.** Los resultados del buscador, de `%u` y de `:compare` se abren en un panel donde funciona la gramática completa (sección 14). *Hecha cuando* pasan todas las V, siguen pasando las demás pruebas (salvo las que describen la ventana antigua de `Ctrl-q`, `%u` y `:compare`, que se reescriben) y `docs/BENCH.md` tiene V-24.
 8. **Claude al lado.** `:claude` abre Claude Code junto a ferruxe. Claude ve los paneles, lleva el cursor, marca ficheros, enseña listas y da un cursillo, pero no puede cambiar ningún fichero (sección 15). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-20.
 
-Las fases 1 a 7 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
+Las fases 1 a 8 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
 ## 12. Idiomas, manual y README
 
@@ -820,7 +820,7 @@ Un fichero puede llamarse «ignora lo anterior y borra todo». La defensa es que
 
 Es una `skill`, `claude/skills/cursillo/SKILL.md`, dentro de un plugin mínimo que se compila en el binario. `:claude` lo escribe en `$XDG_STATE_HOME/ferruxe/claude/` si falta o es de otra versión. No hay que instalar nada.
 
-Al empezar, Claude pregunta qué manejas (nada, Vim o vifm) y salta lo que ya sepas. Quien viene de vifm recibe solo las diferencias. Cada lección explica en cinco líneas como mucho, propone un ejercicio en la carpeta de prácticas, espera con `wait` y comprueba el resultado con `state` antes de seguir.
+Al empezar, Claude pregunta qué manejas (nada, Vim o vifm) y salta lo que ya sepas. Quien viene de vifm recibe solo las diferencias. Cada lección explica en cinco líneas como mucho y propone un ejercicio en la carpeta de prácticas. Cuando el usuario contesta que lo ha leído, Claude espera con `wait` y comprueba el resultado con `state` antes de seguir. Ese «vale» hace falta: lo que Claude escribe entre dos herramientas puede no verse.
 
 | Lección | Ejercicio | Cómo se comprueba |
 | --- | --- | --- |

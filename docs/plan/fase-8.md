@@ -16,7 +16,7 @@ Un commit por paso.
 5. [x] `find`, `manual` y `practice`. K-13, K-14, K-16.
 6. [x] `:claude`, la pregunta inicial, `[claude] open` y dónde se abre. K-01, K-17, K-18.
 7. [x] El cursillo, los catálogos, el manual y las notas de la versión. K-19.
-8. [ ] Medir K-20, probar lo que se pueda de K-21 y cerrar.
+8. [x] Medir K-20, probar lo que se pueda de K-21 y cerrar.
 
 ## Cómo
 
@@ -32,3 +32,34 @@ Un commit por paso.
   el cambio se abandona y la tecla actúa sobre lo que se ve.
 - Escribir al cliente lo hace otro hilo, con límite de tiempo y de peticiones a medias.
 - Las pruebas nuevas ponen `confine` en su carpeta temporal.
+
+## Qué prueba cubre cada criterio
+
+Las pruebas llevan el criterio en el nombre (`k06_…`). Dónde están:
+
+| Criterio | Dónde |
+| --- | --- |
+| K-01 | `tests/claude_program.rs`, `tests/claude_socket.rs` |
+| K-02 | `tests/claude_socket.rs`; al salir, con SIGTERM y SIGHUP, `tests/claude_program.rs` |
+| K-03, K-04 | `tests/claude_socket.rs`, `src/claude/wire.rs` |
+| K-05 | `tests/claude_mcp.rs` |
+| K-06 a K-12, K-15, K-16, K-22 | `tests/claude.rs` |
+| K-13 | `tests/claude.rs`, `src/claude/find.rs` |
+| K-14 | `tests/claude.rs`, `src/claude/practice.rs` |
+| K-17 | `tests/claude_program.rs`, `src/claude/open.rs` |
+| K-18 | `tests/claude_program.rs` |
+| K-19 | `tests/claude.rs`, módulo `course` |
+| K-20 | `scripts/bench-ui.py`, en `docs/BENCH.md` |
+| K-21 | A mano. Ver abajo |
+
+## K-21: qué se ha probado y qué falta
+
+Con Claude Code 2.1.358 de verdad, en modo `-p`, y ferruxe confinado en `/tmp`:
+
+- [x] Solo tiene `Skill` y las ocho herramientas de ferruxe.
+- [x] El ejemplo del principio: encuentra los dos vídeos y los abre como lista.
+- [x] Las lecciones 1 y 3 completas, dos veces, con un guion que pulsa las teclas.
+- [x] En zellij 0.46.2, `:claude curso` abre el panel con todas las opciones, con un `claude`
+  de mentira.
+- [ ] Todo junto y a mano, con la ventana interactiva de Claude Code, en zellij.
+- [ ] En tmux: no está instalado en esta máquina. Solo se ha probado con uno de mentira.
