@@ -436,3 +436,34 @@ Lo que la sección 9 de la especificación no dice.
   carpeta que no se puede leer.
 - **Los paneles que pasan al límite** se guardan así al salir: quitar `confine` no los
   devuelve a donde estaban. Las marcas y los registros de fuera sí se conservan.
+
+## Fase 8: Claude al lado
+
+Lo que la sección 15 de la especificación no dice.
+
+- **`rmcp`** no se usa porque obliga a `tokio`. Claude Code 2.1.358 prueba
+  `server/discover` y, con el error `-32601`, sigue con `initialize`. Si una versión
+  futura lo abandona, hay que cambiar a `rmcp`.
+- **Las páginas de Claude (*artifacts*)** son un servidor de fábrica que se salta
+  `--strict-mcp-config`: se apagan con `--settings`. Comprobado con el de verdad: solo
+  quedan `Skill` y las ocho herramientas de ferruxe.
+- **`!` en Claude Code** da un shell al usuario, y no hay ajuste para quitarlo.
+  `:claude` funciona también con `shell = false`: lo teclea el usuario en otro programa,
+  como el `:!` de su editor. El manual lo dice.
+- **Quién gana:** una tecla del usuario mientras se mira en el disco lo que ha pedido
+  Claude abandona ese cambio. El disco tiene 30 s para contestar.
+- **Las marcas que ha puesto Claude** las puede cambiar o quitar él, si están justo como
+  las dejó. En cuanto el usuario toca una, son del usuario.
+- **`find`** hace cuatro búsquedas a la vez como mucho y admite `limit`. Un patrón en
+  minúsculas vale también para mayúsculas.
+- **La carpeta de prácticas** se conserva, con un aviso, si tiene algo que no es de
+  ferruxe.
+- **El sí a la pregunta** se guarda en el momento, aunque se salga con `ZQ`.
+- **`:claude off`** gana a un `:claude` que aún se esté abriendo. La ventana de Claude
+  Code no se cierra: es del usuario.
+- **Si no hay dónde abrirlo**, la orden es corta (`sh …/open-<pid>.sh`) porque la entera
+  no cabe en una línea. El fichero se borra con `:claude off` y al salir.
+- **`[claude] open`** solo admite `%s` una vez, suelto y sin comillas: así las rutas
+  llegan enteras sin que el shell las vuelva a leer.
+- **zellij** se queda de fábrica con `Ctrl-q` (y se cierra), `Ctrl-o` y `Alt-i`. No se
+  cambian los atajos: el manual y el cursillo explican `Ctrl-g`.

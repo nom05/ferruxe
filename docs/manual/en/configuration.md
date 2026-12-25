@@ -207,7 +207,7 @@ icon = "/"
 
 | Key of `[claude]` | Default | What it is |
 | --- | --- | --- |
-| `open` | no value | What opens Claude Code, if what ferruxe finds is not right |
+| `open` | no value | What opens [Claude Code](claude.md#where-it-opens), if what ferruxe finds is not right |
 
 It is a shell command. In it, `%s` is Claude Code with all its options, and it goes on
 its own, only once and without quotes:

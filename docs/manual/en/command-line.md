@@ -58,7 +58,7 @@ act on what is marked or, if nothing is, on the current file.
 
 | Command | What it does |
 | --- | --- |
-| `:claude` | Opens Claude Code at the side, where it sees the pane. Takes `course`, `on` and `off` |
+| `:claude` | [Opens Claude Code at the side](claude.md), where it sees the pane. Takes `course`, `on` and `off` |
 | `:sync` | Shows in the other pane this directory, or the one you give |
 | `:focus` | Changes pane: `other`, `left` or `right` |
 | `:view` | Shows or hides the preview |

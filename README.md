@@ -13,6 +13,8 @@ files, and almost everything can be undone.
 - **Trash** shared with the desktop, on every disk.
 - **Fuzzy finder**, built in, and previews with colors and images.
 - **Archives as folders**, bulk renaming in your editor and directory comparison.
+- **Claude at the side,** if you ask for it: it finds files and shows them as a list. It only
+  looks and points.
 - **Imports your `vifmrc`** without running it.
 - In English, Spanish, French and Galician.
 

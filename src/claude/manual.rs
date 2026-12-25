@@ -13,8 +13,9 @@ macro_rules! chapter {
 }
 
 /// Name and text of each chapter, in Spanish and in English.
-pub const CHAPTERS: [(&str, [&str; 2]); 16] = [
+pub const CHAPTERS: [(&str, [&str; 2]); 17] = [
     chapter!("archives"),
+    chapter!("claude"),
     chapter!("command-line"),
     chapter!("compare"),
     chapter!("configuration"),

@@ -13,6 +13,8 @@ Vim. Copia deprisa sin arriesgar tus ficheros, y casi todo se puede deshacer.
 - **Papelera** compartida con el escritorio, en todos los discos.
 - **Buscador difuso** propio, y vista previa con colores e imágenes.
 - **Archivos comprimidos como carpetas**, renombrado en bloque con tu editor y comparación de directorios.
+- **Claude al lado,** si lo pides: busca ficheros y te los enseña como lista. Solo mira y
+  señala.
 - **Importa tu `vifmrc`** sin ejecutarlo.
 - En español, inglés, francés y galego.
 

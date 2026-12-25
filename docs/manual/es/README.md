@@ -27,6 +27,7 @@ Las teclas se escriben como en Vim: `<c-w>` es Ctrl y w, `<a-i>` es Alt e i, y
 - [Línea de órdenes y macros](command-line.md)
 - [Archivos comprimidos](archives.md)
 - [Comparar directorios](compare.md)
+- [Claude al lado](claude.md)
 
 ## Referencia
 

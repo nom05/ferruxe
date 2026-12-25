@@ -13,6 +13,8 @@ Vim. Il copie vite sans mettre vos fichiers en danger, et presque tout s'annule.
 - **Corbeille** partagée avec le bureau, sur tous les disques.
 - **Recherche floue** intégrée, et aperçu avec couleurs et images.
 - **Archives comme des dossiers**, renommage en masse dans votre éditeur et comparaison de répertoires.
+- **Claude à côté,** si vous le demandez : il cherche des fichiers et les montre en liste. Il
+  ne fait que regarder et indiquer.
 - **Importe votre `vifmrc`** sans l'exécuter.
 - En français, anglais, espagnol et galicien.
 

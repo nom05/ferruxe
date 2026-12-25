@@ -1365,3 +1365,277 @@ mod any_call {
         }
     }
 }
+
+// --- the course -------------------------------------------------------------
+
+mod course {
+    use super::*;
+
+    const SKILL: &str = include_str!("../claude/skills/cursillo/SKILL.md");
+
+    /// The user and Claude in the middle of a lesson.
+    struct Lesson {
+        s: Side,
+        root: String,
+        /// What the course says about it.
+        text: &'static str,
+    }
+
+    impl Lesson {
+        fn new(number: usize) -> Self {
+            let mut s = Side::twenty();
+            let made = s.ok("practice", json!({}));
+            let root = made["directory"].as_str().unwrap().to_string();
+            let title = format!("\n### {number}. ");
+            let (_, text) = SKILL.split_once(&title).expect("the lesson");
+            let text = text.split("\n#").next().unwrap();
+            let mut lesson = Self { s, root, text };
+            lesson.s.rest();
+            lesson.go(&number.to_string());
+            lesson
+        }
+
+        fn go(&mut self, to: &str) {
+            let path = format!("{}/{to}", self.root);
+            self.s.ok("go", json!({ "path": path }));
+            self.s.rest();
+        }
+
+        /// The user does what the lesson says, that has to say it.
+        fn types(&mut self, keys: &str) -> &mut Self {
+            let (_, said) = self.text.split_once("**Ejercicio:**").unwrap();
+            let said = said.split("**Se comprueba:**").next().unwrap();
+            for part in keys.split_inclusive("<cr>") {
+                let name = match part {
+                    "<c-o>" => "Ctrl-o",
+                    "<c-q>" => "Ctrl-q",
+                    "<a-i>" => "Alt-i",
+                    "<tab>" => "Tab",
+                    "<f5>" => "F5",
+                    "<cr>" => "Intro",
+                    other => other,
+                };
+                let is_there = said.contains(&format!("`{name}`")) || name == "Intro";
+                assert!(is_there, "{name} is not in the exercise");
+            }
+            self.s.h.keys(keys);
+            self.s.rest();
+            self
+        }
+
+        fn state(&mut self) -> Value {
+            self.s.state()
+        }
+
+        fn last(&mut self) -> String {
+            let state = self.state();
+            state["practice"]["last_command"]
+                .as_str()
+                .unwrap_or("")
+                .into()
+        }
+
+        fn cursor(&mut self) -> String {
+            let state = self.state();
+            self.short(pane(&state)["cursor"]["path"].as_str().unwrap_or("nothing"))
+        }
+
+        fn dir(&mut self) -> String {
+            let state = self.state();
+            self.short(pane(&state)["directory"].as_str().unwrap_or("nowhere"))
+        }
+
+        fn short(&self, path: &str) -> String {
+            let short = path.strip_prefix(&self.root).unwrap_or(path);
+            short.trim_start_matches('/').into()
+        }
+
+        /// What `find` says that there is, as Claude would look.
+        fn files(&mut self, dir: &str) -> Vec<String> {
+            let path = format!("{}/{dir}", self.root);
+            let found = self
+                .s
+                .ok("find", json!({ "directory": path, "type": "file" }));
+            let files = found["found"].as_array().unwrap().iter();
+            let mut files: Vec<_> = files
+                .map(|f| self.short(f["path"].as_str().unwrap()))
+                .collect();
+            files.sort();
+            files
+        }
+    }
+
+    #[test]
+    fn k19_lesson_1_moving_and_counting() {
+        let mut l = Lesson::new(1);
+        assert_eq!(l.cursor(), "1/f01.txt");
+        l.types("5j");
+        assert_eq!((l.cursor(), l.last()), ("1/f06.txt".into(), "5j".into()));
+        l.types("G").types("3k");
+        assert_eq!((l.cursor(), l.last()), ("1/f17.txt".into(), "3k".into()));
+    }
+
+    #[test]
+    fn k19_lesson_2_directories_history_and_marks() {
+        let mut l = Lesson::new(2);
+        l.types("l").types("ma");
+        assert_eq!(l.dir(), "2/alfa");
+        let marks = l.state()["practice"]["marks"].clone();
+        let mark = l.short(marks["a"].as_str().unwrap());
+        assert!(mark.starts_with("2/alfa"), "{mark}");
+        l.types("h").types("j").types("l");
+        assert_eq!(l.dir(), "2/beta");
+        l.types("<c-o>");
+        assert_eq!(l.dir(), "2");
+        l.types("'a");
+        assert_eq!(l.dir(), "2/alfa");
+    }
+
+    #[test]
+    fn k19_lesson_3_cutting_putting_and_undoing() {
+        let mut l = Lesson::new(3);
+        l.types("l").types("3dd");
+        let last = ["3/alfa/f4.txt", "3/alfa/f5.txt", "3/alfa/f6.txt"];
+        assert_eq!(l.files("3/alfa"), last);
+        l.types("u");
+        assert_eq!(l.files("3/alfa").len(), 6);
+        l.types("gg").types("3dd").types("hjl");
+        assert_eq!(l.dir(), "3/beta");
+        l.types("p");
+        assert_eq!(l.files("3/alfa"), last);
+        let put = ["3/beta/f1.txt", "3/beta/f2.txt", "3/beta/f3.txt"];
+        assert_eq!(l.files("3/beta"), put);
+    }
+
+    #[test]
+    fn k19_lesson_4_ranges_and_repeating() {
+        let mut l = Lesson::new(4);
+        for (keys, left) in [("d4j", 10), (".", 5), ("Vjd", 3)] {
+            l.types(keys);
+            assert_eq!(l.files("4").len(), left, "{keys}");
+        }
+        l.types("tjjt");
+        let marked = pane(&l.state())["marked"]["paths"].clone();
+        let marked: Vec<String> = marked
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| l.short(p.as_str().unwrap()))
+            .collect();
+        assert_eq!(marked, ["4/f13.txt", "4/f15.txt"]);
+        l.types("dd");
+        assert_eq!(l.files("4"), ["4/f14.txt"]);
+    }
+
+    #[test]
+    fn k19_lesson_5_renaming() {
+        let mut l = Lesson::new(5);
+        l.types("tjtjt");
+        assert_eq!(pane(&l.state())["marked"]["count"], 3);
+        l.types("cW");
+        let Some(Effect::EditNames { id, text }) = l.s.h.others.pop() else {
+            panic!("{}", l.s.h.notice());
+        };
+        assert_eq!(text, b"img1\nimg2\nimg3\n");
+        let text = Some(b"uno\ndos\ntres\n".to_vec());
+        let effects = l.s.h.state.message(Message::Edited { id, text });
+        l.s.h.carry_out(effects);
+        l.s.rest();
+        let files = l.files("5");
+        assert_eq!(files.len(), 4);
+        assert!(!files.iter().any(|f| f.contains("img")), "{files:?}");
+        assert_eq!(files.iter().filter(|f| f.ends_with(".jpg")).count(), 3);
+        l.types("gg");
+        while l.cursor() != "5/nota.txt" {
+            let before = l.cursor();
+            assert_ne!(l.types("j").cursor(), before, "there is no more");
+        }
+        l.types("cw");
+        // What the user writes is up to them.
+        l.s.h.keys("<c-u>carta.txt<cr>");
+        l.s.rest();
+        let files = l.files("5");
+        assert_eq!(files.len(), 4, "{files:?}");
+        assert!(!files.contains(&"5/nota.txt".to_string()), "{files:?}");
+    }
+
+    #[test]
+    fn k19_lesson_6_panes_and_tabs() {
+        let mut l = Lesson::new(6);
+        for keys in ["M", "<a-i>", "l", "<tab>", "jl", "<tab>"] {
+            l.types(keys);
+        }
+        let state = l.state();
+        assert_eq!(state["view"], "dual");
+        let dirs = [0, 1].map(|i| l.short(state["panes"][i]["directory"].as_str().unwrap()));
+        assert_eq!(dirs, ["6/alfa", "6/beta"]);
+        l.types("<f5>");
+        assert_eq!(l.files("6/beta"), ["6/beta/f1.txt"]);
+        assert_eq!(l.files("6/alfa").len(), 3);
+        let tabs = |l: &mut Lesson| l.state()["tabs"].as_array().unwrap().len();
+        let before = tabs(&mut l);
+        l.types("T");
+        assert_eq!(tabs(&mut l), before + 1);
+        l.types("Q");
+        assert_eq!(tabs(&mut l), before);
+        assert_eq!(l.dir(), "6/alfa");
+    }
+
+    #[test]
+    fn k19_lesson_7_finding_and_filtering() {
+        let mut l = Lesson::new(7);
+        l.types("=").types("log").types("<cr>");
+        let state = l.state();
+        assert_eq!(pane(&state)["filter"]["text"], "log");
+        assert_eq!(pane(&state)["visible"], 2);
+        l.types("/").types(".log").types("<c-q>");
+        let state = l.state();
+        assert_eq!(pane(&state)["kind"], "list");
+        assert_eq!(pane(&state)["visible"], 4);
+    }
+
+    #[test]
+    fn k19_lesson_8_lists() {
+        let mut l = Lesson::new(8);
+        let shows = |l: &mut Lesson| {
+            let state = l.state();
+            let pane = pane(&state);
+            (pane["kind"].clone(), pane["visible"].clone())
+        };
+        l.types("/").types(".log").types("<c-q>");
+        assert_eq!(shows(&mut l), (json!("list"), json!(4)));
+        l.types("zd");
+        assert_eq!(shows(&mut l), (json!("list"), json!(3)));
+        assert_eq!(l.files("8").len(), 6);
+        l.types("gf");
+        assert_eq!(shows(&mut l).0, "directory");
+        l.types("<c-o>");
+        assert_eq!(shows(&mut l), (json!("list"), json!(3)));
+        l.types("2dd");
+        assert_eq!(shows(&mut l), (json!("list"), json!(1)));
+        assert_eq!(l.files("8").len(), 4);
+        l.s.h.keys("u");
+        assert_eq!(l.files("8").len(), 6);
+    }
+
+    /// What the course says that there is, there is.
+    #[test]
+    fn k19_the_course_names_what_exists() {
+        let tools = ferruxe::claude::tools::all();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for tool in ["state", "wait", "go", "find", "manual", "practice"] {
+            assert!(names.contains(&tool) && SKILL.contains(&format!("`{tool}`")));
+        }
+        assert!(ferruxe::claude::manual::read(Some("from-vifm"), 0).is_ok());
+        assert!(SKILL.contains("`from-vifm`"));
+        // One explanation, one exercise and one way to check it in each.
+        let lessons: Vec<&str> = SKILL.split("\n### ").skip(1).collect();
+        assert_eq!(lessons.len(), 8);
+        for (i, lesson) in lessons.iter().enumerate() {
+            assert!(lesson.starts_with(&format!("{}. ", i + 1)), "{lesson}");
+            for part in ["**Explica:**", "**Ejercicio:**", "**Se comprueba:**"] {
+                assert_eq!(lesson.matches(part).count(), 1, "{part} {lesson}");
+            }
+        }
+    }
+}

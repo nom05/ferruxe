@@ -101,4 +101,4 @@ end
 | `-h`, `--help` | Shows the help |
 | `-V`, `--version` | Shows the version |
 | `ferruxe import-vifmrc` | [Translates a vifmrc](from-vifm.md). Takes `--write` and `--config` |
-| `ferruxe mcp` | Connects Claude Code with a ferruxe that is listening. Takes `--socket`. To open a directory with that name, `ferruxe ./mcp` |
+| `ferruxe mcp` | Connects [Claude Code](claude.md) with a ferruxe that is listening. Takes `--socket`. To open a directory with that name, `ferruxe ./mcp` |
