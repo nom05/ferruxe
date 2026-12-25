@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 const LIMIT: usize = 10_000;
 const CHUNK: usize = 128 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Side {
     OnlyLeft,
     OnlyRight,

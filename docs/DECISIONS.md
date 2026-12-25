@@ -469,8 +469,20 @@ Lo que la sección 15 de la especificación no dice.
   no cabe en una línea. El fichero se borra con `:claude off` y al salir.
 - **`[claude] open`** solo admite `%s` una vez, suelto y sin comillas: así las rutas
   llegan enteras sin que el shell las vuelva a leer.
-- **`multiplexer`** solo cuenta si se está dentro del elegido: la misma configuración sirve
-  en varias máquinas. Si no, se busca zellij, tmux y screen, por ese orden.
+- **`multiplexer`** solo cuenta si se está dentro del elegido o si no se está en ninguno y
+  está instalado: la misma configuración sirve en varias máquinas. Si no, se busca zellij,
+  tmux y screen, por ese orden.
+- **Mudarse** es arrancar otro ferruxe dentro del multiplexor y esperar debajo a que acabe:
+  así el de antes sigue entero si algo falla, y la terminal vuelve al shell al salir. Lo que
+  había lo restaura el propio ferruxe, no Claude: es inmediato y los nombres no salen de la
+  máquina. No viajan los avisos anteriores ni lo que repite `.`.
+- **Al mudarse, `u` tiene las mismas garantías:** cada paso comprueba, como siempre, que el
+  fichero es el que dejó.
+- **El tmux de la mudanza** lleva servidor propio (`-L`): en uno ya abierto, ferruxe
+  heredaría el entorno de otro momento.
+- **El zellij de la mudanza** empieza bloqueado, porque de fábrica `Ctrl-q` lo cerraría
+  todo, y sin su bienvenida, que taparía ferruxe. Necesita `--layout-string` (0.44.1). Las
+  opciones `--show-…` que no conozca no se le pasan.
 - **GNU screen** no admite por `-X` una orden tan larga («Remote command too long»): se le
   da el guion de abrir a mano. Lee `$`, `^` y `\` en las palabras, y se escapan. No dice
   si algo ha fallado, así que ferruxe tampoco puede avisar. Al acabar Claude Code queda la

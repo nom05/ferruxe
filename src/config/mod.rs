@@ -367,17 +367,7 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
             }
             "claude" => {
                 for (key, value) in r.expect_table(key, value) {
-                    if key.get_ref() == "multiplexer" {
-                        let choices = Multiplexer::ALL.map(|(name, one)| (name, Some(one)));
-                        r.choice(&mut config.claude_multiplexer, key, value, &choices);
-                    } else if key.get_ref() != "open" {
-                        r.unknown(key, &["open", "multiplexer"]);
-                    } else if let Some(text) = r.string(key, value) {
-                        config.claude_open = template(&text);
-                        if config.claude_open.is_none() {
-                            r.error(value.span(), "config-claude-open");
-                        }
-                    }
+                    read_claude(&mut config, &mut r, key, value);
                 }
             }
             "marks" => {
@@ -636,6 +626,24 @@ fn read_ui<'a>(
                 "language",
             ],
         ),
+    }
+}
+
+fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &reader::Value) {
+    match key.get_ref().as_ref() {
+        "open" => {
+            if let Some(text) = r.string(key, value) {
+                config.claude_open = template(&text);
+                if config.claude_open.is_none() {
+                    r.error(value.span(), "config-claude-open");
+                }
+            }
+        }
+        "multiplexer" => {
+            let choices = Multiplexer::ALL.map(|(name, one)| (name, Some(one)));
+            r.choice(&mut config.claude_multiplexer, key, value, &choices);
+        }
+        _ => r.unknown(key, &["open", "multiplexer"]),
     }
 }
 

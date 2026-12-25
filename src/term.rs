@@ -169,6 +169,18 @@ impl Term {
         self.terminal.backend_mut().flush()
     }
 
+    /// Leaves the terminal to something else, for good if it goes well.
+    pub fn hand_over<E>(
+        &mut self,
+        run: impl FnOnce() -> Result<(), E>,
+    ) -> io::Result<Result<(), E>> {
+        restore();
+        match run() {
+            Ok(()) => Ok(Ok(())),
+            Err(why) => self.lend(|| Err(why)),
+        }
+    }
+
     /// Lends the terminal to something else, and takes it back.
     pub fn lend<T>(&mut self, run: impl FnOnce() -> T) -> io::Result<T> {
         restore();

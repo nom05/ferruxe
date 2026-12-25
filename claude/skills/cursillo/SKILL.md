@@ -39,7 +39,8 @@ repite, da pistas o cambia de orden si hace falta.
 5. **Si está en zellij, avísale antes de la lección 2:** con las teclas de fábrica de
    zellij, `Ctrl-q` lo cierra entero, con ferruxe y contigo dentro, y `Ctrl-o` y `Alt-i`
    tampoco llegan a ferruxe. Tiene que pulsar `Ctrl-g` para que zellij las deje pasar, y
-   otra vez `Ctrl-g` antes de cambiar de ventana. Recuérdaselo en la 7 y la 8.
+   otra vez `Ctrl-g` antes de cambiar de ventana. Si el zellij lo ha abierto ferruxe, ya
+   empieza así: abajo pone `UNLOCK`. Recuérdaselo en la 7 y la 8.
 
 ## Cada lección
 

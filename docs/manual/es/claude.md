@@ -62,10 +62,12 @@ Lo primero que encuentre de esta lista:
 2. Un panel de zellij, si estás dentro.
 3. Un panel de tmux, si estás dentro.
 4. Una región de GNU screen, si estás dentro.
-5. Una ventana de la terminal que diga `$TERMINAL`.
-6. Si no hay nada de eso, te enseña una orden, ya copiada, para otra terminal.
+5. Si no estás dentro de ninguno, ferruxe abre el primero que tengas instalado, por ese
+   mismo orden, y sigue dentro de él.
+6. Si no tienes ninguno, una ventana de la terminal que diga `$TERMINAL`.
+7. Si no hay nada de eso, te enseña una orden, ya copiada, para otra terminal.
 
-Si usas uno dentro de otro, elige con `multiplexer`:
+Si usas uno dentro de otro, o quieres que se abra uno en concreto, elige con `multiplexer`:
 
 ```toml
 [claude]
@@ -78,6 +80,16 @@ Con `open` lo abres donde quieras. `%s` es lo que hay que ejecutar:
 [claude]
 open = "foot %s"
 ```
+
+Cuando ferruxe se pasa a un multiplexor, la ventana parpadea y sigues donde estabas, con
+tus pestañas, listas, filtros y ficheros marcados, y `u` deshace lo de antes. Ten en cuenta
+que:
+
+- Al salir de ferruxe se cierra también ese multiplexor, y Claude Code con él.
+- Si hay operaciones en marcha, ferruxe te pide que esperes a que acaben.
+- Las imágenes de la vista previa pueden verse peor que fuera.
+- Un zellij abierto así empieza con sus teclas bloqueadas: pulsa `Ctrl-g` para usarlas.
+- Si prefieres una ventana aparte, ponla en `open`.
 
 En screen, al cerrar Claude Code queda la región vacía: `Ctrl-a X` la quita.
 

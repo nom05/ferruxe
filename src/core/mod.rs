@@ -10,6 +10,7 @@ mod files;
 mod finder;
 mod launch;
 pub mod layout;
+mod luggage;
 mod operate;
 mod pane;
 mod source;
@@ -39,6 +40,7 @@ use command::{Origin, Reach};
 pub use files::{Extent, FileList};
 pub use finder::Finder;
 use layout::Layout;
+pub use luggage::Luggage;
 pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, shown};
 use operate::{Change, Operation};
 pub use pane::{Detour, Goal, History, Pane, Pending};
@@ -466,6 +468,12 @@ impl State {
 
     /// Opens the directories given, or what was saved, or `cwd`.
     pub fn start(&mut self, dirs: &[PathBuf], saved: &state::State, cwd: &Path) -> Vec<Effect> {
+        self.restore(dirs, saved, cwd);
+        self.finish();
+        std::mem::take(&mut self.effects)
+    }
+
+    fn restore(&mut self, dirs: &[PathBuf], saved: &state::State, cwd: &Path) {
         for (name, mark) in &saved.marks {
             self.marks.insert(
                 *name,
@@ -505,14 +513,17 @@ impl State {
         }
         self.apply_dotfiles();
         self.find_strays();
-        self.finish();
-        std::mem::take(&mut self.effects)
+    }
+
+    /// Whether a tab outlives this session: one to practise in does not.
+    fn stays(&self, tab: &Tab) -> bool {
+        !tab.panes.iter().any(|p| self.is_practice(p.dir()))
     }
 
     /// What to save for the next session. The directories to practise in are
     /// of this one.
     pub fn snapshot(&self) -> state::State {
-        let stays = |tab: &&Tab| !tab.panes.iter().any(|p| self.is_practice(p.dir()));
+        let stays = |tab: &&Tab| self.stays(tab);
         let left = self.tabs.iter().filter(stays).count();
         let active = self.tabs[..self.tab].iter().filter(stays).count();
         let active = active.min(left.saturating_sub(1));

@@ -28,7 +28,10 @@ pub enum Start {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
     Listening,
-    Launched,
+    /// At the side in one of these, or somewhere else.
+    Launched(Option<Multiplexer>),
+    /// There is no side yet: ferruxe would have to be in this one.
+    Outside(Multiplexer, Start),
     /// There is nowhere to open it: this script does it from any terminal.
     Script(PathBuf),
 }
@@ -44,10 +47,25 @@ pub enum Multiplexer {
 impl Multiplexer {
     /// The first of these is used, if the user does not choose.
     pub const ALL: [(&'static str, Self); 3] = [
-        ("zellij", Self::Zellij),
-        ("tmux", Self::Tmux),
-        ("screen", Self::Screen),
+        (Self::Zellij.name(), Self::Zellij),
+        (Self::Tmux.name(), Self::Tmux),
+        (Self::Screen.name(), Self::Screen),
     ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Zellij => "zellij",
+            Self::Tmux => "tmux",
+            Self::Screen => "screen",
+        }
+    }
+
+    /// Those that this program is inside of.
+    pub fn around() -> Vec<Self> {
+        let is_set = |one: &Self| std::env::var_os(one.variable()).is_some_and(|v| !v.is_empty());
+        let all = Self::ALL.map(|(_, one)| one);
+        all.into_iter().filter(is_set).collect()
+    }
 
     /// What it leaves in the environment of those inside.
     fn variable(self) -> &'static str {
@@ -235,22 +253,29 @@ impl Scene {
         Self {
             open,
             wanted,
-            inside: Multiplexer::ALL
-                .map(|(_, one)| one)
-                .into_iter()
-                .filter(|one| var(one.variable()).is_some())
-                .collect(),
+            inside: Multiplexer::around(),
             terminal: var("TERMINAL"),
         }
     }
 
     /// Where to make room for it, unless `open` says something else.
-    fn multiplexer(&self) -> Option<Multiplexer> {
+    pub fn multiplexer(&self) -> Option<Multiplexer> {
         if self.open.is_some() {
             return None;
         }
         let wanted = self.wanted.filter(|one| self.inside.contains(one));
         wanted.or_else(|| self.inside.first().copied())
+    }
+
+    /// The one to move into, if ferruxe is in none and the user has not said
+    /// where to open it.
+    pub fn to_start(&self, search: &OsStr) -> Option<Multiplexer> {
+        if self.open.is_some() || !self.inside.is_empty() {
+            return None;
+        }
+        let is_there = |one: &Multiplexer| find_program(one.name(), search).is_some();
+        let all = Multiplexer::ALL.map(|(_, one)| one).into_iter();
+        self.wanted.into_iter().chain(all).find(is_there)
     }
 
     /// Whether the whole command is too long for who has to run it.
@@ -306,7 +331,7 @@ fn private(dir: &Path) -> io::Result<()> {
 }
 
 /// Whole or not at all, for whoever may be reading it.
-fn write(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+pub(super) fn write(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     if fs::read(path).is_ok_and(|old| old == content) {
         return Ok(());
     }
@@ -500,6 +525,35 @@ mod tests {
         // `open` says it all.
         let name = used(Some(Tmux), &all, Some("mio %s"));
         assert_eq!(name.as_deref(), Some("[claude] open"));
+    }
+
+    #[test]
+    fn k23_the_one_wanted_or_the_first_installed() {
+        use Multiplexer::{Screen, Tmux, Zellij};
+        let tmp = tempfile::tempdir().unwrap();
+        let search = tmp.path().as_os_str();
+        let to_start = |wanted, inside: &[Multiplexer], open: Option<&str>| {
+            let scene = Scene {
+                open: open.and_then(template),
+                wanted,
+                inside: inside.to_vec(),
+                terminal: Some("foot".into()),
+            };
+            scene.to_start(search)
+        };
+        assert_eq!(to_start(None, &[], None), None);
+        for one in [Screen, Tmux, Zellij] {
+            let path = tmp.path().join(one.name());
+            write(&path, b"", 0o755).unwrap();
+            assert_eq!(to_start(None, &[], None), Some(one));
+            if one == Screen {
+                // What is not installed cannot be had.
+                assert_eq!(to_start(Some(Tmux), &[], None), Some(Screen));
+            }
+        }
+        assert_eq!(to_start(Some(Screen), &[], None), Some(Screen));
+        assert_eq!(to_start(None, &[Screen], None), None);
+        assert_eq!(to_start(Some(Tmux), &[], Some("foot %s")), None);
     }
 
     #[test]

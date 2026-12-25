@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use rustix::io::Errno;
 
+use serde::{Deserialize, Serialize};
+
 use super::meta::Stat;
 use super::sys::Sys;
 use crate::confine::real;
@@ -22,8 +24,9 @@ pub struct Trash {
 }
 
 /// A note of where a trashed file was.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
+    #[serde(with = "crate::config::state::path")]
     pub path: PathBuf,
     pub text: Vec<u8>,
 }

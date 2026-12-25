@@ -14,6 +14,7 @@ pub mod say;
 pub mod server;
 pub mod tools;
 pub mod wire;
+pub mod wrap;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -91,6 +92,8 @@ pub enum Order {
     Run(errand::Errand),
     /// Listen, and maybe open Claude Code.
     Start(open::Start),
+    /// Go on in a multiplexer, and open it there.
+    Move(open::Multiplexer, open::Start),
     /// Nobody can connect any more, and whoever was is out.
     Stop,
     /// The user agrees, and is not asked again.

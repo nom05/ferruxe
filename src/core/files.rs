@@ -6,6 +6,8 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
+
 use super::pane::{Goal, Pending, Repathed};
 use super::{Mode, Source, State};
 use crate::fs::compare::{Comparison, Side};
@@ -18,7 +20,7 @@ use crate::ops::Moved;
 pub const LIMIT: usize = 10_000;
 
 /// How much of what there was is in a list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Extent {
     Whole,
     /// The best of so many, that may be more if the search was not over.
@@ -36,11 +38,11 @@ pub struct FileList {
     pub what: Text,
     pub extent: Extent,
     /// Shared with whoever reads them. They keep their order.
-    members: Arc<Vec<Member>>,
+    pub(super) members: Arc<Vec<Member>>,
     /// They came from a command and nobody has looked at them yet.
-    unread: bool,
+    pub(super) unread: bool,
     /// How many are beyond the limit, as far as the user knows.
-    outside: usize,
+    pub(super) outside: usize,
 }
 
 /// `path` is `dir` or is inside it.

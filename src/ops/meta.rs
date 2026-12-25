@@ -11,9 +11,10 @@ use rustix::fs::{
     fchown, fgetxattr, flistxattr, fsetxattr, futimens, lgetxattr, llistxattr, lsetxattr, statx,
 };
 use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
 
 /// What is compared, shown and preserved of a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stat {
     pub dev: (u32, u32),
     pub mount: u64,

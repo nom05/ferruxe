@@ -7,7 +7,7 @@ mod client;
 mod common;
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,7 +22,21 @@ const FAKE: &str = r#"#!/bin/sh
 { echo "== ${0##*/}"; pwd; for word in "$@"; do printf '%s\n' "$word"; done; } >> "$HOME/calls"
 case "${0##*/}" in
     zellij) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
-    tmux) shift 2; exec "$@" ;;
+    tmux)
+        [ ! -e "$HOME/roto" ] || exit 7
+        if [ "$1" = -L ]; then
+            # Without what comes after the last `;`.
+            shift 5; n=$(($# - 4)); i=0
+            for word in "$@"; do
+                i=$((i + 1)); [ $i -le $n ] || break
+                [ $i -gt 1 ] || set --
+                set -- "$@" "$word"
+            done
+            export TMUX=x,1,0
+        else
+            shift 2
+        fi
+        exec "$@" ;;
     screen) [ "$2" != screen ] || { shift 4; exec "$@"; } ;;
     foot) while [ "$1" != -e ]; do shift; done; shift; exec "$@" ;;
     mio) exec "$@" ;;
@@ -37,7 +51,8 @@ impl Program {
     /// `programs` are those installed, besides the shell and its tools.
     fn new(programs: &[&str], env: &[(&str, &str)], config: &str) -> Self {
         let mut all = vec![
-            ("PATH", "@/un sitio:/usr/bin:/bin"),
+            // Nothing else: this machine may have the real ones.
+            ("PATH", "@/un sitio"),
             ("XDG_RUNTIME_DIR", "@/run"),
         ];
         all.extend(env);
@@ -52,6 +67,11 @@ impl Program {
                 fs::write(&path, FAKE).unwrap();
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
             }
+            // What the tests themselves need to start it.
+            let path = std::env::var_os("PATH").unwrap();
+            let setsid = std::env::split_paths(&path).map(|dir| dir.join("setsid"));
+            let setsid = setsid.into_iter().find(|file| file.exists()).unwrap();
+            symlink(setsid, home.join("un sitio/setsid")).unwrap();
             let limit = home.to_str().unwrap();
             let config = format!("[behavior]\nconfine = \"{limit}\"\n{config}");
             fs::write(home.join("conf/config.toml"), config).unwrap();
@@ -179,7 +199,14 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         ("", &all[2..], "foot", "-a b -e"),
         (open, all, "mio", ""),
     ] {
-        let mut p = Program::new(&programs, env, config);
+        // Out of all of them, it would move into one if it could.
+        let alone = ["claude", "foot"];
+        let there = if name == "foot" {
+            &alone[..]
+        } else {
+            &programs
+        };
+        let mut p = Program::new(there, env, config);
         p.says(":claude curso\r", "Anthropic");
         p.says("s", "abriendo Claude Code");
         let words = p.words();
@@ -320,4 +347,81 @@ fn k18_the_first_time_it_asks() {
     // Not again.
     p.says(":claude off\r", "Claude desconectado");
     p.says(":claude on\r", "Claude puede conectarse");
+}
+
+/// Out of any multiplexer, ferruxe goes on in one with all that it had.
+#[test]
+fn k23_claude_brings_a_multiplexer_if_there_is_none() {
+    let mut p = Program::new(&["claude", "tmux"], &[("TERMINAL", "foot")], "");
+    p.s.keys(":mkdir dentro\r");
+    p.s.wait_for("the directory", |s| s.home.join("d/dentro").exists());
+    p.s.shows("dentro");
+    p.says("ggl:pwd\r", "ntro");
+    p.says(":claude curso\r", "Anthropic");
+    // There is something to undo.
+    p.says("s", "cambia de panel");
+    let words = p.words();
+    assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
+    let calls = p.calls();
+    let started: Vec<&str> = calls.lines().skip(2).take(6).collect();
+    let name = format!("ferruxe-{}", p.s.pid());
+    let exe = env!("CARGO_BIN_EXE_ferruxe");
+    assert_eq!(started, ["-L", &name, "new-session", "-n", "ferruxe", exe]);
+    // The configuration of the command line, wherever it is started from.
+    let config = p.s.home.join("conf/config.toml");
+    assert!(calls.contains(&format!("--config\n{}\n", config.display())));
+    assert!(calls.contains("split-window\n-h\n"), "{calls}");
+    // The same place, and what it left has been taken.
+    // Only the letters that change are drawn.
+    p.says(":pwd\r", "ntro");
+    p.s.keys("hu");
+    p.s.wait_for("undoing", |s| !s.home.join("d/dentro").exists());
+    let left = fs::read_dir(p.claude_dir()).unwrap();
+    let left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
+    assert!(
+        left.iter()
+            .all(|n| !n.to_string_lossy().starts_with("moving")),
+        "{left:?}"
+    );
+    assert_eq!(p.sockets().len(), 1);
+    p.s.keys("ZZ");
+    assert!(p.s.end().success());
+    assert!(p.sockets().is_empty());
+    assert!(p.s.state().contains("/d\""), "{}", p.s.state());
+}
+
+#[test]
+fn k23_if_the_multiplexer_fails_nothing_is_lost() {
+    let mut p = Program::new(&["claude", "tmux"], &[], "");
+    fs::write(p.s.home.join("roto"), "").unwrap();
+    let file = p.s.home.join("d/primero");
+    p.s.keys("dd");
+    p.s.wait_for("the trash", |_| !file.exists());
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "tmux no ha podido abrirse");
+    // The next best thing.
+    p.s.shows("En otra terminal");
+    p.s.keys("qu");
+    p.s.wait_for("the file", |_| file.exists());
+    let calls = p.calls();
+    assert_eq!(calls.matches("== tmux").count(), 1, "{calls}");
+    // It does not insist.
+    p.says(":claude\r", "En otra terminal");
+    assert_eq!(p.calls(), calls);
+}
+
+/// Whoever is choosing a file for another program, or has said where, stays.
+#[test]
+fn k23_some_do_not_move() {
+    let config = "[claude]\nopen = \"mio %s\"\n";
+    let mut p = Program::new(&["claude", "tmux", "mio"], &[], config);
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "abriendo Claude Code");
+    p.words();
+    assert!(!p.calls().contains("== tmux"));
+    // Only listening needs no side.
+    let mut p = Program::new(&["claude", "tmux"], &[], "");
+    p.says(":claude on\r", "Anthropic");
+    p.says("s", "Claude puede conectarse");
+    assert!(p.calls().is_empty());
 }

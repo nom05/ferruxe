@@ -21,8 +21,9 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
-use crate::claude::open::{self as launch, Opened, Scene, Start};
+use crate::claude::open::{self as launch, Multiplexer, Opened, Scene, Start};
 use crate::claude::server::Server;
+use crate::claude::wrap;
 use crate::claude::{News, Order, practice, say};
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
@@ -217,6 +218,10 @@ struct App {
     watcher: Watcher,
     config: ConfigWatch,
     choose_file: Option<PathBuf>,
+    /// The options of the command line, for another like this one.
+    options: Vec<OsString>,
+    /// No multiplexer could be started, or none should be.
+    stays: bool,
     quit: Option<Quit>,
     /// Where copies of the files of archives and lists of names live.
     scratch: Scratch,
@@ -302,7 +307,7 @@ fn at(path: &Path, why: Text) -> Text {
 }
 
 /// How a program ended badly.
-fn ending(status: ExitStatus) -> Text {
+pub(crate) fn ending(status: ExitStatus) -> Text {
     let number = |n: i32| u64::from(n.unsigned_abs());
     match status.signal() {
         Some(signal) => Text::new("exit-signal").with("n", number(signal)),
@@ -315,6 +320,8 @@ enum Quit {
     Save,
     Discard,
     Signal,
+    /// It went on in a multiplexer, and ended there.
+    Moved,
 }
 
 /// The directory of the shell, through links if `$PWD` says so.
@@ -343,7 +350,13 @@ pub fn run(options: Options) -> Result<u8, Text> {
     if let Some(why) = loaded.refusal(&paths) {
         return Err(why);
     }
-    let session = saved::load(&paths.state);
+    // Another ferruxe may have moved in here, with all that it had.
+    let moved = wrap::arrive(&paths.claude_dir());
+    let session = if moved.is_some() {
+        Ok(saved::State::default())
+    } else {
+        saved::load(&paths.state)
+    };
 
     let io_error = |e: io::Error| Text::new("app-terminal").with("why", explain(&e));
     let tty = term::input().map_err(io_error)?;
@@ -378,7 +391,10 @@ pub fn run(options: Options) -> Result<u8, Text> {
     let trash = Trash::from_env(&paths.home);
     state.trash_dir = trash.home().to_path_buf();
     state.claude_dir = paths.claude_dir();
-    let effects = state.start(&dirs, &session, &cwd);
+    let (effects, start) = match moved {
+        Some((luggage, start)) => (state.unpack(luggage, &cwd), Some(start)),
+        None => (state.start(&dirs, &session, &cwd), None),
+    };
 
     term::install_panic_hook();
     // Read once: the thread that draws pictures keeps it.
@@ -412,6 +428,16 @@ pub fn run(options: Options) -> Result<u8, Text> {
         config: config_watch,
         mailbox,
         choose_file: options.choose_file.as_ref().map(in_cwd),
+        options: [
+            ("--config", &options.config),
+            ("--cwd-file", &options.cwd_file),
+        ]
+        .into_iter()
+        .filter_map(|(name, file)| Some([name.into(), in_cwd(file.as_ref()?).into()]))
+        .flatten()
+        .collect(),
+        // Whoever asked for a file waits for this one.
+        stays: options.choose_file.is_some() || wrap::has_moved(),
         quit: None,
         scratch: Scratch::new(),
         comparison: Arc::default(),
@@ -431,6 +457,10 @@ pub fn run(options: Options) -> Result<u8, Text> {
         app.mailbox.send(Message::Notice(Severity::Error, text));
     }
     app.execute(effects);
+    if let Some(start) = start {
+        let effects = app.state.moved(start);
+        app.execute(effects);
+    }
     let quit = app
         .main_loop(&tty, &reader, &messages, &terminate)
         .map_err(io_error)?;
@@ -454,6 +484,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
             let _ = writeln!(io::stderr(), "ferruxe: {}", state.catalog().text(&text));
         }
     }
+    if matches!(quit, Quit::Moved) {
+        return Ok(0);
+    }
     if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
         fs::write(&file, state.last_dir().as_os_str().as_bytes())
             .map_err(|e| at(&file, explain(&e)))?;
@@ -464,7 +497,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
     }
     Ok(match quit {
         Quit::Signal => 128 + SIGTERM as u8,
-        Quit::Save | Quit::Discard => 0,
+        Quit::Save | Quit::Discard | Quit::Moved => 0,
     })
 }
 
@@ -629,6 +662,7 @@ impl App {
                 self.with_server(|server| server.reply(&call, reply));
             }
             Order::Start(start) => self.start_claude(start),
+            Order::Move(one, start) => self.move_into(one, start),
             Order::Stop => {
                 let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
                 let desk = self.desk.clone();
@@ -668,8 +702,37 @@ impl App {
         }
     }
 
+    /// Another ferruxe goes on with all this in a multiplexer, and this one
+    /// waits below. If it cannot be, nothing has been lost.
+    fn move_into(&mut self, one: Multiplexer, start: Start) {
+        let base = self.config.paths.claude_dir();
+        let luggage = self.state.pack();
+        let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
+        let desk = self.desk.clone();
+        let options = std::mem::take(&mut self.options);
+        let moved = self.term.hand_over(|| {
+            // The other will listen instead.
+            desk.close(turn);
+            wrap::run(one, &base, &luggage, start, &options)
+        });
+        self.options = options;
+        match moved {
+            Ok(Ok(())) => self.quit = Some(Quit::Moved),
+            Ok(Err(why)) => {
+                self.notice(Severity::Error, why);
+                self.stays = true;
+                self.start_claude(start);
+            }
+            Err(e) => {
+                let text = Text::new("app-terminal").with("why", explain(&e));
+                self.notice(Severity::Error, text);
+            }
+        }
+    }
+
     fn start_claude(&self, start: Start) {
         let base = self.config.paths.claude_dir();
+        let stays = self.stays;
         let config = &self.state.config;
         let scene = Scene::from_env(config.claude_open.clone(), config.claude_multiplexer);
         let dir = self.state.pane().dir().to_path_buf();
@@ -681,6 +744,12 @@ impl App {
             let claude = launch::find_program("claude", &open::search_path());
             if claude.is_none() && start != Start::Listen {
                 return say(Err("claude-missing".into()));
+            }
+            if start != Start::Listen
+                && !stays
+                && let Some(one) = scene.to_start(&open::search_path())
+            {
+                return say(Ok(Opened::Outside(one, start)));
             }
             let socket = match desk.open(ours, &turn, || listen(dir, mailbox)) {
                 Some(Ok(socket)) => socket,
@@ -705,7 +774,7 @@ impl App {
                 Ok(child) => child,
                 Err(e) => return say(failed(explain(&e))),
             };
-            say(Ok(Opened::Launched));
+            say(Ok(Opened::Launched(scene.multiplexer())));
             // A terminal lasts as long as Claude Code: how it ends then is of
             // no interest.
             if let Ok(status) = child.wait()

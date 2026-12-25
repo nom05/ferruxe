@@ -1201,6 +1201,105 @@ fn k16_the_last_command_is_told_only_where_one_practises() {
     assert!(last.is_null() || last == "L", "{last}");
 }
 
+/// The names in the active pane, and which are marked.
+fn rows(h: &Harness) -> (Vec<String>, Vec<String>) {
+    let pane = h.state.pane();
+    let name = |p: &Path| encode(p.strip_prefix(&h.home).unwrap());
+    let mut marked: Vec<String> = pane.marked.iter().map(|p| name(p)).collect();
+    marked.sort();
+    let all = (0..pane.len()).map(|i| name(&pane.path(i).unwrap()));
+    (all.collect(), marked)
+}
+
+#[test]
+fn k23_another_ferruxe_goes_on_where_this_one_was() {
+    for keys in [
+        "",
+        "5jyy",
+        "SG<cr>kk",
+        "za3j",
+        "=f1<cr>jtjjt",
+        ":filter<space>f1<cr>3j",
+        "/f1<c-q>jjzdtjt",
+        // A list left behind, with its filter.
+        "/f1<c-q>=f11<cr>gf",
+        "M<tab>/f1<c-q>j",
+        "3ddu5jma",
+    ] {
+        let mut h = Harness::twenty();
+        write(&h.home.join("d").join(OsStr::from_bytes(b"f1\xff%")), "");
+        let dir = h.home.join("d");
+        h.changed(&dir);
+        h.keys("Tj").keys(keys);
+        let before = (rows(&h), h.cursor(), h.state.pane().is_list(), h.screen());
+        h.moves();
+        let after = (rows(&h), h.cursor(), h.state.pane().is_list());
+        assert_eq!(
+            (&before.0, &before.1, &before.2),
+            (&after.0, &after.1, &after.2),
+            "{keys}"
+        );
+        // Except for the last notice, it looks the same.
+        let looks = |screen: &str| {
+            let lines: Vec<&str> = screen.lines().collect();
+            lines[..lines.len() - 1].join("\n")
+        };
+        assert_eq!(looks(&before.3), looks(&h.screen()), "{keys}");
+        h.keys("H");
+        assert_eq!(h.dir(), "~/d", "{keys}");
+    }
+}
+
+#[test]
+fn k23_what_was_done_can_be_undone_by_the_other() {
+    let mut h = Harness::twenty();
+    h.keys("3dd:mkdir<space>nuevo<cr>ggcw<c-u>x<cr>");
+    let done = h.names("d");
+    h.moves().keys("u");
+    assert!(!h.names("d").contains(&"x".to_string()), "{}", h.notice());
+    // What was undone can be redone, also after another.
+    h.moves().keys("<c-r>");
+    assert_eq!(h.names("d"), done);
+    h.keys("uuu");
+    assert_eq!(h.names("d").len(), 20);
+    // A list goes on after its files.
+    h.keys("/f1<c-q>2dd").moves();
+    let (left, _) = rows(&h);
+    h.keys("u");
+    assert_eq!(rows(&h).0.len(), left.len() + 2);
+    // And its way back.
+    h.keys("gh").moves().keys("<c-o>");
+    assert!(h.state.pane().is_list(), "{}", h.screen());
+    // Someone changed it meanwhile: as ever, nothing is touched.
+    h.keys("gh").keys("ggcw<c-u>otro<cr>").moves();
+    fs::write(h.home.join("d/otro"), "distinto").unwrap();
+    h.keys("u");
+    assert!(h.names("d").contains(&"otro".to_string()));
+}
+
+#[test]
+fn k23_it_moves_only_if_nothing_is_under_way() {
+    use ferruxe::claude::open::{Multiplexer, Opened, Start};
+    let moves = |s: &mut Side| {
+        let opened = Opened::Outside(Multiplexer::Tmux, Start::Open);
+        let news = Message::Claude(News::Opened(Ok(opened)));
+        let effects = s.h.state.message(news);
+        let moves = |e: &Effect| matches!(e, Effect::Claude(Order::Move(..)));
+        effects.iter().any(moves)
+    };
+    assert!(moves(&mut Side::twenty()));
+    // The user went on with something else.
+    let mut s = Side::twenty();
+    s.h.keys("cwx");
+    assert!(!moves(&mut s));
+    // An operation would be cut short.
+    let mut s = Side::twenty();
+    s.h.hold = true;
+    s.h.keys("yyp");
+    assert!(!moves(&mut s));
+    assert!(s.h.notice().contains(":claude"), "{}", s.h.notice());
+}
+
 mod any_call {
     use super::*;
     use proptest::prelude::*;

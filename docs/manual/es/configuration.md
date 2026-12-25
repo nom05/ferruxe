@@ -208,7 +208,7 @@ icon = "/"
 | Clave de `[claude]` | De fábrica | Qué es |
 | --- | --- | --- |
 | `open` | sin valor | Con qué se abre [Claude Code](claude.md#dónde-se-abre), si no vale lo que ferruxe encuentra |
-| `multiplexer` | sin valor | `"zellij"`, `"tmux"` o `"screen"`: en cuál se abre si estás dentro de varios. Sin ella, el primero por ese orden |
+| `multiplexer` | sin valor | `"zellij"`, `"tmux"` o `"screen"`: en cuál se abre si estás dentro de varios, y cuál abre ferruxe si no estás en ninguno. Sin ella, el primero por ese orden |
 
 `open` gana a `multiplexer`. Es una orden de shell. En ella, `%s` es Claude Code con todas sus opciones, y va suelto,
 una sola vez y sin comillas:

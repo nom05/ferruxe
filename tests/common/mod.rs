@@ -393,6 +393,22 @@ impl Harness {
     }
 
     /// Saves the configuration.
+    /// Another ferruxe goes on from here, as when `:claude` needs it.
+    pub fn moves(&mut self) -> &mut Self {
+        let text = serde_json::to_string(&self.state.pack()).unwrap();
+        let loaded = loaded("", &self.home);
+        let mut state = State::new(loaded, self.home.clone(), self.state.size);
+        state.config = self.state.config.clone();
+        state.users = Users::parse(b"nom05:x:1000:1000::/:/bin/sh", b"nom05:x:1000:");
+        state.trash_dir.clone_from(&self.state.trash_dir);
+        state.claude_dir.clone_from(&self.state.claude_dir);
+        self.state = state;
+        let luggage = serde_json::from_str(&text).unwrap();
+        let effects = self.state.unpack(luggage, &self.home);
+        self.carry_out(effects);
+        self
+    }
+
     pub fn configure(&mut self, text: &str) -> &mut Self {
         let loaded = loaded(text, &self.home);
         self.state.notice = None;

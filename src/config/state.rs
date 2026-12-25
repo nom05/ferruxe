@@ -97,7 +97,7 @@ pub fn decode(text: &str) -> PathBuf {
     PathBuf::from(OsString::from_vec(out))
 }
 
-mod path {
+pub(crate) mod path {
     use super::*;
     use serde::{Deserializer, Serializer};
 

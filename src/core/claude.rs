@@ -13,7 +13,7 @@ use serde_json::{Map, Value, json};
 use super::files::Extent;
 use super::{Effect, Goal, Mode, Pane, Pending, Question, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
-use crate::claude::open::{Opened, Start, by_hand};
+use crate::claude::open::{Multiplexer, Opened, Start, by_hand};
 use crate::claude::request::Request;
 use crate::claude::{Call, News, Order, Reply, VERSION, describe, manual, say};
 use crate::config::View;
@@ -159,7 +159,13 @@ impl State {
             }
             News::Done { id, outcome } => self.errand_done(id, outcome),
             News::Opened(Ok(Opened::Listening)) => self.info("claude-on"),
-            News::Opened(Ok(Opened::Launched)) => self.info("claude-opened"),
+            News::Opened(Ok(Opened::Launched(at))) => self.info(match at {
+                None => "claude-opened",
+                Some(Multiplexer::Zellij) => "claude-opened-zellij",
+                Some(Multiplexer::Tmux) => "claude-opened-tmux",
+                Some(Multiplexer::Screen) => "claude-opened-screen",
+            }),
+            News::Opened(Ok(Opened::Outside(one, start))) => self.needs_to_move(one, start),
             News::Opened(Ok(Opened::Script(path))) => self.show_script(&path),
             News::Opened(Err(why)) => self.error(why),
             News::Asked { call, tool, args } => match Request::parse(&tool, args) {
@@ -190,6 +196,24 @@ impl State {
         } else {
             self.mode = Mode::Confirm(Question::Claude(start));
         }
+    }
+
+    /// There is no side where to open it until ferruxe is in a multiplexer.
+    fn needs_to_move(&mut self, one: Multiplexer, start: Start) {
+        if !self.operations.is_empty() {
+            return self.error("claude-move-busy");
+        }
+        if !matches!(self.mode, Mode::Normal) {
+            // The user is with something else by now.
+            return self.info("nothing-done");
+        }
+        self.effects.push(Effect::Claude(Order::Move(one, start)));
+    }
+
+    /// This is where another ferruxe has moved to open Claude Code.
+    pub fn moved(&mut self, start: Start) -> Vec<Effect> {
+        self.start_claude(start);
+        std::mem::take(&mut self.effects)
     }
 
     pub(super) fn agree_with_claude(&mut self, start: Start) {

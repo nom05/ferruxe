@@ -3,18 +3,23 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use super::explain;
 use super::meta::Stat;
 use super::trash::Info;
+use crate::config::state::path;
 use crate::i18n::Text;
 
 /// Something done to the file system that can be done backwards. The set is
 /// closed: undoing gives steps too, and undoing those is to redo.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Step {
     /// Rename, move, send to the trash or bring back from it.
     Move {
+        #[serde(with = "path")]
         from: PathBuf,
+        #[serde(with = "path")]
         to: PathBuf,
         /// What was at `from`: another file if it came from another disk.
         was: Stat,
@@ -27,15 +32,24 @@ pub enum Step {
     },
     /// Copy, link or new directory. Undone by sending it to the trash.
     Create {
+        #[serde(with = "path")]
         path: PathBuf,
         stat: Stat,
         /// Anything inside with a later date was changed afterwards.
         limit: (i64, u32),
     },
     /// An empty directory removed after moving what it held.
-    RemoveDir { path: PathBuf, stat: Stat },
+    RemoveDir {
+        #[serde(with = "path")]
+        path: PathBuf,
+        stat: Stat,
+    },
     /// The same directory, back.
-    MakeDir { path: PathBuf, stat: Stat },
+    MakeDir {
+        #[serde(with = "path")]
+        path: PathBuf,
+        stat: Stat,
+    },
 }
 
 /// An operation as the user sees it.

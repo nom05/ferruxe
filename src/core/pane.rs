@@ -68,7 +68,7 @@ impl Pending {
 #[derive(Debug, Clone, Default)]
 pub struct History {
     places: Vec<Source>,
-    at: usize,
+    pub(super) at: usize,
 }
 
 impl History {
@@ -78,6 +78,12 @@ impl History {
             at: at.min(places.len().saturating_sub(1)),
             places,
         }
+    }
+
+    /// As it was, with its lists.
+    pub fn restored(places: Vec<Source>, at: usize) -> Self {
+        let at = at.min(places.len().saturating_sub(1));
+        Self { places, at }
     }
 
     pub fn places(&self) -> &[Source] {
@@ -145,13 +151,13 @@ pub type Repathed = HashMap<PathBuf, Option<PathBuf>>;
 
 /// How a list was left, to find it the same on the way back.
 #[derive(Debug, Clone)]
-struct ListView {
-    sort: Sort,
-    filter: Filter,
-    marked: HashSet<PathBuf>,
-    file: Option<PathBuf>,
-    cursor: usize,
-    top: usize,
+pub(super) struct ListView {
+    pub sort: Sort,
+    pub filter: Filter,
+    pub marked: HashSet<PathBuf>,
+    pub file: Option<PathBuf>,
+    pub cursor: usize,
+    pub top: usize,
 }
 
 /// What a list had before a reading that did not find some of it. Another
@@ -185,12 +191,12 @@ pub struct Pane {
     pub last_visual: Option<(PathBuf, PathBuf)>,
     pub history: History,
     /// The file under the cursor in each directory.
-    positions: HashMap<PathBuf, OsString>,
+    pub(super) positions: HashMap<PathBuf, OsString>,
     /// The lists left behind that the history leads to.
-    views: HashMap<u64, ListView>,
+    pub(super) views: HashMap<u64, ListView>,
     lost: Option<Lost>,
     /// The order of directories, while a list is shown.
-    dir_sort: Sort,
+    pub(super) dir_sort: Sort,
     pub pending: Option<Pending>,
     /// The directory changed while it was being read.
     pub stale: bool,
