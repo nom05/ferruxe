@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Abre ferruxe en una carpeta de prueba de /tmp, con su propio HOME: ni tu
-# configuración, ni tu sesión, ni tu papelera. No es una jaula: si sales de esa
-# carpeta, los ficheros son los de verdad.
+# configuración, ni tu sesión, ni tu papelera.
 #
 # Uso: scripts/sandbox.sh [--release] [argumentos de ferruxe]
-# Sin argumentos abre `uno` y `dos`. Al salir pregunta si borra la carpeta.
+# Sin argumentos abre `uno` y `dos`, y ferruxe no sale de la carpeta de prueba:
+# la pone como límite con `confine`. Las órdenes de shell sí pueden salir. Con
+# argumentos no hay límite, y fuera de esa carpeta los ficheros son los de verdad.
+# Al salir pregunta si borra la carpeta.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,16 +42,22 @@ printf '#!/bin/sh\necho hola\n' >"$box/uno/hola.sh"
 chmod +x "$box/uno/hola.sh"
 tar -czf "$box/uno/logs.tar.gz" -C "$box/uno" a b
 
-cat >"$box/.config/ferruxe/config.toml" <<'TOML'
+# La ruta absoluta y sin enlaces, que es la que pide `confine`.
+limit=
+if (($# == 0)); then
+    limit="confine = \"$(readlink -f "$box")\""
+fi
+cat >"$box/.config/ferruxe/config.toml" <<TOML
 [behavior]
 shell = true
+$limit
 
 [commands]
 logs = "!find . -name '*.log' %u"
 TOML
 
 cat <<TEXT
-Carpeta de prueba: $box
+Carpeta de prueba: $box${limit:+ (ferruxe no sale de ella)}
   :logs     lista con todos los .log
   :!orden   activada, para cambiar cosas «desde fuera»: :!mv a/a.log a/z.log
 TEXT

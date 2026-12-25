@@ -543,6 +543,7 @@ pub fn list(path: &Path, sort: Sort) -> io::Result<Listing> {
         entries,
         sort,
         archive: Some(archive),
+        outside: Vec::new(),
     })
 }
 

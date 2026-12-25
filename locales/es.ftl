@@ -209,6 +209,7 @@ ask-delete-many =
        *[other] ¿Borrar { $n } ficheros para siempre? No se puede deshacer
     }
 ask-empty-trash = ¿Vaciar la papelera? Todo lo que hay en { $path } y en la de este disco se borra para siempre. No se puede deshacer
+ask-empty-trash-inside = ¿Vaciar las papeleras que están dentro de { $limit }? Todo lo que hay en ellas se borra para siempre. Las de fuera no se tocan. No se puede deshacer
 ask-same-names = Hay { $n } ficheros con el nombre repetido, como «{ $name }». ¿Numerarlos?
 ask-edit-again = { $why }. ¿Volver a editar la lista?
 ask-quit =
@@ -304,6 +305,10 @@ link-broken = el enlace está roto
 not-openable = no es un fichero normal: no se abre
 not-regular = no es un fichero normal
 no-more-history = no hay más historial
+outside-limit = Fuera del límite, { $limit }. Lo pone confine en la configuración (,c)
+outside-limit-file = { $why }. No se ha tocado nada: { $path }
+outside-limit-moved = El panel pasa al límite, { $limit }: estaba fuera. Lo pone confine en la configuración (,c)
+trash-outside = No hay ninguna papelera dentro del límite, { $limit }: no se ha vaciado nada. Lo pone confine en la configuración (,c)
 no-finder-in-archive = el buscador no entra en los archivos comprimidos
 open-inside-with-enter = dentro de un archivo comprimido, ábrelo con Intro
 measuring = calculando el tamaño de { $path }…
@@ -339,6 +344,12 @@ list-not-files =
         [one] { $n } línea de la salida no lleva a ningún fichero
        *[other] { $n } líneas de la salida no llevan a ningún fichero
     }
+list-outside =
+    { $n ->
+        [one] { $n } fichero descartado: está fuera del límite, { $limit }. Lo pone confine en la configuración (,c)
+       *[other] { $n } ficheros descartados: están fuera del límite, { $limit }. Lo pone confine en la configuración (,c)
+    }
+list-outside-too = { $what }. Además, { $also }
 list-only = eso solo sirve en una lista
 list-shows-hidden = una lista enseña siempre los ocultos
 list-not-a-dir = una lista no es un directorio: no se puede poner nada en ella
@@ -704,6 +715,14 @@ config-a-list = una lista
 config-a-text = un texto
 config-a-boolean = true o false
 config-an-integer = un entero entre { $min } y { $max }
+config-confine = «confine»: { $why }. Tiene que ser la ruta absoluta de un directorio que exista: la escribe «readlink -f directorio»
+config-confine-empty = está vacío
+config-confine-relative = «{ $text }» no es una ruta absoluta
+config-confine-dots = «{ $text }» lleva «..»
+config-confine-type = no es un texto
+config-confine-broken = con este error no se sabe qué límite pone: { $why }
+config-confine-kept = Sigue el límite de antes, { $limit }. { $what }
+config-confine-none = Sigue sin haber límite. { $what }
 
 ## import-vifmrc
 

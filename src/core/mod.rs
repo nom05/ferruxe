@@ -4,6 +4,7 @@
 mod bulk;
 mod command;
 mod compare;
+mod confine;
 mod files;
 mod finder;
 mod launch;
@@ -19,6 +20,7 @@ use std::sync::Arc;
 
 use crate::config::state::{self, PaneState, TabState};
 use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, View};
+use crate::confine::{Limit, Refused};
 use crate::find::{Found, Query};
 use crate::fs::compare::Comparison;
 use crate::fs::{Filter, FsInfo, Kind, Listing, Member, Sort, SortKey, Users};
@@ -38,7 +40,7 @@ pub use finder::Finder;
 use layout::Layout;
 pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, shown};
 use operate::{Change, Operation};
-pub use pane::{Goal, History, Pane, Pending};
+pub use pane::{Detour, Goal, History, Pane, Pending};
 pub use source::Source;
 
 /// Work for the rest of the program.
@@ -48,6 +50,26 @@ pub enum Effect {
         id: u64,
         dir: PathBuf,
         sort: Sort,
+        limit: Option<Limit>,
+    },
+    /// Read what a path that is being typed may go on with.
+    Offer {
+        id: u64,
+        dir: PathBuf,
+        limit: Option<Limit>,
+    },
+    /// Which of these directories are beyond the limit.
+    FindStrays {
+        limit: Limit,
+        dirs: HashSet<PathBuf>,
+    },
+    /// Carry out the other one if what these files lead to is within the
+    /// limit.
+    Admit {
+        id: u64,
+        limit: Limit,
+        paths: Vec<PathBuf>,
+        then: Box<Effect>,
     },
     /// Read the files of a list.
     Gather {
@@ -55,6 +77,7 @@ pub enum Effect {
         origin: PathBuf,
         members: Arc<Vec<Member>>,
         sort: Sort,
+        limit: Option<Limit>,
     },
     /// Whether some new names are free.
     CheckNames {
@@ -124,7 +147,20 @@ pub enum Effect {
 pub enum Message {
     Listed {
         id: u64,
-        result: Result<Arc<Listing>, Text>,
+        result: Result<Arc<Listing>, Refused>,
+    },
+    /// The directories that were asked for and are beyond this limit.
+    Strays {
+        limit: Limit,
+        dirs: HashSet<PathBuf>,
+    },
+    /// Whether an effect can be carried out: what is wrong, if anything.
+    Admitted {
+        id: u64,
+        limit: Limit,
+        paths: Vec<PathBuf>,
+        then: Box<Effect>,
+        wrong: Option<Text>,
     },
     /// What is wrong with the new names, if anything.
     NamesChecked {
@@ -358,6 +394,8 @@ pub struct State {
     checking: Option<(u64, bulk::Edited)>,
     /// The lists that some pane shows or can go back to.
     lists: BTreeMap<u64, FileList>,
+    /// Directories known to be beyond the limit.
+    strays: HashSet<PathBuf>,
     /// The `[[preview]]` rules, shared with each request.
     viewers: Arc<[Rule]>,
 }
@@ -411,6 +449,7 @@ impl State {
             renaming: None,
             checking: None,
             lists: BTreeMap::new(),
+            strays: HashSet::new(),
             viewers: Arc::from([]),
         };
         state.configure(loaded);
@@ -456,6 +495,7 @@ impl State {
             self.tabs.push(tab);
         }
         self.apply_dotfiles();
+        self.find_strays();
         self.finish();
         std::mem::take(&mut self.effects)
     }
@@ -856,6 +896,12 @@ impl State {
     }
 
     fn request(&mut self, tab: usize, pane: usize, mut pending: Pending) {
+        let limit = self.config.confine.clone();
+        let dir = pending.source.dir();
+        if limit.as_ref().is_some_and(|l| l.is_under(dir)) {
+            // No need to ask: there are no links on the way.
+            return self.refused(tab, pane, pending);
+        }
         pending.id = self.fresh_id();
         let pane = &mut self.tabs[tab].panes[pane];
         let sort = pane.sort_for(&pending.source);
@@ -866,11 +912,13 @@ impl State {
                 origin: pending.source.dir().to_path_buf(),
                 members: list.members().clone(),
                 sort,
+                limit,
             },
             None => Effect::List {
                 id: pending.id,
                 dir: pending.source.dir().to_path_buf(),
                 sort,
+                limit,
             },
         });
         pane.pending = Some(pending);
@@ -896,14 +944,27 @@ impl State {
             let pending = Pending::climbing(origin, Goal::Remembered);
             return self.request(self.tab, active, pending);
         }
-        // `ancestors` starts with the directory itself.
-        let chain: Vec<&Path> = dir.ancestors().take(count.saturating_add(1)).collect();
+        // `ancestors` starts with the directory itself. The limit is the last.
+        let limit = self.config.confine.as_ref();
+        let top = dir
+            .ancestors()
+            .position(|d| limit.is_some_and(|l| l.is_itself(d)));
+        let levels = top.unwrap_or(usize::MAX).min(count);
+        let chain: Vec<&Path> = dir.ancestors().take(levels.saturating_add(1)).collect();
         if chain.len() < 2 {
+            if top.is_some() {
+                self.at_the_top();
+            }
             return;
         }
         let target = chain[chain.len() - 1].to_path_buf();
         let goal = Goal::File(chain[chain.len() - 2].to_path_buf());
-        self.navigate(target, goal);
+        let active = self.current_tab().active;
+        let pending = Pending {
+            detour: Detour::Lower,
+            ..Pending::new(target, goal)
+        };
+        self.request(self.tab, active, pending);
     }
 
     fn open_current(&mut self) {
@@ -926,27 +987,36 @@ impl State {
             return;
         }
         match kind {
-            Some(Kind::File) if pane.is_archive() => self.effects.push(Effect::Extract {
+            Some(Kind::File) if pane.is_archive() => self.open(Effect::Extract {
                 path,
                 then: Then::Open,
             }),
-            Some(Kind::File | Kind::Unknown) => self.effects.push(Effect::Open(path)),
+            Some(Kind::File | Kind::Unknown) => self.open(Effect::Open(path)),
             None => self.warn("link-broken"),
             Some(_) => self.warn("not-openable"),
         }
     }
 
     fn history(&mut self, steps: usize, back: bool) {
-        match self.pane().history.peek(steps, back) {
+        self.history_of(self.tab, self.current_tab().active, steps, back);
+    }
+
+    fn history_of(&mut self, tab: usize, pane: usize, steps: usize, back: bool) {
+        let history = &self.tabs[tab].panes[pane].history;
+        let inside = |place: &Source| !self.strays.contains(place.dir());
+        match history.peek_among(steps, back, inside) {
             Some((at, place)) => {
-                let active = self.current_tab().active;
                 let pending = Pending {
                     history: Some(at),
+                    detour: Detour::History { steps, back },
                     ..Pending::new(place, Goal::Remembered)
                 };
-                self.request(self.tab, active, pending);
+                self.request(tab, pane, pending);
             }
-            None => self.warn("no-more-history"),
+            None => match history.peek(1, back).and(self.config.confine.as_ref()) {
+                Some(limit) => self.warn(limit.refusal()),
+                None => self.warn("no-more-history"),
+            },
         }
     }
 
@@ -1103,9 +1173,9 @@ impl State {
                             Command::ViewFile => Then::View,
                             _ => Then::Edit,
                         };
-                        self.effects.push(Effect::Extract { path, then });
+                        self.open(Effect::Extract { path, then });
                     } else if kind == Some(Kind::File) {
-                        self.effects.push(match command {
+                        self.open(match command {
                             Command::ViewFile => Effect::Page(path),
                             _ => Effect::Edit(path),
                         });
@@ -1297,6 +1367,14 @@ impl State {
                     self.listed(id, result);
                 }
             }
+            Message::Strays { limit, dirs } => self.strays_found(&limit, dirs),
+            Message::Admitted {
+                id,
+                limit,
+                paths,
+                then,
+                wrong,
+            } => self.admitted(id, &limit, paths, *then, wrong),
             Message::NamesChecked { id, wrong } => self.names_checked(id, wrong),
             Message::Output {
                 title,
@@ -1390,8 +1468,17 @@ impl State {
         let changed_view = loaded.config.view != self.config.view;
         // Saving the file for something else does not undo `za`.
         let changed_dotfiles = loaded.config.dotfiles != self.config.dotfiles;
+        let before = self.config.confine.take();
         self.lang = loaded.lang;
         self.config = loaded.config;
+        let wrong = loaded.diagnostics.iter().find(|d| d.fatal);
+        if wrong.is_some() || loaded.unread {
+            // Whoever set a limit counts on it.
+            self.config.confine.clone_from(&before);
+        }
+        if self.config.confine != before && !self.tabs.is_empty() {
+            self.limit_changed();
+        }
         self.theme = loaded.theme;
         self.parser
             .set_keymaps(self.config.normal.clone(), self.config.visual.clone());
@@ -1411,9 +1498,17 @@ impl State {
         if changed_dotfiles {
             self.apply_dotfiles();
         }
-        if let Some(first) = loaded.diagnostics.first() {
+        if let Some(first) = wrong.or(loaded.diagnostics.first()) {
             let more = loaded.diagnostics.len() - 1;
             let mut text = self.describe(first);
+            if first.fatal {
+                text = match &self.config.confine {
+                    Some(limit) => Text::new("config-confine-kept")
+                        .with("what", text)
+                        .with("limit", limit.shown()),
+                    None => Text::new("config-confine-none").with("what", text),
+                };
+            }
             if more > 0 {
                 text = Text::new("and-more").with("what", text).with("n", more);
             }
@@ -1442,7 +1537,7 @@ impl State {
         self.request(tab, pane, Pending::climbing(place, Goal::Refresh));
     }
 
-    fn listed(&mut self, id: u64, result: Result<Arc<Listing>, Text>) {
+    fn listed(&mut self, id: u64, result: Result<Arc<Listing>, Refused>) {
         let matches = |p: &Pane| p.pending.as_ref().is_some_and(|w| w.id == id);
         for t in 0..self.tabs.len() {
             for p in 0..2 {
@@ -1457,6 +1552,7 @@ impl State {
                                 entries: Vec::new(),
                                 sort: Sort::default(),
                                 archive: None,
+                                outside: Vec::new(),
                             })
                         }));
                     }
@@ -1482,6 +1578,8 @@ impl State {
                         let dir = pending.source.dir().to_path_buf();
                         pane.accept(listing, pending);
                         pane.sort = sort;
+                        self.strays.remove(&dir);
+                        let pane = &mut self.tabs[t].panes[p];
                         let here = |p: &mut PathBuf| p.parent() == Some(dir.as_path());
                         if let Some(path) = self.mark_on_arrival.take_if(here)
                             && pane.position(&path).is_some()
@@ -1508,7 +1606,8 @@ impl State {
                             self.refresh(t, p);
                         }
                     }
-                    Err(e) => self.list_failed(t, p, pending, e),
+                    Err(Refused::Outside) => self.refused(t, p, pending),
+                    Err(Refused::Failed(e)) => self.list_failed(t, p, pending, e),
                 }
                 return;
             }
@@ -1525,18 +1624,25 @@ impl State {
             return;
         }
         let dir = pending.source.dir().to_path_buf();
-        if let Some(parent) = dir.parent().map(Path::to_path_buf) {
+        let limit = self.config.confine.as_ref();
+        let top = limit.is_some_and(|l| l.is_itself(&dir));
+        if let Some(parent) = dir.parent().filter(|_| !top).map(Path::to_path_buf) {
             self.request(tab, pane, Pending::climbing(parent, Goal::File(dir)));
         } else {
-            // Not even `/` can be read: show it empty.
-            let listing = Listing {
-                dir,
-                entries: Vec::new(),
-                sort: self.tabs[tab].panes[pane].sort,
-                archive: None,
-            };
-            self.tabs[tab].panes[pane].accept(Arc::new(listing), pending);
+            // Not even `/`, or the limit, can be read.
+            self.show_empty(tab, pane, pending);
         }
+    }
+
+    fn show_empty(&mut self, tab: usize, pane: usize, pending: Pending) {
+        let listing = Listing {
+            dir: pending.source.dir().to_path_buf(),
+            entries: Vec::new(),
+            sort: self.tabs[tab].panes[pane].sort,
+            archive: None,
+            outside: Vec::new(),
+        };
+        self.tabs[tab].panes[pane].accept(Arc::new(listing), pending);
     }
 
     // --- After every change ----------------------------------------------
@@ -1557,7 +1663,8 @@ impl State {
     }
 
     fn request_parent(&mut self, tab: usize, pane: usize) {
-        let Some(dir) = self.tabs[tab].panes[pane].above().map(Path::to_path_buf) else {
+        let pane_shown = &self.tabs[tab].panes[pane];
+        let Some(dir) = self.above(pane_shown).map(Path::to_path_buf) else {
             return;
         };
         let id = self.fresh_id();
@@ -1566,6 +1673,7 @@ impl State {
             id,
             dir,
             sort: Sort::default(),
+            limit: self.config.confine.clone(),
         });
     }
 
@@ -1606,7 +1714,7 @@ impl State {
         if layout.parent.is_some() {
             let active = self.current_tab().active;
             let pane = &self.tabs[tab].panes[active];
-            if let Some(dir) = pane.above().filter(|_| pane.listing.is_some()) {
+            if let Some(dir) = self.above(pane).filter(|_| pane.listing.is_some()) {
                 watch.push(dir.to_path_buf());
                 let have = pane.parent.as_ref().is_some_and(|l| l.dir == dir);
                 let asked = pane.parent_pending.as_ref().is_some_and(|(_, d)| d == dir);

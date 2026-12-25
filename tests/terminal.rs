@@ -659,3 +659,134 @@ fn comparing_runs_in_its_own_thread() {
     s.keys("qZQ");
     assert!(s.end().success());
 }
+
+/// `d` and another directory, with the limit in `d` and whatever else.
+fn confined(dir: &Path, more: &str) {
+    two_files(dir);
+    let top = dir.parent().unwrap();
+    fs::create_dir(top.join("fuera")).unwrap();
+    fs::write(top.join("fuera/ajeno"), "ajeno").unwrap();
+    configure(dir, &format!("[behavior]\nconfine = {dir:?}\n{more}"));
+}
+
+#[test]
+fn t10_the_program_opens_in_the_limit() {
+    // As arguments.
+    let mut s = Session::ferruxe(&["../fuera", "sub"], |dir| confined(dir, ""));
+    s.shows("segundo");
+    s.shows("El panel pasa al límite");
+    s.keys(":cd ../fuera\r");
+    s.shows("Fuera del límite");
+    s.keys("ZQ");
+    assert!(s.end().success());
+    assert!(!s.output().contains("ajeno"));
+    // The current directory, that is above, and then the session.
+    let ferruxe = env!("CARGO_BIN_EXE_ferruxe");
+    let mut s = Session::start(
+        Path::new("/bin/sh"),
+        &[
+            "-c",
+            &format!(
+                "cd ../fuera && {ferruxe} && cat ../.local/state/ferruxe/state.toml && \
+                 printf '[behavior]\\n' > ../.config/ferruxe/config.toml && {ferruxe} && \
+                 echo confine = \\\"$HOME/d\\\" >> ../.config/ferruxe/config.toml && \
+                 {ferruxe} --cwd-file ../cwd",
+            ),
+        ],
+        |dir| confined(dir, ""),
+    );
+    s.shows("segundo");
+    s.keys("ZZ");
+    // Without the limit it can go out, and that is what is saved.
+    s.wait_for("the second time", |s| {
+        s.output().matches("\x1b[?1049h").count() == 2 && s.is_raw()
+    });
+    s.keys(":cd ../fuera\r");
+    s.shows("ajeno");
+    s.keys("ZZ");
+    s.wait_for("the third time", |s| {
+        s.output().matches("\x1b[?1049h").count() == 3 && s.is_raw()
+    });
+    s.wait_for("the limit", |s| {
+        s.output().matches("El panel pasa al límite").count() >= 2
+    });
+    s.keys("ZZ");
+    assert!(s.end().success());
+    let cwd = fs::read(s.home.join("cwd")).unwrap();
+    assert_eq!(OsStr::from_bytes(&cwd), s.home.join("d").as_os_str());
+}
+
+#[test]
+fn t11_a_wrong_limit_does_not_open_the_program() {
+    for value in [
+        "\"~\"",
+        "\"~/\"",
+        "\"$HOME\"",
+        "\"x\"",
+        "\"./x\"",
+        "\"/usr/..\"",
+        "\"\"",
+        "\"/etc/passwd\"",
+        "\"/no/existe\"",
+        "7",
+        "\"/sin cerrar",
+    ] {
+        let mut s = Session::ferruxe(&[], |dir| {
+            two_files(dir);
+            configure(dir, &format!("\n[behavior]\nconfine = {value}\n"));
+        });
+        assert_eq!(s.end().code(), Some(1), "{value}: {}", s.output());
+        s.shows("readlink -f");
+        let output = s.output();
+        assert!(!output.contains("\x1b[?1049h"), "{value}: {output}");
+        let place = format!(
+            "{}:3: ",
+            s.home.join(".config/ferruxe/config.toml").display()
+        );
+        assert!(output.contains(&place), "{value}: {output}");
+        assert!(!s.is_raw());
+    }
+}
+
+#[test]
+fn t11_the_limit_works_without_a_home() {
+    let ferruxe = env!("CARGO_BIN_EXE_ferruxe");
+    let command = format!("unset HOME; exec {ferruxe} --config ../.config/ferruxe/config.toml");
+    let mut s = Session::start(Path::new("/bin/sh"), &["-c", &command], |dir| {
+        confined(dir, "");
+    });
+    s.shows("segundo");
+    s.keys("h");
+    s.shows("Fuera del límite");
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn t11_the_limit_is_set_and_removed_by_saving_the_file() {
+    let mut s = Session::ferruxe(&["../fuera"], |dir| {
+        confined(dir, "");
+        configure(dir, "");
+    });
+    s.shows("ajeno");
+    // The watch is set from another thread.
+    std::thread::sleep(Duration::from_millis(300));
+    let file = s.home.join(".config/ferruxe/config.toml");
+    let with = format!("[behavior]\nconfine = {:?}\n", s.home.join("d"));
+    fs::write(&file, &with).unwrap();
+    s.shows("El panel pasa al límite");
+    s.shows("segundo");
+    // A wrong one leaves the one that there was.
+    fs::write(&file, "[behavior]\nconfine = \"~/fuera\"\n").unwrap();
+    s.shows("Sigue el límite de antes");
+    s.output.lock().unwrap().clear();
+    s.keys(":cd ../fuera\r");
+    s.shows("Fuera del límite");
+    fs::write(&file, "").unwrap();
+    s.shows("recargada");
+    s.output.lock().unwrap().clear();
+    s.keys(":cd ../fuera\r");
+    s.shows("ajeno");
+    s.keys("ZQ");
+    assert!(s.end().success());
+}

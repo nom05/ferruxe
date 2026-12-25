@@ -24,6 +24,20 @@ Set [`archives = false`](archives.md#opening-them-with-another-program).
 The message says why. It is explained in
 [Dangerous names](command-line.md#dangerous-names).
 
+## It does not let me go up
+
+The message says “Outside the limit” and which one it is. It is set by `confine` in your
+configuration: `,c` opens it, even if it is outside. Change the folder or delete the line,
+and save. It is explained in
+[Staying in one folder](configuration.md#staying-in-one-folder).
+
+## It does not start because of `confine`
+
+The value is not the absolute path of a folder that exists. ferruxe does not open without
+the limit that you asked for: the message gives the file, the line and the reason. Copy
+there what `readlink -f` writes for your folder, or delete the line. It also happens if
+another error in the file prevents reading `confine`: fix that error first.
+
 ## `<c-i>` changes pane
 
 The terminal sends the same for Ctrl-i and for Tab. Use `:forward`.

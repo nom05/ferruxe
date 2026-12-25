@@ -19,6 +19,19 @@ pub enum Goal {
     Refresh,
 }
 
+/// Where to go instead of a place that turns out to be beyond the limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detour {
+    None,
+    /// One directory less up: the file that the cursor would go to.
+    Lower,
+    /// The next one in the history that is inside.
+    History {
+        steps: usize,
+        back: bool,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
     pub id: u64,
@@ -28,6 +41,7 @@ pub struct Pending {
     pub history: Option<usize>,
     /// If the directory is gone, try the ones above.
     pub climb: bool,
+    pub detour: Detour,
 }
 
 impl Pending {
@@ -38,6 +52,7 @@ impl Pending {
             goal,
             history: None,
             climb: false,
+            detour: Detour::None,
         }
     }
 
@@ -100,14 +115,27 @@ impl History {
     /// The place `steps` away, stopping at either end. `None` when there is
     /// nowhere to go.
     pub fn peek(&self, steps: usize, back: bool) -> Option<(usize, Source)> {
-        let to = if back {
-            self.at.saturating_sub(steps)
+        self.peek_among(steps, back, |_| true)
+    }
+
+    /// The same, as if the places that do not count were not there.
+    pub fn peek_among(
+        &self,
+        steps: usize,
+        back: bool,
+        counts: impl Fn(&Source) -> bool,
+    ) -> Option<(usize, Source)> {
+        let ahead: Vec<usize> = if back {
+            (0..self.at).rev().collect()
         } else {
-            self.at
-                .saturating_add(steps)
-                .min(self.places.len().saturating_sub(1))
+            (self.at + 1..self.places.len()).collect()
         };
-        (to != self.at).then(|| (to, self.places[to].clone()))
+        let to = ahead
+            .into_iter()
+            .filter(|&i| counts(&self.places[i]))
+            .take(steps)
+            .last()?;
+        Some((to, self.places[to].clone()))
     }
 }
 

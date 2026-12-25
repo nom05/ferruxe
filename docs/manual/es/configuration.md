@@ -45,12 +45,46 @@ dotfiles = true
 | `timeoutlen` | `500` | Milisegundos de espera si una orden puede seguir |
 | `editor` | sin valor | El editor. Sin ella, `$VISUAL`, `$EDITOR` o `vi` |
 | `shell` | `false` | Si se pueden teclear [órdenes de shell](command-line.md#órdenes-de-shell) y abrir una |
+| `confine` | sin valor | La carpeta de la que [no se sale](#no-salir-de-una-carpeta) |
 
 ```toml
 [behavior]
 editor = "nvim"
 timeoutlen = 300
 ```
+
+### No salir de una carpeta
+
+Con `confine`, ferruxe no sale de una carpeta, el **límite**: ni para entrar, ni para
+copiar, mover, renombrar, crear o borrar. Sirve contra despistes y para hacer pruebas.
+**No es una medida de seguridad:** no frena a quien quiera saltárselo.
+
+Solo vale la **ruta absoluta** de una carpeta que exista, sin `~`, variables ni `..`.
+Es una protección, y conviene saber exactamente qué carpeta se ha puesto: `~` depende
+de `HOME`, que cambia con `sudo`. En tu terminal, `readlink -f` escribe la ruta que hay
+que copiar, con los enlaces ya seguidos:
+
+```sh
+readlink -f ~/Documentos
+```
+
+Si escribe `/home/ana/Documentos`, la línea es `confine = "/home/ana/Documentos"`, en
+`[behavior]`. Se aplica al guardar y no hay `:set confine`. Con un valor incorrecto,
+ferruxe [no arranca](troubleshooting.md#no-arranca-por-confine).
+
+- **Moverse:** en el límite, `h` avisa y no se mueve. Los paneles que estaban fuera pasan
+  al límite, y las pestañas se guardan ya cambiadas. Las marcas de fuera se conservan.
+- **Operar:** si un solo fichero, o el destino, está fuera, no se toca ninguno.
+- **Enlaces:** cuenta adónde llevan de verdad. Uno que lleva fuera se puede cortar, copiar
+  y renombrar como enlace, pero no entrar en él ni abrirlo.
+- **Papelera:** `d`, `p` y `u` funcionan aunque esté fuera. `:trash empty` solo vacía las
+  que están dentro.
+
+No se limita lo que hacen otros programas: `:!`, `s`, `,t`, tus órdenes, las reglas de
+apertura y de vista previa, y el editor una vez abierto. Tampoco los ficheros propios de
+ferruxe, como la configuración (`,c`), ni la vista previa de un enlace, que solo lee.
+
+Con `sudo` se puede leer otro `config.toml`, el de `root`, sin ese límite.
 
 ## Marcas
 

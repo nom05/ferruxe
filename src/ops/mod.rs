@@ -12,6 +12,7 @@ mod rename;
 mod sys;
 mod trash;
 mod unpack;
+mod within;
 
 pub use control::{Answer, Choice, Conflict, Control, Progress};
 pub use device::{Device, device};

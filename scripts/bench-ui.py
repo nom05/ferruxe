@@ -2,7 +2,9 @@
 """Mide R-04 (abrir 100 000 entradas), R-05 (teclas durante una copia),
 R-06 (arranque) y V-24 (lista de 10 000 rutas) en un pseudoterminal.
 
-Uso: scripts/bench-ui.py [ejecutable]
+Uso: scripts/bench-ui.py [--confine] [ejecutable]
+Con --confine, todo se mide con `confine` en el directorio temporal, salvo la copia
+de 2 GB: su origen está en /dev/shm y el límite que tiene dentro los dos es `/` (T-14).
 Trabaja en un directorio temporal dentro de target/, que borra al acabar. Para
 R-05 usa además otro en /dev/shm, con 2 GB.
 """
@@ -21,6 +23,15 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIRST = b"!!primera"
+CONFINE = "--confine" in sys.argv
+ARGS = [a for a in sys.argv[1:] if a != "--confine"]
+
+
+def configure(home, base, text=""):
+    os.makedirs(f"{home}/.config/ferruxe", exist_ok=True)
+    limit = f'[behavior]\nconfine = "{base}"\n' if CONFINE else ""
+    with open(f"{home}/.config/ferruxe/config.toml", "w") as f:
+        f.write(limit + text)
 
 
 class Program:
@@ -76,13 +87,15 @@ def report(name, times):
 
 
 def main():
-    exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{ROOT}/target/release/ferruxe")
+    exe = os.path.abspath(ARGS[0] if ARGS else f"{ROOT}/target/release/ferruxe")
     os.makedirs(f"{ROOT}/target", exist_ok=True)
     base = tempfile.mkdtemp(prefix="bench-ui-", dir=f"{ROOT}/target")
     try:
         home, small, big = f"{base}/home", f"{base}/small", f"{base}/up/big"
         for d in (home, small, big):
             os.makedirs(d)
+        if CONFINE:
+            configure(home, base)
         for name in ("!!primera", "b", "c"):
             open(f"{small}/{name}", "w").close()
         open(f"{big}/{FIRST.decode()}", "w").close()
@@ -125,9 +138,7 @@ def main():
 def long_list(exe, base):
     """V-24: 10 000 ficheros de 1000 directorios, que escribe una orden."""
     home, top = f"{base}/home-lista", f"{base}/lista"
-    os.makedirs(f"{home}/.config/ferruxe")
-    with open(f"{home}/.config/ferruxe/config.toml", "w") as f:
-        f.write(f'[commands]\nlista = "!cat {base}/rutas %u"\n')
+    configure(home, base, f'[commands]\nlista = "!cat {base}/rutas %u"\n')
     # La primera no se ve hasta que la lista está abierta.
     paths = [f"d{i % 1000}/fichero-{i}.txt" for i in range(9_999)]
     paths.insert(0, f"d0/{FIRST.decode()}")
@@ -166,6 +177,8 @@ def during_copies(exe, base, home):
     rounds = [t for _ in range(4) for t in keys_while(exe, home, small)]
     report("R-05 tecla mientras se copian 50 000 de 4 KB", rounds)
     memory = tempfile.mkdtemp(prefix="ferruxe-bench-", dir="/dev/shm")
+    if CONFINE:
+        configure(home, "/")
     try:
         with open(f"{memory}/grande", "wb") as f:
             block = os.urandom(1 << 20)

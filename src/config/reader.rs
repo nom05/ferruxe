@@ -53,7 +53,20 @@ impl<'a> Reader<'a> {
             file: self.file.clone(),
             line: Some(line + 1),
             message: message.into(),
+            fatal: false,
         });
+    }
+
+    /// The same, for what cannot be left at its default.
+    pub fn fatal(&mut self, span: Range<usize>, message: impl Into<Text>) {
+        self.error(span, message);
+        if let Some(last) = self.diagnostics.last_mut() {
+            last.fatal = true;
+        }
+    }
+
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
     }
 
     /// The pairs of a table in the order of the file.
@@ -143,6 +156,12 @@ impl<'a> Reader<'a> {
                 .with("name", key.get_ref().as_ref())
                 .with("valid", valid.join(", ")),
         );
+        // Whoever sets a limit counts on it, wherever it is written.
+        if key.get_ref() == "confine"
+            && let Some(last) = self.diagnostics.last_mut()
+        {
+            last.fatal = true;
+        }
     }
 
     fn wrong_type(&mut self, key: &Key, value: &Value, expected: impl Into<Text>) {

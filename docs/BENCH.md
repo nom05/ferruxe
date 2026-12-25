@@ -45,6 +45,40 @@ con todos marcados, ocupa el hilo de la interfaz 5,6 ms de mediana y 6,6 como mu
 la lista se había leído antes del aviso, 6,5 y 7,8 (60 cambios de cada, con una prueba
 suelta que no está en el repositorio).
 
+### Con `confine` (T-14, `scripts/bench-ui.py --confine`, mismo día)
+
+Una pasada de cada, seguidas y con el mismo ejecutable. Sin `confine`:
+
+```
+R-06 arranque, primer fotograma                      mediana    1.88 ms   p99    5.70 ms   n=40
+R-06 arranque, lista visible                         mediana    1.95 ms   p99    5.89 ms   n=40
+R-04 abrir 100 000 entradas                          mediana   48.91 ms   p99   55.82 ms   n=15
+Tecla j/k con 100 000 entradas                       mediana    0.47 ms   p99    0.94 ms   n=200
+V-24 abrir una lista de 10 000 rutas                 mediana   31.58 ms   p99   33.97 ms   n=15
+V-24 tecla j/k en esa lista                          mediana    0.55 ms   p99    1.61 ms   n=200
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.20 ms   p99    1.11 ms   n=85
+R-05 tecla mientras se copian 2 GB                   mediana    0.22 ms   p99    1.84 ms   n=208
+```
+
+Con `confine`:
+
+```
+R-06 arranque, primer fotograma                      mediana    4.03 ms   p99    5.61 ms   n=40
+R-06 arranque, lista visible                         mediana    4.20 ms   p99    5.80 ms   n=40
+R-04 abrir 100 000 entradas                          mediana   41.88 ms   p99   62.58 ms   n=15
+Tecla j/k con 100 000 entradas                       mediana    0.43 ms   p99    0.86 ms   n=200
+V-24 abrir una lista de 10 000 rutas                 mediana   43.76 ms   p99   47.72 ms   n=15
+V-24 tecla j/k en esa lista                          mediana    0.43 ms   p99    0.72 ms   n=200
+R-05 tecla mientras se copian 50 000 de 4 KB         mediana    0.17 ms   p99    0.40 ms   n=179
+R-05 tecla mientras se copian 2 GB                   mediana    0.26 ms   p99    2.12 ms   n=178
+```
+
+R-04, R-05, R-06 y V-24 siguen dentro de su meta. Donde más se nota es al abrir la lista
+de 10 000 rutas, unos 12 ms más: hay que mirar dónde está de verdad cada uno de sus 1000
+directorios. El arranque sale 2 ms más lento, pero queda en los 4 ms que daban las
+medidas de arriba sin `confine`: con una pasada no se sabe cuánto es del límite. En la
+copia de 2 GB el límite es `/`, el único que tiene dentro el disco y `/dev/shm`.
+
 ## Interfaz (2026-12-22, `scripts/bench-ui.py`, caché caliente)
 
 Tiempo desde que se lanza el programa o se escribe la tecla hasta que el texto

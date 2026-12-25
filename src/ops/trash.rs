@@ -9,6 +9,7 @@ use rustix::io::Errno;
 
 use super::meta::Stat;
 use super::sys::Sys;
+use crate::confine::real;
 
 /// The trash of freedesktop.org: one for the user, and one at the top of
 /// each other file system.
@@ -76,6 +77,40 @@ impl Trash {
                 || (dir.file_name() == Some(OsStr::new(&self.uid.to_string()))
                     && dir.parent().and_then(Path::file_name) == Some(OsStr::new(".Trash")))
         })
+    }
+
+    /// Whether a directory without links on its way is where some trash keeps
+    /// its files. The text of a path is not enough here: anyone can make a
+    /// directory with the name of a trash.
+    pub fn keeps(&self, dir: &Path) -> bool {
+        if real(&self.home.join("files")).is_ok_and(|files| dir.starts_with(files)) {
+            return true;
+        }
+        dir.ancestors()
+            .filter(|files| files.file_name() == Some(OsStr::new("files")))
+            .filter_map(Path::parent)
+            .any(|trash| self.tops_a_disk(trash))
+    }
+
+    /// Whether it is one of those that `place` uses in other file systems.
+    fn tops_a_disk(&self, trash: &Path) -> bool {
+        let (Some(name), Some(parent)) = (trash.file_name(), trash.parent()) else {
+            return false;
+        };
+        let top = if *name == *format!(".Trash-{}", self.uid) {
+            parent
+        } else if *name == *self.uid.to_string()
+            && parent.file_name() == Some(OsStr::new(".Trash"))
+            && let Some(top) = parent.parent()
+        {
+            top
+        } else {
+            return false;
+        };
+        let disk = |dir: &Path| Stat::of(dir).ok().map(|s| (s.dev, s.mount));
+        Stat::of(trash).is_ok_and(|s| s.is_dir() && s.uid == self.uid)
+            && (self.ceiling.as_deref() == Some(top)
+                || top.parent().is_none_or(|above| disk(above) != disk(top)))
     }
 
     /// The trashes that a `:trash empty` in `near` would empty: the one of

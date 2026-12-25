@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::panic::catch_unwind;
+use std::panic::{UnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -23,9 +23,13 @@ use signal_hook::low_level::{emulate_default_handler, pipe};
 
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
+use crate::confine::Refused;
 use crate::core::{Effect, JobOrder, Message, Purpose, Run, Severity, State, Then};
 use crate::find;
-use crate::fs::{Change, Users, Watcher, archive, compare, directory_size, fs_info, gather, list};
+use crate::fs::{
+    Change, Listing, Users, Watcher, archive, compare, directory_size, fs_info, gather_within,
+    list_within, offered,
+};
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
 use crate::input::{Key, KeyCode};
@@ -255,6 +259,14 @@ pub fn run(options: Options) -> Result<u8, Text> {
     let in_cwd = |p: &PathBuf| absolute(p, &cwd);
     let paths = Paths::from_env(options.config.as_ref().map(in_cwd));
     let loaded = config::load(&paths);
+    if let Some(wrong) = loaded.diagnostics.iter().find(|d| d.fatal) {
+        // Whoever sets a limit counts on it: nothing opens without it.
+        let line = wrong.line.map(|l| format!(":{l}")).unwrap_or_default();
+        let place = format!("{}{line}", wrong.file.to_string_lossy());
+        return Err(Text::new("error-at")
+            .with("path", place)
+            .with("why", wrong.message.clone()));
+    }
     let session = saved::load(&paths.state);
 
     let io_error = |e: io::Error| Text::new("app-terminal").with("why", explain(&e));
@@ -507,24 +519,58 @@ impl App {
         }
     }
 
+    /// Reads what a pane or a completion waits for.
+    fn read(
+        &self,
+        id: u64,
+        work: impl FnOnce() -> Result<Listing, Refused> + UnwindSafe + Send + 'static,
+    ) {
+        self.mailbox.spawn("list", move |mailbox| {
+            let result = catch_unwind(work)
+                .unwrap_or_else(|_| Err(Refused::Failed("error-internal".into())))
+                .map(Arc::new);
+            mailbox.send(Message::Listed { id, result });
+        });
+    }
+
     fn execute_one(&mut self, effect: Effect) {
         match effect {
-            Effect::List { id, dir, sort } => self.mailbox.spawn("list", move |mailbox| {
-                let result = catch_unwind(|| list(&dir, sort))
-                    .map_err(|_| Text::new("error-internal"))
-                    .and_then(|r| r.map(Arc::new).map_err(|e| explain(&e)));
-                mailbox.send(Message::Listed { id, result });
+            Effect::List {
+                id,
+                dir,
+                sort,
+                limit,
+            } => self.read(id, move || list_within(&dir, sort, limit.as_ref())),
+            Effect::Offer { id, dir, limit } => {
+                self.read(id, move || offered(&dir, limit.as_ref()));
+            }
+            Effect::FindStrays { limit, dirs } => self.mailbox.spawn("strays", move |mailbox| {
+                let dirs = limit.strays(dirs);
+                mailbox.send(Message::Strays { limit, dirs });
+            }),
+            Effect::Admit {
+                id,
+                limit,
+                paths,
+                then,
+            } => self.mailbox.spawn("admit", move |mailbox| {
+                let wrong = limit.objects_to(&paths);
+                mailbox.send(Message::Admitted {
+                    id,
+                    limit,
+                    paths,
+                    then,
+                    wrong,
+                });
             }),
             Effect::Gather {
                 id,
                 origin,
                 members,
                 sort,
-            } => self.mailbox.spawn("list", move |mailbox| {
-                let result = catch_unwind(|| gather(&origin, &members, sort))
-                    .map_err(|_| Text::new("error-internal"))
-                    .map(Arc::new);
-                mailbox.send(Message::Listed { id, result });
+                limit,
+            } => self.read(id, move || {
+                gather_within(&origin, &members, sort, limit.as_ref())
             }),
             Effect::CheckNames { id, pairs } => self.mailbox.spawn("names", move |mailbox| {
                 let wrong = check_names(&pairs);

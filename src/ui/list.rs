@@ -269,7 +269,7 @@ fn note(buffer: &mut Buffer, inner: Rect, text: &str, cx: &Context) {
 /// the one that a list was made from.
 pub fn parent(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let pane = cx.state.pane();
-    let Some(dir) = pane.above() else {
+    let Some(dir) = cx.state.above(pane) else {
         framed(buffer, area, "", false, cx);
         return;
     };

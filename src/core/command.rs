@@ -10,6 +10,7 @@ use super::files::{Extent, LIMIT};
 use super::operate::{After, first_renamed};
 use super::{Effect, Goal, Mark, Mode, Question, Source, State, UNNAMED};
 use crate::config::View;
+use crate::confine::Refused;
 use crate::fs::{Filter, Listing, Member, Sort, SortKey};
 use crate::i18n::Text;
 use crate::input::ex::{self, Address, COMMANDS, Range, Statement};
@@ -369,11 +370,8 @@ impl State {
         if let Mode::Command(mode) = &mut self.mode {
             mode.listing = Some((id, partial));
         }
-        self.effects.push(Effect::List {
-            id,
-            dir,
-            sort: Sort::default(),
-        });
+        let limit = self.config.confine.clone();
+        self.effects.push(Effect::Offer { id, dir, limit });
     }
 
     fn offer(&mut self, head: String, choices: Vec<(String, String)>) {
@@ -398,7 +396,7 @@ impl State {
     pub(super) fn completed(
         &mut self,
         id: u64,
-        result: &Result<std::sync::Arc<Listing>, Text>,
+        result: &Result<std::sync::Arc<Listing>, Refused>,
     ) -> bool {
         let Mode::Command(mode) = &mut self.mode else {
             return false;
@@ -486,7 +484,9 @@ impl State {
                 return;
             }
             if !self.script.is_empty() {
-                self.script_job = self.operations.keys().copied().find(|id| *id > before);
+                let operation = self.operations.keys().copied().find(|id| *id > before);
+                // Or a file that is looked at before it is opened.
+                self.script_job = operation.or(self.awaited.filter(|id| *id > before));
             }
         }
     }
@@ -1107,7 +1107,7 @@ impl State {
                 } else {
                     words.iter().map(|w| self.path_of(Path::new(w))).collect()
                 };
-                self.effects.push(Effect::EditAll(paths));
+                self.open(Effect::EditAll(paths));
             }
             "file" if self.pane().is_archive() => {
                 return Err("open-inside-with-enter".into());
@@ -1308,9 +1308,10 @@ impl State {
     }
 
     /// The trash is gone: what the registers had there is too.
-    pub(super) fn forget_trashed(&mut self) {
+    /// Except what is in a trash that was spared.
+    pub(super) fn forget_trashed(&mut self, spared: &[PathBuf]) {
         for held in self.registers.values_mut() {
-            held.retain(|h| !h.trashed);
+            held.retain(|h| !h.trashed || spared.iter().any(|t| h.path.starts_with(t)));
         }
         self.registers
             .retain(|name, held| *name == UNNAMED || !held.is_empty());

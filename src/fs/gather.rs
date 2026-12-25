@@ -8,6 +8,7 @@ use std::sync::Arc;
 use super::compare::Side;
 use super::list::{Entry, Listing, entry, workers};
 use super::sort::Sort;
+use crate::confine::{Judge, Limit, Refused};
 
 /// A path that a list remembers, whether there is a file or not.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +49,24 @@ fn read(members: &[&Member]) -> Vec<Entry> {
 
 /// Those that exist, once each. Blocks: call it from a worker.
 pub fn gather(origin: &Path, members: &[Member], sort: Sort) -> Listing {
+    read_all(origin, members, sort, None)
+}
+
+/// The same without those beyond the limit, that are told apart. The error is
+/// that the directory it was made from is.
+pub fn gather_within(
+    origin: &Path,
+    members: &[Member],
+    sort: Sort,
+    limit: Option<&Limit>,
+) -> Result<Listing, Refused> {
+    if let Some(limit) = limit {
+        limit.admits(origin)?;
+    }
+    Ok(read_all(origin, members, sort, limit))
+}
+
+fn read_all(origin: &Path, members: &[Member], sort: Sort, limit: Option<&Limit>) -> Listing {
     // A path may be remembered twice: by a file that was taken away and by
     // another that got its name.
     let here: HashSet<&OsStr> = members
@@ -56,11 +75,22 @@ pub fn gather(origin: &Path, members: &[Member], sort: Sort) -> Listing {
         .map(|m| m.path.as_os_str())
         .collect();
     let mut seen: HashSet<&OsStr> = HashSet::with_capacity(members.len());
-    let wanted: Vec<&Member> = members
+    let mut wanted: Vec<&Member> = members
         .iter()
         .filter(|m| m.away.is_none() || !here.contains(m.path.as_os_str()))
         .filter(|m| seen.insert(m.path.as_os_str()))
         .collect();
+    let mut outside = Vec::new();
+    if let Some(mut judge) = limit.map(Judge::new) {
+        wanted.retain(|m| {
+            let inside = judge.has(&m.path);
+            if inside == Ok(false) {
+                outside.push(m.path.clone());
+            }
+            // Where nobody can look there is no file to show.
+            inside == Ok(true)
+        });
+    }
     let size = wanted.len().div_ceil(workers(wanted.len())).max(1);
     let mut entries: Vec<Entry> = std::thread::scope(|scope| {
         let mut chunks = wanted.chunks(size);
@@ -80,5 +110,6 @@ pub fn gather(origin: &Path, members: &[Member], sort: Sort) -> Listing {
         entries,
         sort,
         archive: None,
+        outside,
     }
 }

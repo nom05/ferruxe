@@ -45,12 +45,46 @@ dotfiles = true
 | `timeoutlen` | `500` | Milliseconds to wait if a command can go on |
 | `editor` | not set | The editor. Without it, `$VISUAL`, `$EDITOR` or `vi` |
 | `shell` | `false` | Whether [shell commands](command-line.md#shell-commands) can be typed and a shell opened |
+| `confine` | not set | The folder that ferruxe [does not leave](#staying-in-one-folder) |
 
 ```toml
 [behavior]
 editor = "nvim"
 timeoutlen = 300
 ```
+
+### Staying in one folder
+
+With `confine`, ferruxe does not leave a folder, the **limit**: not to enter, and not to
+copy, move, rename, create or delete. It is there against slips and for trying things out.
+**It is not a security measure:** it does not stop anyone who wants to get around it.
+
+Only the **absolute path** of a folder that exists is valid, without `~`, variables or
+`..`. It is a protection, and it is worth knowing exactly which folder was set: `~`
+depends on `HOME`, which changes with `sudo`. In your terminal, `readlink -f` writes the
+path to copy, with its links already followed:
+
+```sh
+readlink -f ~/Documents
+```
+
+If it writes `/home/ana/Documents`, the line is `confine = "/home/ana/Documents"`, in
+`[behavior]`. It applies when you save, and there is no `:set confine`. With a wrong
+value, ferruxe [does not start](troubleshooting.md#it-does-not-start-because-of-confine).
+
+- **Moving:** at the limit, `h` warns and does not move. Panes that were outside go to the
+  limit, and the tabs are saved that way. Marks that lead outside are kept.
+- **Operating:** if a single file, or the destination, is outside, none is touched.
+- **Links:** what counts is where they really lead. One that leads out can be cut, copied
+  and renamed as a link, but not entered or opened.
+- **Trash:** `d`, `p` and `u` work even if it is outside. `:trash empty` only empties the
+  ones inside.
+
+What other programs do is not limited: `:!`, `s`, `,t`, your commands, the opening and
+preview rules, and the editor once it is open. Nor are the files of ferruxe itself, such
+as the configuration (`,c`), or the preview of a link, which only reads.
+
+With `sudo` another `config.toml` may be read, that of `root`, without that limit.
 
 ## Marks
 

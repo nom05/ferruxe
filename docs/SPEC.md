@@ -87,10 +87,10 @@ La lista incorpora los atajos personales del usuario. `[n]` indica que acepta co
 | Teclas | Acción |
 | --- | --- |
 | `[n]j` `[n]k`, flechas | Bajar, subir |
-| `[n]h` | Subir n directorios |
+| `[n]h` | Subir n directorios, como mucho hasta `/` o hasta el límite de `confine` (sección 9) |
 | `gh` | Subir un nivel; en una lista, salir a su carpeta de origen (sección 14) |
 | `gf` `[n]zd` | Solo en listas: ir a la carpeta real del fichero; quitar entradas sin tocar los ficheros (sección 14) |
-| `l`, `Enter` | Entrar en el directorio o abrir el fichero. En un enlace a directorio, entra conservando la ruta del enlace |
+| `l`, `Enter` | Entrar en el directorio o abrir el fichero. En un enlace a directorio, entra conservando la ruta del enlace, salvo que lleve fuera de `confine` |
 | `gg` `G`, `[n]gg` `[n]G` | Principio, final, posición n |
 | `Ctrl-d` | Media página abajo |
 | `Ctrl-f` `Ctrl-b` | Página abajo, arriba |
@@ -99,7 +99,7 @@ La lista incorpora los atajos personales del usuario. `[n]` indica que acepta co
 | `[n];` | Repetir `f`/`F`. `,` lo repite en sentido contrario, tras `timeoutlen`, porque también es prefijo |
 | `[n]n` `[n]N` | Siguiente o anterior coincidencia de `:search` |
 | `m{a-zA-Z}` `'{a-zA-Z}` | Poner marca, ir a la marca |
-| `Ctrl-o`, `Ctrl-i` | Atrás y adelante en el historial de directorios y listas |
+| `Ctrl-o`, `Ctrl-i` | Atrás y adelante en el historial de directorios y listas, sin los que queden fuera de `confine` |
 | `d{mov}` `[n]dd` | Cortar: a la papelera y al registro |
 | `y{mov}` `[n]yy` | Copiar al registro |
 | `D{mov}` `[n]DD` | Borrar para siempre, con confirmación |
@@ -268,7 +268,7 @@ Opciones: sobrescribir, saltar, renombrar, mantener el más reciente, fusionar (
 - Si no se puede crear la papelera en un montaje, **no borres**: pregunta entre borrar para siempre y cancelar.
 - Se deshacen, hasta 100 pasos, copiar, mover, renombrar, crear y enviar a la papelera. Deshacer una copia envía lo copiado a la papelera.
 - Antes de deshacer, comprueba que el estado sigue siendo el esperado. Si algo ha cambiado, avisa y no toques nada.
-- `D` y `:trash empty` no se deshacen, y su confirmación lo dice.
+- `D` y `:trash empty` no se deshacen, y su confirmación lo dice. Con `confine`, `:trash empty` solo vacía las papeleras de dentro del límite (sección 9).
 
 ### Criterios de aceptación
 
@@ -364,7 +364,7 @@ Los textos nuevos van en los cuatro catálogos y el manual en los dos idiomas (L
 
 ## 9. Configuración
 
-`$XDG_CONFIG_HOME/ferruxe/config.toml`. Todo tiene valor por defecto: sin fichero, ferruxe funciona completo. Un error muestra fichero, línea y motivo, y se arranca con lo demás. Los cambios se aplican al guardar.
+`$XDG_CONFIG_HOME/ferruxe/config.toml`. Todo tiene valor por defecto: sin fichero, ferruxe funciona completo. Un error muestra fichero, línea y motivo, y se arranca con lo demás, salvo con un `confine` incorrecto (más abajo). Los cambios se aplican al guardar.
 
 ```toml
 [ui]
@@ -405,13 +405,77 @@ match = ["*.pdf", "application/pdf"]
 run = "pdftotext -nopgbrk %c -"
 ```
 
-`shell` solo se activa en este fichero: con `false`, lo que se teclea nunca llega a un shell como código (sección 8).
+`shell` solo se activa en este fichero: con `false`, lo que se teclea nunca llega a un shell como código (sección 8). `confine` tampoco tiene `:set`, y se explica más abajo.
 
 El estado (pestañas, historiales, registros, marcas puestas con `m`) se guarda aparte, en `$XDG_STATE_HOME/ferruxe/`, con escritura atómica. Dos instancias abiertas no pueden corromperlo.
 
 Opciones de arranque: `ferruxe [dir] [dir2]`, `--config`, `--cwd-file <fichero>` (escribe al salir el directorio final, para que el shell pueda seguirlo), `--choose-file <fichero>` y `--version`.
 
 El comando corto `fe` es una función de shell que llama a `ferruxe` con `--cwd-file` y, al salir, cambia al directorio final. Documéntala para bash, zsh y fish. No instales un segundo binario `fe`: el compilador del lenguaje Fe usa ese nombre, y como función cada cual puede renombrarla.
+
+### No salir de una carpeta
+
+```toml
+[behavior]
+confine = "/home/ana"      # ruta absoluta; sin valor de fábrica: se puede llegar hasta /
+```
+
+Con `confine`, nada de lo que hace ferruxe por su cuenta sale de esa carpeta, que aquí se llama **límite**. Protege de despistes y sirve para hacer pruebas. **No es una medida de seguridad**: no frena a quien quiera saltársela, y el manual lo dice.
+
+**El valor**
+
+- **Solo una ruta absoluta**, escrita entera, de una carpeta que existe. Así quien la pone sabe exactamente cuál es. No se admiten `~`, variables, rutas relativas ni `..`, aunque `[marks]` sí admita `~`: `~` depende de `HOME`, que cambia con `sudo` y puede faltar, y entonces ferruxe usa `/`, que no limita nada. Quien tenga una ruta relativa o con `~` la convierte antes en su terminal: `readlink -f ~/Documentos` escribe la que hay que poner. ferruxe no la convierte por su cuenta.
+- Se aplica al guardar el fichero, sin reiniciar.
+- **Un valor incorrecto no se deja pasar.** Al arrancar, ferruxe no se abre: escribe en la terminal el fichero, la línea, el motivo y cómo obtener la ruta absoluta (`readlink -f`), y sale con error. Es la única excepción a arrancar con lo demás, porque quien pone un límite cuenta con él. Al recargar, se conserva el límite anterior, o ninguno si no lo había, y el error lo dice.
+- Solo se cambia en `config.toml`. No existe `:set confine`: una orden tecleada por error no lo quita. `,c` abre la configuración aunque esté fuera del límite.
+
+**Qué está dentro**
+
+- Cuenta la ruta **real**, siguiendo los enlaces simbólicos, tanto la del límite como la de lo que se toca. Se compara por componentes: `/home/ana2` no está dentro de `/home/ana`.
+- Un enlace que está dentro y lleva fuera se ve, y se puede cortar, copiar y renombrar **como enlace**. No se puede entrar por él, ni abrir, ver con el paginador o editar su destino, ni cambiarle los permisos o la fecha, porque eso actúa sobre el destino.
+
+**Moverse**
+
+- En el límite, `h` avisa y no se mueve. `3h` sube hasta el límite y se queda en él, como ahora en `/`. En la vista Miller, la columna izquierda queda vacía.
+- `:cd`, `:sync`, `:tabnew`, las marcas, `gf`, `Alt-i` y `Enter` sobre una carpeta avisan y no se mueven. No se ejecuta el resto de una línea: en `:cd / | delete`, `delete` no llega a actuar.
+- `Ctrl-o` y `Ctrl-i` se saltan los sitios que quedan fuera.
+- Al arrancar, y al poner o cambiar el límite, un panel que esté fuera pasa a la carpeta límite, y se avisa. Vale también para lo que se pide en la línea de arranque.
+- Si desaparece la carpeta en la que estás, se sube como mucho hasta el límite. Si desaparece el propio límite, el panel se enseña vacío.
+- En una lista no entran los ficheros de fuera. Se avisa de cuántos se han descartado.
+- El autocompletado de rutas no ofrece las de fuera.
+
+**Operar**
+
+- Una operación se rechaza **entera**, antes de tocar nada, si alguno de sus ficheros o su destino está fuera. Vale para todas: pegar, mover, enlazar, renombrar, crear, borrar, permisos, fecha, `F5`, `F6`, `:copy`, `:move`, deshacer y rehacer.
+- Lo rechazado sigue en su registro o en la lista de deshacer.
+- **La papelera es la excepción.** `dd` manda ahí los ficheros, y `p` y `u` los traen, aunque la papelera esté fuera. Entrar en ella no se puede si está fuera.
+- `:trash empty` solo vacía las papeleras que están dentro del límite, porque no se puede deshacer y las otras guardan cosas de fuera. Si no hay ninguna, no hace nada y lo explica.
+- Una operación que ya estaba en marcha o en la cola conserva el límite que había cuando se pidió.
+
+**Lo que no se limita**
+
+- Lo que hacen otros programas: `:!`, `s`, `,t`, las órdenes de `[commands]` que usan el shell, las reglas de apertura y de vista previa, y el editor una vez abierto. Arrancan en una carpeta de dentro.
+- Los ficheros propios de ferruxe: configuración, temas, estado, temporales y los de `--cwd-file` y `--choose-file`.
+- La vista previa de un enlace que lleva fuera: solo lee.
+
+Cada rechazo dice cuál es el límite, con la ruta entera y sin abreviar con `~`, y qué opción lo pone: «Fuera del límite, `/home/ana`. Lo pone `confine` en la configuración (`,c`)».
+
+| Id | Criterio |
+| --- | --- |
+| T-01 | Sin `confine` nada cambia: pasan todas las pruebas de antes y no cambia ninguna captura |
+| T-02 | En el límite, `h` avisa y el panel no se mueve. `9h` desde más abajo se queda en el límite. La columna izquierda sale vacía |
+| T-03 | `:cd`, `:sync`, `:tabnew`, una marca, `gf` y `Alt-i` hacia fuera avisan y no se mueven. `:cd / \| delete` no borra nada |
+| T-04 | `Ctrl-o` y `Ctrl-i` se saltan los sitios de fuera y llegan a los de dentro que hay detrás |
+| T-05 | Un enlace a una carpeta de fuera no se abre con `l`. `dd`, `yy` y `cw` actúan sobre el enlace, y su destino no cambia. `:chmod` y `:touch` sobre él se rechazan |
+| T-06 | Con un límite que es un enlace, o que se llega a él por uno, funciona todo lo de dentro. `/x/ana2` queda fuera de `/x/ana` |
+| T-07 | `p`, `P`, `al`, `rl`, `F5`, `F6`, `:copy`, `:move`, `:rename`, `:mkdir` y `:touch` con algo de fuera, también con `..` y a través de un enlace, no cambian el disco y dicen por qué. Con cinco ficheros y uno de ellos fuera, no se toca ninguno |
+| T-08 | Con la papelera fuera del límite, `3dd`, `p`, `u` y `Ctrl-r` funcionan. `:trash empty` no la vacía |
+| T-09 | Deshacer algo hecho fuera antes de poner el límite se rechaza, y se puede deshacer cuando se quita |
+| T-10 | La sesión, los argumentos de arranque y el directorio actual que están fuera abren la carpeta límite, con aviso. Si se borra la carpeta mostrada, no se sube más allá |
+| T-11 | Se aplica al guardar, en los dos sentidos. `~`, `~/`, `$HOME`, `x`, `./x`, `/x/..`, vacío, un fichero, una carpeta que no existe y un valor que no es texto son errores con fichero y línea: al arrancar, ferruxe sale con error sin abrirse; al recargar, se conserva el límite anterior. También sin `HOME`. `:set confine` no existe |
+| T-12 | `%u` con rutas de dentro y de fuera abre una lista solo con las de dentro y dice cuántas ha descartado |
+| T-13 | Prueba de propiedades: tras una secuencia al azar de movimientos y operaciones, con enlaces hacia fuera, ningún panel está fuera del límite y ningún fichero de fuera, salvo los de la papelera, ha cambiado |
+| T-14 | Medido: con `confine`, R-04, R-05, R-06 y V-24 siguen dentro de su meta |
 
 ## 10. Importador de vifmrc
 

@@ -481,7 +481,9 @@ fn plan(request: &Request) -> Plan {
     let made;
     let items = match request {
         Request::Transfer(items) => items,
-        Request::Checked { request, .. } => return plan(request),
+        Request::Checked { request, .. } | Request::Confined { request, .. } => {
+            return plan(request);
+        }
         Request::Into { files, dest, mode } => {
             made = files
                 .iter()

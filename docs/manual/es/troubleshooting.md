@@ -24,6 +24,19 @@ Pon [`archives = false`](archives.md#abrirlos-con-otro-programa).
 El aviso dice por qué. Se explica en
 [Nombres peligrosos](command-line.md#nombres-peligrosos).
 
+## No me deja subir
+
+El aviso dice «Fuera del límite» y cuál es. Lo pone `confine` en tu configuración:
+`,c` la abre, aunque esté fuera. Cambia la carpeta o borra la línea, y guarda. Se explica
+en [No salir de una carpeta](configuration.md#no-salir-de-una-carpeta).
+
+## No arranca por `confine`
+
+El valor no es la ruta absoluta de una carpeta que exista. ferruxe no se abre sin el
+límite que has pedido: el mensaje da el fichero, la línea y el motivo. Copia ahí lo que
+escriba `readlink -f` con tu carpeta, o borra la línea. También pasa si otro error del
+fichero no deja leer `confine`: corrige antes ese error.
+
 ## `<c-i>` cambia de panel
 
 La terminal envía lo mismo para Ctrl-i y para el tabulador. Usa `:forward`.

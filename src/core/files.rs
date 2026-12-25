@@ -39,6 +39,8 @@ pub struct FileList {
     members: Arc<Vec<Member>>,
     /// They came from a command and nobody has looked at them yet.
     unread: bool,
+    /// How many are beyond the limit, as far as the user knows.
+    outside: usize,
 }
 
 /// `path` is `dir` or is inside it.
@@ -170,6 +172,7 @@ impl State {
             extent,
             members: Arc::new(members),
             unread,
+            outside: 0,
         };
         self.lists.insert(id, list);
         let place = Source::List { id, origin };
@@ -198,14 +201,29 @@ impl State {
         listing: Arc<Listing>,
         stale: bool,
     ) -> Option<Arc<Listing>> {
+        let limit = self.config.confine.as_ref();
         let list = self.lists.get_mut(&id)?;
+        let known = std::mem::replace(&mut list.outside, listing.outside.len());
+        // Of those that the user has not been told about.
+        let outside = limit
+            .filter(|_| listing.outside.len() > known)
+            .map(|limit| {
+                Text::new("list-outside")
+                    .with("n", listing.outside.len())
+                    .with("limit", limit.shown())
+            });
         if !std::mem::take(&mut list.unread) {
-            return Some(if stale {
+            let listing = if stale {
                 without_strangers(listing, &list.members)
             } else {
                 listing
-            });
+            };
+            if let Some(text) = outside {
+                self.warn(text);
+            }
+            return Some(listing);
         }
+        let beyond: HashSet<&PathBuf> = listing.outside.iter().collect();
         let what = list.what.clone();
         let there: HashSet<PathBuf> = listing.entries.iter().filter_map(path_of).collect();
         let lines = list.members.len();
@@ -214,16 +232,28 @@ impl State {
         let mut found = 0;
         members.retain(|m| {
             let real = there.contains(&m.path);
-            found += usize::from(real);
+            found += usize::from(real || beyond.contains(&m.path));
             real && seen.insert(m.path.clone())
         });
         if there.is_empty() {
             self.lists.remove(&id);
-            self.warn(Text::new("list-no-files").with("what", what));
+            self.warn(match outside {
+                Some(text) => text,
+                None => Text::new("list-no-files").with("what", what),
+            });
             return None;
         }
-        if found < lines {
-            self.warn(Text::new("list-not-files").with("n", lines - found));
+        // They are out of the list, and not only of what it shows.
+        list.outside = 0;
+        let not_files = Text::new("list-not-files").with("n", lines - found);
+        match outside {
+            Some(text) if found < lines => {
+                let both = Text::new("list-outside-too");
+                self.warn(both.with("what", text).with("also", not_files));
+            }
+            Some(text) => self.warn(text),
+            None if found < lines => self.warn(not_files),
+            None => {}
         }
         Some(listing)
     }
@@ -416,6 +446,7 @@ mod tests {
             extent: Extent::Whole,
             members: Arc::new(members),
             unread: false,
+            outside: 0,
         }
     }
 

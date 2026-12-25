@@ -548,6 +548,14 @@ impl State {
                 request: Box::new(request),
             }
         };
+        // The one that there is now: a job in the queue keeps it.
+        let request = match self.config.confine.clone() {
+            Some(limit) => Request::Confined {
+                limit,
+                request: Box::new(request),
+            },
+            None => request,
+        };
         let id = self.fresh_id();
         self.operations.insert(
             id,
@@ -652,7 +660,9 @@ impl State {
                 self.record(journal);
             }
             After::Record | After::Forget => {}
-            After::Emptied => self.forget_trashed(),
+            // The limit left it as it was.
+            After::Emptied if report.refused => {}
+            After::Emptied => self.forget_trashed(&report.spared),
             // What could not be undone is still there to be undone.
             After::Undo(old) if !changed => self.done.push(old),
             After::Redo(old) if !changed => self.undone.push(old),
@@ -900,9 +910,12 @@ impl State {
                 }
                 _ => Text::new("ask-delete-many").with("n", paths.len()),
             },
-            Question::EmptyTrash { .. } => {
-                Text::new("ask-empty-trash").with("path", self.display_path(&self.trash_dir))
-            }
+            Question::EmptyTrash { .. } => match &self.config.confine {
+                Some(limit) => Text::new("ask-empty-trash-inside").with("limit", limit.shown()),
+                None => {
+                    Text::new("ask-empty-trash").with("path", self.display_path(&self.trash_dir))
+                }
+            },
             Question::SameNames { n, name, .. } => {
                 let name = crate::text::display_name(name);
                 let name = crate::text::truncate_name(&name, room);
@@ -1088,9 +1101,7 @@ impl State {
         let typed = Some(c.to_ascii_lowercase());
         let catalog = self.catalog();
         if typed == catalog.key(COMPARE) {
-            self.effects
-                .push(Effect::Compare(conflict.to, conflict.from));
-            return;
+            return self.compare_conflict(conflict);
         }
         let chosen = CHOICES.iter().find(|(_, id)| catalog.key(id) == typed);
         let Some(&(choice, _)) = chosen else { return };

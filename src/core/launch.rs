@@ -10,7 +10,7 @@ impl State {
     /// For `gb` and `:file`, on the file under the cursor.
     pub(super) fn ask_programs(&mut self, purpose: Purpose) {
         match self.pane().current_path() {
-            Some(path) => self.effects.push(Effect::Programs { path, purpose }),
+            Some(path) => self.open(Effect::Programs { path, purpose }),
             None => self.warn("no-file"),
         }
     }

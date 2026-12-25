@@ -10,8 +10,8 @@ mod sort;
 mod watch;
 
 pub use filter::Filter;
-pub use gather::{Member, gather};
+pub use gather::{Member, gather, gather_within};
 pub use info::{FsInfo, Mount, Users, directory_size, fs_info, mount_of};
-pub use list::{Entry, Kind, Link, Listing, entry, list};
+pub use list::{Entry, Kind, Link, Listing, entry, list, list_within, offered};
 pub use sort::{Sort, SortKey, natural_cmp};
 pub use watch::{Change, Watcher};

@@ -396,3 +396,31 @@ Lo que la sección 14 de la especificación no dice.
   movido, con el cursor.
 - **Si otro fichero toma el nombre de uno marcado** de la lista, la marca no pasa a él.
   Si el que llega no estaba en la lista (guardar con un temporal), todo queda igual.
+
+## Fase 7c: no salir de una carpeta
+
+Lo que la sección 9 de la especificación no dice.
+
+- **Quién decide:** los hilos que leen el disco y el motor, con la ruta real. `core`
+  solo contesta por el texto cuando la carpeta está justo encima de la ruta real del
+  límite, donde no puede haber enlaces.
+- **Un `confine` que no se puede leer** cuenta como incorrecto: si un error de sintaxis
+  del fichero lo tapa, o está escrito fuera de `[behavior]`, ferruxe no arranca. Si es
+  el fichero entero lo que no se puede leer, al recargar se conserva el límite; al
+  arrancar se abre como siempre, porque no se sabe que hubiera uno.
+- **Abrir, ver, editar y `:file`** esperan a que un hilo mire adónde lleva el
+  fichero. Sin `confine` no hay ese paso.
+- **Un sitio que no se puede comprobar** (sin permiso para leer su carpeta, por ejemplo)
+  no se toca: el aviso da el error del sistema y no «fuera del límite».
+- **Qué es una papelera**, para traer ficheros de fuera: la de `HOME` y las de la raíz de
+  otros discos, por su ruta real. Que un registro diga «esto está en la papelera» no
+  basta, porque `state.toml` se puede editar.
+- **`:trash empty` pregunta** antes de saber si hay papeleras dentro; si no hay, lo
+  dice después y no borra nada. Los registros conservan lo que sigue en las de fuera.
+- **`3h`** sube como mucho hasta el límite, y el cursor queda en la carpeta de la que se
+  viene.
+- **Un enlace** en una ruta que se completa con Tab no se ofrece si lleva fuera.
+- **`,o` hacia fuera** no mueve el otro panel, pero sí pasa el foco a él, como con una
+  carpeta que no se puede leer.
+- **Los paneles que pasan al límite** se guardan así al salir: quitar `confine` no los
+  devuelve a donde estaban. Las marcas y los registros de fuera sí se conservan.

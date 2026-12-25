@@ -209,6 +209,7 @@ ask-delete-many =
        *[other] Supprimer { $n } fichiers définitivement ? C'est irréversible
     }
 ask-empty-trash = Vider la corbeille ? Tout ce que contiennent { $path } et la corbeille de ce disque est supprimé définitivement. C'est irréversible
+ask-empty-trash-inside = Vider les corbeilles qui sont dans { $limit } ? Tout leur contenu est supprimé définitivement. Celles du dehors ne sont pas touchées. C'est irréversible
 ask-same-names = { $n } fichiers portent le même nom, comme « { $name } ». Les numéroter ?
 ask-edit-again = { $why }. Modifier de nouveau la liste ?
 ask-quit =
@@ -304,6 +305,10 @@ link-broken = le lien est rompu
 not-openable = ce n'est pas un fichier ordinaire : il n'est pas ouvert
 not-regular = ce n'est pas un fichier ordinaire
 no-more-history = fin de l'historique
+outside-limit = Hors de la limite, { $limit }. Elle est fixée par confine dans la configuration (,c)
+outside-limit-file = { $why }. Rien n'a été modifié : { $path }
+outside-limit-moved = Le panneau passe à la limite, { $limit } : il était dehors. Elle est fixée par confine dans la configuration (,c)
+trash-outside = Il n'y a aucune corbeille dans la limite, { $limit } : rien n'a été vidé. Elle est fixée par confine dans la configuration (,c)
 no-finder-in-archive = la recherche n'entre pas dans les archives
 open-inside-with-enter = dans une archive, ouvrez-le avec Entrée
 measuring = calcul de la taille de { $path }…
@@ -339,6 +344,12 @@ list-not-files =
         [one] { $n } ligne de la sortie ne mène à aucun fichier
        *[other] { $n } lignes de la sortie ne mènent à aucun fichier
     }
+list-outside =
+    { $n ->
+        [one] { $n } fichier écarté : il est hors de la limite, { $limit }. Elle est fixée par confine dans la configuration (,c)
+       *[other] { $n } fichiers écartés : ils sont hors de la limite, { $limit }. Elle est fixée par confine dans la configuration (,c)
+    }
+list-outside-too = { $what }. De plus, { $also }
 list-only = cela ne sert que dans une liste
 list-shows-hidden = une liste montre toujours les fichiers cachés
 list-not-a-dir = une liste n'est pas un répertoire : on ne peut rien y mettre
@@ -704,6 +715,14 @@ config-a-list = une liste
 config-a-text = un texte
 config-a-boolean = true ou false
 config-an-integer = un entier entre { $min } et { $max }
+config-confine = « confine » : { $why }. Il faut le chemin absolu d'un répertoire qui existe : « readlink -f répertoire » l'écrit
+config-confine-empty = la valeur est vide
+config-confine-relative = « { $text } » n'est pas un chemin absolu
+config-confine-dots = « { $text } » contient « .. »
+config-confine-type = ce n'est pas un texte
+config-confine-broken = avec cette erreur, on ne sait pas quelle limite est fixée : { $why }
+config-confine-kept = La limite reste celle d'avant, { $limit }. { $what }
+config-confine-none = Il n'y a toujours pas de limite. { $what }
 
 ## import-vifmrc
 

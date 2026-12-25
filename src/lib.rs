@@ -3,6 +3,7 @@
 pub mod app;
 pub mod cli;
 pub mod config;
+pub mod confine;
 pub mod core;
 pub mod find;
 pub mod fs;

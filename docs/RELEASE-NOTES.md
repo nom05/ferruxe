@@ -24,3 +24,12 @@ own commands, key bindings and opening and preview rules keep working, with one
 change: what you type after one of your commands (`%a`) is passed as words, so it
 cannot add a command or an option, and a command such as `vim "+grep %a"` needs
 `shell = true`.
+
+**ferruxe can stay in one folder.** With the absolute path of a folder in `confine`, it
+does not leave it to move, copy, rename or delete. What other programs do is not
+limited, and it is not a security measure. It is off by default:
+
+```toml
+[behavior]
+confine = "/home/ana"
+```

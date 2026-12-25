@@ -6,8 +6,10 @@ pub mod state;
 mod theme;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use crate::confine::Limit;
 use crate::i18n::{Lang, Text};
 use crate::input::Keymap;
 use crate::ops::explain;
@@ -90,6 +92,8 @@ pub struct Config {
     pub timeoutlen: u64,
     /// Whether what is typed may reach a shell, and one may be opened.
     pub shell: bool,
+    /// The directory that is not left.
+    pub confine: Option<Limit>,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -122,6 +126,7 @@ impl Default for Config {
             undo_levels: 100,
             timeoutlen: 500,
             shell: false,
+            confine: None,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -141,6 +146,8 @@ pub struct Diagnostic {
     pub file: PathBuf,
     pub line: Option<usize>,
     pub message: Text,
+    /// Nothing can go on as if it were not there: a limit that is not one.
+    pub fatal: bool,
 }
 
 /// Where things live, from the environment.
@@ -193,11 +200,14 @@ pub struct Loaded {
     /// The one to use: that of the file, or else that of the environment.
     pub lang: Lang,
     pub diagnostics: Vec<Diagnostic>,
+    /// There is a file and nobody knows what it says.
+    pub unread: bool,
 }
 
 /// Reads the files. Blocks: call it before drawing or from a worker.
 pub fn load(paths: &Paths) -> Loaded {
     let mut diagnostics = Vec::new();
+    let mut unread = false;
     let config = match std::fs::read_to_string(&paths.config) {
         Ok(text) => {
             let (config, found) = parse(&text, &paths.config, &paths.home);
@@ -206,10 +216,12 @@ pub fn load(paths: &Paths) -> Loaded {
         }
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
+                unread = true;
                 diagnostics.push(Diagnostic {
                     file: paths.config.clone(),
                     line: None,
                     message: explain(&e),
+                    fatal: false,
                 });
             }
             Config::default()
@@ -221,6 +233,7 @@ pub fn load(paths: &Paths) -> Loaded {
         config,
         theme,
         diagnostics,
+        unread,
     }
 }
 
@@ -238,6 +251,7 @@ fn load_theme(name: &str, paths: &Paths, diagnostics: &mut Vec<Diagnostic>) -> T
                 file,
                 line: None,
                 message: Text::new("config-theme").with("why", explain(&e)),
+                fatal: false,
             });
             Theme::default()
         }
@@ -252,11 +266,34 @@ pub fn expand_home(path: &str, home: &Path) -> PathBuf {
     }
 }
 
-/// Every value that is wrong keeps its default and leaves a diagnostic.
+/// Where a line sets `confine`, or tries to.
+fn mentions_confine(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let code = line.split('#').next().unwrap_or_default();
+        let begins = code.trim_start().trim_start_matches(['"', '\'']);
+        let sets = code.match_indices("confine").any(|(i, word)| {
+            let rest = code[i + word.len()..].trim_start_matches(['"', '\'']);
+            rest.trim_start().starts_with('=')
+        });
+        if sets || begins.starts_with("confine") {
+            found.push(start..start + line.len());
+        }
+        start += line.len();
+    }
+    found
+}
+
+/// Every value that is wrong keeps its default and leaves a diagnostic. Those
+/// of `confine` are fatal, and it is the only one that is looked for on the
+/// disk.
 pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) {
     let mut config = Config::default();
     let mut r = Reader::new(text, file);
     let root = r.parse();
+    // The errors so far are of syntax: they may have taken the limit along.
+    let broken: Vec<Diagnostic> = r.diagnostics().to_vec();
     for (key, value) in r.table(&root) {
         match key.get_ref().as_ref() {
             "ui" => {
@@ -334,6 +371,19 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                     "ui", "behavior", "marks", "keys", "commands", "open", "preview", "icon",
                 ],
             ),
+        }
+    }
+    if let Some(first) = broken.first()
+        && !r.diagnostics().iter().any(|d| d.fatal)
+    {
+        let line = |at: usize| text[..at].matches('\n').count() + 1;
+        let lost = mentions_confine(text).into_iter().find(|span| {
+            let twice = broken.iter().any(|d| d.line == Some(line(span.start)));
+            config.confine.is_none() || twice
+        });
+        if let Some(span) = lost {
+            let why = Text::new("config-confine-broken").with("why", first.message.clone());
+            r.fatal(span, Text::new("config-confine").with("why", why));
         }
     }
     (config, r.finish())
@@ -541,6 +591,16 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
                 config.shell = b;
             }
         }
+        "confine" => {
+            let limit = match value.get_ref().as_str() {
+                Some(text) => Limit::read(text),
+                None => Err("config-confine-type".into()),
+            };
+            match limit {
+                Ok(limit) => config.confine = Some(limit),
+                Err(why) => r.fatal(value.span(), Text::new("config-confine").with("why", why)),
+            }
+        }
         "editor" => {
             if let Some(s) = r.string(key, value) {
                 config.editor = Some(s).filter(|s| !s.trim().is_empty());
@@ -555,6 +615,7 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
                 "editor",
                 "archives",
                 "shell",
+                "confine",
             ],
         ),
     }

@@ -23,6 +23,8 @@ use super::rename;
 use super::sys::Sys;
 use super::trash::{Info, Trash};
 use super::unpack::Staging;
+use super::within::check;
+use crate::confine::Limit;
 use crate::i18n::{Text, failure};
 
 /// Files from this size on are copied one at a time.
@@ -91,6 +93,12 @@ pub enum Request {
         paths: Vec<PathBuf>,
         request: Box<Request>,
     },
+    /// Only if everything is within the limit that there was when it was
+    /// asked for.
+    Confined {
+        limit: Limit,
+        request: Box<Request>,
+    },
 }
 
 impl Request {
@@ -105,6 +113,7 @@ impl Request {
             }
             Self::Into { files, .. } => files.iter().map(|(from, _)| from.clone()).collect(),
             Self::Checked { paths, .. } => paths.clone(),
+            Self::Confined { request, .. } => request.sources(),
             Self::MakeDir { .. } | Self::Touch(_) | Self::EmptyTrash { .. } | Self::Invert(_) => {
                 Vec::new()
             }
@@ -137,7 +146,7 @@ impl Request {
                     _ => None,
                 })
                 .collect(),
-            Self::Checked { request, .. } => request.renamed(),
+            Self::Checked { request, .. } | Self::Confined { request, .. } => request.renamed(),
             _ => HashSet::new(),
         }
     }
@@ -167,6 +176,10 @@ pub struct Report {
     pub no_trash: Vec<PathBuf>,
     /// Files that were gone before starting: nothing was touched.
     pub missing: Vec<PathBuf>,
+    /// Some of it is beyond the limit: nothing was touched.
+    pub refused: bool,
+    /// The trashes that were not emptied, for the same reason.
+    pub spared: Vec<PathBuf>,
 }
 
 impl Report {
@@ -220,6 +233,23 @@ pub struct Engine {
 impl Engine {
     /// Runs an operation to its end. Blocks: call it from a worker.
     pub fn run(&self, request: &Request, control: &Control) -> Report {
+        self.run_within(request, None, control)
+    }
+
+    fn run_within(&self, request: &Request, limit: Option<&Limit>, control: &Control) -> Report {
+        if let Request::Confined { limit, request } = request {
+            return match check(request, limit, &self.trash) {
+                Ok(()) => self.run_within(request, Some(limit), control),
+                Err(why) => {
+                    let mut report = Report {
+                        refused: true,
+                        ..Report::default()
+                    };
+                    report.fail(Path::new(""), why);
+                    report
+                }
+            };
+        }
         if let Request::Checked { paths, request } = request {
             let gone = |e: io::Error| {
                 matches!(
@@ -233,7 +263,7 @@ impl Engine {
                 .cloned()
                 .collect();
             if missing.is_empty() {
-                return self.run(request, control);
+                return self.run_within(request, limit, control);
             }
             // Those that are left may not be the ones that were wanted.
             return Report {
@@ -244,6 +274,7 @@ impl Engine {
         let run = Run {
             sys: &*self.sys,
             trash: &self.trash,
+            limit,
             threads: self.threads.max(1),
             control,
             refused: Refused::default(),
@@ -265,7 +296,7 @@ impl Engine {
             Request::EmptyTrash { near } => run.empty_trash(near),
             Request::Invert(journal) => run.invert(journal),
             // Seen to above.
-            Request::Checked { .. } => {}
+            Request::Checked { .. } | Request::Confined { .. } => {}
         }
         let losses = run.losses.into_inner().unwrap_or_else(|e| e.into_inner());
         let mut report = run.report.into_inner().unwrap_or_else(|e| e.into_inner());
@@ -278,6 +309,7 @@ impl Engine {
 pub(super) struct Run<'a> {
     sys: &'a dyn Sys,
     trash: &'a Trash,
+    limit: Option<&'a Limit>,
     threads: usize,
     pub(super) control: &'a Control,
     refused: Refused,
@@ -1568,28 +1600,20 @@ impl Run<'_> {
     }
 
     fn put_into(&self, files: &[(PathBuf, OsString)], dest: &Path, mode: Mode) {
-        let is_dir = fs::metadata(dest).is_ok_and(|m| m.is_dir());
-        if !is_dir && files.len() > 1 {
+        let items = landing(files, dest, mode);
+        if items.len() > 1 && items.iter().all(|i| i.to == dest) {
             return self.report().fail(dest, "error-not-dir");
         }
-        let items: Vec<Item> = files
-            .iter()
-            .map(|(from, name)| Item {
-                from: from.clone(),
-                to: if is_dir {
-                    dest.join(name)
-                } else {
-                    dest.to_path_buf()
-                },
-                mode,
-            })
-            .collect();
         self.transfer(&items);
     }
 
     /// Only what is inside `files` and `info`, and never through a link.
     fn empty_trash(&self, near: &Path) {
-        for trash in self.trash.to_empty(near) {
+        let inside = |trash: &PathBuf| self.limit.is_none_or(|l| l.admits(trash).is_ok());
+        let (all, spared) = self.trash.to_empty(near).into_iter().partition(inside);
+        self.report().spared = spared;
+        let all: Vec<PathBuf> = all;
+        for trash in all {
             for name in ["files", "info"] {
                 let dir = trash.join(name);
                 if !Stat::of(&dir).is_ok_and(|s| s.is_dir()) {
@@ -1754,6 +1778,7 @@ impl Run<'_> {
         let engine = Run {
             sys: self.sys,
             trash: self.trash,
+            limit: self.limit,
             threads: self.threads,
             control: self.control,
             refused: Refused::default(),
@@ -1822,6 +1847,27 @@ fn relative_path(target: &Path, link: &Path) -> Option<PathBuf> {
     Some(out)
 }
 
+/// Where each file ends: in `dest` with its name, if it is a directory, or
+/// with the name of `dest`.
+pub(super) fn landing(files: &[(PathBuf, OsString)], dest: &Path, mode: Mode) -> Vec<Item> {
+    let is_dir = fs::metadata(dest).is_ok_and(|m| m.is_dir());
+    let to = |name: &OsString| {
+        if is_dir {
+            dest.join(name)
+        } else {
+            dest.to_path_buf()
+        }
+    };
+    files
+        .iter()
+        .map(|(from, name)| Item {
+            from: from.clone(),
+            to: to(name),
+            mode,
+        })
+        .collect()
+}
+
 /// Paths without those that lie inside others of the same list.
 pub fn outermost(paths: Vec<PathBuf>) -> Vec<PathBuf> {
     let all: HashSet<PathBuf> = paths.iter().cloned().collect();
@@ -1839,6 +1885,184 @@ mod tests {
         let pairs: Vec<_> = pairs.iter().map(|(a, b)| (a.into(), b.into())).collect();
         let to = told_apart(&pairs, moves)?;
         Some(to.iter().map(|p| p.display().to_string()).collect())
+    }
+
+    /// A new kind of request does not compile until it has a number here, and
+    /// the test fails until it is tried.
+    fn number(request: &Request) -> usize {
+        match request {
+            Request::Transfer(_) => 0,
+            Request::Trash(_) => 1,
+            Request::Delete(_) => 2,
+            Request::Rename { .. } => 3,
+            Request::RenameMany(_) => 4,
+            Request::Link { .. } => 5,
+            Request::MakeDir { .. } => 6,
+            Request::Touch(_) => 7,
+            Request::Chmod { .. } => 8,
+            Request::Into { .. } => 9,
+            Request::EmptyTrash { .. } => 10,
+            Request::Invert(_) => 11,
+            Request::Checked { .. } => 12,
+            Request::Confined { .. } => 13,
+        }
+    }
+
+    #[test]
+    fn t07_every_request_is_checked_before_anything_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = fs::canonicalize(tmp.path()).unwrap();
+        for dir in ["in", "out/d", "Trash/files", "Trash/info"] {
+            fs::create_dir_all(top.join(dir)).unwrap();
+        }
+        for file in ["in/a", "in/b", "out/x", "Trash/files/t"] {
+            fs::write(top.join(file), file).unwrap();
+        }
+        std::os::unix::fs::symlink(top.join("out"), top.join("in/way")).unwrap();
+        let limit = Limit::read(top.join("in").to_str().unwrap()).unwrap();
+        let engine = Engine {
+            sys: Arc::new(crate::ops::Real),
+            trash: Trash::new(top.join("Trash")).with_ceiling(top.clone()),
+            threads: 1,
+        };
+        let at = |path: &str| top.join(path);
+        let stat = |path: &str| Stat::of(&at(path)).unwrap();
+        let item = |from: &str, to: &str, mode| Item {
+            from: at(from),
+            to: at(to),
+            mode,
+        };
+        let moved = |from: &str, to: &str| Step::Move {
+            from: at(from),
+            to: at(to),
+            was: stat(to),
+            stat: stat(to),
+            added: None,
+            removed: None,
+        };
+        let undo = |step| {
+            Request::Invert(Journal {
+                title: Text::raw(""),
+                steps: vec![step],
+            })
+        };
+        let named = |path: &str| vec![(at(path), OsString::from("n"))];
+        let within = |request| Request::Confined {
+            limit: limit.clone(),
+            request: Box::new(request),
+        };
+        let checked = |request| Request::Checked {
+            paths: vec![at("in/a")],
+            request: Box::new(request),
+        };
+        let requests = [
+            Request::Transfer(vec![
+                item("in/a", "in/c", Mode::Move),
+                item("in/b", "out/b", Mode::Copy),
+            ]),
+            Request::Transfer(vec![item("out/x", "in/x", Mode::Move)]),
+            Request::Transfer(vec![item("in/a", "in/way/a", Mode::Move)]),
+            Request::Trash(vec![at("in/a"), at("out/x")]),
+            Request::Delete(vec![at("in/a"), at("in/way/x")]),
+            Request::Rename {
+                from: at("out/x"),
+                to: at("in/x"),
+            },
+            Request::Rename {
+                from: at("in/a"),
+                to: at("in/way/a"),
+            },
+            Request::RenameMany(vec![(at("in/a"), at("in/c")), (at("in/b"), at("out/b"))]),
+            Request::Link {
+                items: vec![(at("in/a"), at("in/l")), (at("in/b"), at("out/l"))],
+                relative: true,
+            },
+            Request::Link {
+                items: vec![(at("out/x"), at("in/l"))],
+                relative: false,
+            },
+            Request::MakeDir {
+                paths: vec![at("in/n"), at("in/way/n/m")],
+                parents: true,
+            },
+            Request::Touch(vec![at("in/n"), at("in/way/x")]),
+            Request::Touch(vec![at("in/way")]),
+            Request::Chmod {
+                paths: vec![at("in/a"), at("in/way")],
+                change: ModeChange::Set(0o700),
+            },
+            Request::Into {
+                files: named("in/a"),
+                dest: at("in/way"),
+                mode: Mode::Move,
+            },
+            Request::Into {
+                files: named("out/x"),
+                dest: at("in"),
+                mode: Mode::Copy,
+            },
+            Request::EmptyTrash { near: at("in") },
+            undo(moved("out/y", "in/a")),
+            undo(moved("in/y", "out/x")),
+            undo(Step::Create {
+                path: at("out/x"),
+                stat: stat("out/x"),
+                limit: (i64::MAX, 0),
+            }),
+            undo(Step::MakeDir {
+                path: at("out/d"),
+                stat: stat("out/d"),
+            }),
+            undo(Step::RemoveDir {
+                path: at("out/n"),
+                stat: stat("out/d"),
+            }),
+            checked(Request::Trash(vec![at("out/x")])),
+            within(Request::Trash(vec![at("out/x")])),
+        ];
+        let picture = || {
+            let mut todo = vec![top.clone()];
+            let mut seen = Vec::new();
+            while let Some(dir) = todo.pop() {
+                for entry in fs::read_dir(&dir).unwrap() {
+                    let path = entry.unwrap().path();
+                    let is = Stat::of(&path).unwrap();
+                    if is.is_dir() {
+                        todo.push(path.clone());
+                    }
+                    seen.push((path, is.ino, is.mode, is.size, is.mtime));
+                }
+            }
+            seen.sort();
+            seen
+        };
+        let before = picture();
+        let mut tried: Vec<usize> = Vec::new();
+        for request in requests {
+            tried.push(number(&request));
+            let shown = format!("{request:?}");
+            let report = engine.run(&within(request), &Control::default());
+            assert!(report.refused && report.failed == 1, "{shown}: {report:?}");
+            assert!(report.steps.is_empty(), "{shown}");
+            assert_eq!(picture(), before, "{shown}");
+        }
+        tried.dedup();
+        assert_eq!(tried, (0..14).collect::<Vec<_>>());
+        // Everything inside, or back from the trash.
+        for request in [
+            Request::Transfer(vec![item("Trash/files/t", "in/t", Mode::Move)]),
+            Request::Trash(vec![at("in/way")]),
+            Request::MakeDir {
+                paths: vec![at("in/p/q")],
+                parents: true,
+            },
+        ] {
+            let shown = format!("{request:?}");
+            let report = engine.run(&within(request), &Control::default());
+            assert!(!report.refused && report.errors.is_empty(), "{report:?}");
+            assert_ne!(picture(), before, "{shown}");
+        }
+        assert!(at("out/x").exists() && at("in/p/q").exists() && at("in/t").exists());
     }
 
     #[test]

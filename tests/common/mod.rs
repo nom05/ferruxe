@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 use ferruxe::config::{self, Loaded, state as saved};
 use ferruxe::core::{Effect, JobOrder, Message, Question, State};
 use ferruxe::find;
-use ferruxe::fs::{FsInfo, Kind, Listing, Users, compare, gather, list};
+use ferruxe::fs::{FsInfo, Kind, Listing, Users, compare, gather_within, list_within, offered};
 use ferruxe::i18n::Lang;
 use ferruxe::input::parse_keys;
 use ferruxe::ops::{
@@ -69,6 +69,18 @@ fn alike(mut listing: Listing) -> Arc<Listing> {
     Arc::new(listing)
 }
 
+/// A configuration, with the home of the test in the place of `@home@`.
+fn loaded(text: &str, home: &Path) -> Loaded {
+    let text = text.replace("@home@", home.to_str().unwrap());
+    let (config, diagnostics) = config::parse(&text, Path::new("config.toml"), home);
+    Loaded {
+        lang: config.language.unwrap_or(Lang::Es),
+        config,
+        diagnostics,
+        ..Loaded::default()
+    }
+}
+
 impl Harness {
     /// `f01` to `f20`, with the cursor on `f01`.
     pub fn twenty() -> Self {
@@ -85,13 +97,7 @@ impl Harness {
         let home = fs::canonicalize(tmp.path()).unwrap().join("nom05");
         fs::create_dir(&home).unwrap();
         let start = fill(&home);
-        let (config, diagnostics) = config::parse(config, Path::new("config.toml"), &home);
-        let loaded = Loaded {
-            lang: config.language.unwrap_or(Lang::Es),
-            config,
-            diagnostics,
-            ..Loaded::default()
-        };
+        let loaded = loaded(config, &home);
         let mut state = State::new(loaded, home.clone(), size);
         state.trash_dir = fs::canonicalize(tmp.path()).unwrap().join("Trash");
         state.users = Users::parse(b"nom05:x:1000:1000::/:/bin/sh", b"nom05:x:1000:");
@@ -122,18 +128,47 @@ impl Harness {
         let mut queue = VecDeque::from(effects);
         while let Some(effect) = queue.pop_front() {
             let message = match effect {
-                Effect::List { id, dir, sort } => {
-                    let result = list(&dir, sort).map_err(|e| explain(&e)).map(alike);
-                    Message::Listed { id, result }
+                Effect::List {
+                    id,
+                    dir,
+                    sort,
+                    limit,
+                } => Message::Listed {
+                    id,
+                    result: list_within(&dir, sort, limit.as_ref()).map(alike),
+                },
+                Effect::Offer { id, dir, limit } => Message::Listed {
+                    id,
+                    result: offered(&dir, limit.as_ref()).map(alike),
+                },
+                Effect::FindStrays { limit, dirs } => {
+                    let dirs = limit.strays(dirs);
+                    Message::Strays { limit, dirs }
+                }
+                Effect::Admit {
+                    id,
+                    limit,
+                    paths,
+                    then,
+                } => {
+                    let wrong = limit.objects_to(&paths);
+                    Message::Admitted {
+                        id,
+                        limit,
+                        paths,
+                        then,
+                        wrong,
+                    }
                 }
                 Effect::Gather {
                     id,
                     origin,
                     members,
                     sort,
+                    limit,
                 } => Message::Listed {
                     id,
-                    result: Ok(alike(gather(&origin, &members, sort))),
+                    result: gather_within(&origin, &members, sort, limit.as_ref()).map(alike),
                 },
                 Effect::CheckNames { id, pairs } => Message::NamesChecked {
                     id,
@@ -253,7 +288,9 @@ impl Harness {
                 files.iter().all(|(p, _)| inside(p)) && inside(dest)
             }
             // That they are gone is what is tested: the request decides.
-            Request::Checked { request, .. } => self.is_inside(request),
+            Request::Checked { request, .. } | Request::Confined { request, .. } => {
+                self.is_inside(request)
+            }
             // The trash of the test is its own.
             Request::EmptyTrash { near } => inside(&near.join("x")),
             // The steps come from operations that passed this same check; a
@@ -333,6 +370,15 @@ impl Harness {
                 self.carry_out(effects);
             }
         }
+        self
+    }
+
+    /// Saves the configuration.
+    pub fn configure(&mut self, text: &str) -> &mut Self {
+        let loaded = loaded(text, &self.home);
+        self.state.notice = None;
+        let effects = self.state.message(Message::Config(Box::new(loaded)));
+        self.carry_out(effects);
         self
     }
 

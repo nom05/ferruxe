@@ -9,6 +9,7 @@ use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, StatxFlags, open, readlin
 
 use super::compare::Side;
 use super::sort::Sort;
+use crate::confine::{Limit, Refused};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -87,6 +88,8 @@ pub struct Listing {
     pub sort: Sort,
     /// The file that this is inside of. Nothing there can be changed.
     pub archive: Option<PathBuf>,
+    /// Files of a list that are left out: they are beyond the limit.
+    pub outside: Vec<PathBuf>,
 }
 
 /// Below this many entries one thread is faster than starting more.
@@ -151,7 +154,27 @@ pub fn list(dir: &Path, sort: Sort) -> io::Result<Listing> {
         entries,
         sort,
         archive: None,
+        outside: Vec::new(),
     })
+}
+
+/// The same, unless it is beyond the limit.
+pub fn list_within(dir: &Path, sort: Sort, limit: Option<&Limit>) -> Result<Listing, Refused> {
+    if let Some(limit) = limit {
+        limit.admits(dir)?;
+    }
+    Ok(list(dir, sort)?)
+}
+
+/// What a path that begins with this directory may go on with: without the
+/// links that lead beyond the limit.
+pub fn offered(dir: &Path, limit: Option<&Limit>) -> Result<Listing, Refused> {
+    let mut listing = list_within(dir, Sort::default(), limit)?;
+    if let Some(limit) = limit {
+        let inside = |e: &Entry| e.link.is_none() || limit.admits(&dir.join(&e.name)).is_ok();
+        listing.entries.retain(inside);
+    }
+    Ok(listing)
 }
 
 /// How many threads are worth it to read this many files.

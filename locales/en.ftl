@@ -209,6 +209,7 @@ ask-delete-many =
        *[other] Delete { $n } files forever? This cannot be undone
     }
 ask-empty-trash = Empty the trash? Everything in { $path } and in the trash of this disk is deleted forever. This cannot be undone
+ask-empty-trash-inside = Empty the trashes that are inside { $limit }? Everything in them is deleted forever. Those outside are not touched. This cannot be undone
 ask-same-names = { $n } files share a name, such as “{ $name }”. Number them?
 ask-edit-again = { $why }. Edit the list again?
 ask-quit =
@@ -304,6 +305,10 @@ link-broken = the link is broken
 not-openable = not a regular file: it is not opened
 not-regular = not a regular file
 no-more-history = no more history
+outside-limit = Outside the limit, { $limit }. It is set by confine in the configuration (,c)
+outside-limit-file = { $why }. Nothing was touched: { $path }
+outside-limit-moved = The pane goes to the limit, { $limit }: it was outside. It is set by confine in the configuration (,c)
+trash-outside = There is no trash inside the limit, { $limit }: nothing was emptied. It is set by confine in the configuration (,c)
 no-finder-in-archive = the finder does not go into archives
 open-inside-with-enter = inside an archive, open it with Enter
 measuring = measuring the size of { $path }…
@@ -339,6 +344,12 @@ list-not-files =
         [one] { $n } line of the output leads to no file
        *[other] { $n } lines of the output lead to no file
     }
+list-outside =
+    { $n ->
+        [one] { $n } file left out: it is outside the limit, { $limit }. It is set by confine in the configuration (,c)
+       *[other] { $n } files left out: they are outside the limit, { $limit }. It is set by confine in the configuration (,c)
+    }
+list-outside-too = { $what }. Also, { $also }
 list-only = that only works in a list
 list-shows-hidden = a list always shows hidden files
 list-not-a-dir = a list is not a directory: nothing can be put in it
@@ -704,6 +715,14 @@ config-a-list = a list
 config-a-text = a text
 config-a-boolean = true or false
 config-an-integer = an integer between { $min } and { $max }
+config-confine = “confine”: { $why }. It has to be the absolute path of a directory that exists: “readlink -f directory” writes it
+config-confine-empty = it is empty
+config-confine-relative = “{ $text }” is not an absolute path
+config-confine-dots = “{ $text }” has “..” in it
+config-confine-type = it is not a text
+config-confine-broken = with this error nobody knows what limit it sets: { $why }
+config-confine-kept = The limit is still the previous one, { $limit }. { $what }
+config-confine-none = There is still no limit. { $what }
 
 ## import-vifmrc
 
