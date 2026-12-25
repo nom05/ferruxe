@@ -204,6 +204,11 @@ impl Paths {
         self.config.parent().unwrap_or(Path::new("/"))
     }
 
+    /// Where what Claude needs is written.
+    pub fn claude_dir(&self) -> PathBuf {
+        self.state.with_file_name("claude")
+    }
+
     pub fn themes_dir(&self) -> PathBuf {
         self.config_dir().join("themes")
     }

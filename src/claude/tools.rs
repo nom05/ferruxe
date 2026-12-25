@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+use super::find::{MAX_FOUND, MAX_TIME, Type};
+use super::manual;
 use super::request::{MAX_PATHS, MAX_WAIT};
 
 /// What Claude knows from the start.
@@ -35,7 +37,20 @@ fn tool(name: &str, looks: bool, description: &str, properties: Value, required:
             "destructiveHint": false,
             "openWorldHint": false,
         },
+        // Beyond 50 000 characters, Claude Code would leave the answer in a
+        // file, and here there is nothing to read it with.
+        "_meta": { "anthropic/maxResultSizeChars": 500_000 },
     })
+}
+
+fn size(description: &str) -> Value {
+    json!({ "type": "integer", "minimum": 0, "description": description })
+}
+
+fn date(description: &str) -> Value {
+    let how = "2026-01-31, that is the start of the day where the user is, or \
+               2026-01-31T10:00:00Z.";
+    json!({ "type": "string", "description": format!("{description} {how}") })
 }
 
 fn paths(description: &str) -> Value {
@@ -118,6 +133,74 @@ pub fn all() -> Vec<Value> {
                 "paths": paths("Absolute paths."),
             }),
             &["title", "paths"],
+        ),
+        tool(
+            "find",
+            true,
+            &format!(
+                "Looks for files by name, type, size and date, and gives the path, type, size \
+                 and date of each. It does not read what is in them, follow links or go into \
+                 archives. {MAX_FOUND} results or {} seconds at most: if there may be more, \
+                 `cut` is true, and you must say so to the user.",
+                MAX_TIME.as_secs()
+            ),
+            json!({
+                "directory": { "type": "string", "description": "Where. Absolute path." },
+                "pattern": {
+                    "type": "string",
+                    "description": "Glob for the name alone, such as `*.{mkv,mp4}`. In \
+                                    lowercase it matches either case.",
+                },
+                "type": { "type": "string", "enum": Type::ALL.map(|(name, _)| name) },
+                "min_size": size("At least these bytes. Only files, then."),
+                "max_size": size("At most these bytes. Only files, then."),
+                "modified_after": date("Modified at that moment or later."),
+                "modified_before": date("Modified before that moment."),
+                "recursive": {
+                    "type": "boolean",
+                    "description": "Subdirectories too. True if it is not given.",
+                },
+                "hidden": {
+                    "type": "boolean",
+                    "description": "Hidden files and directories too. False if it is not given, \
+                                    and then it says how many were left out.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_FOUND,
+                    "description": "Results at most. Less is quicker to read.",
+                },
+            }),
+            &["directory"],
+        ),
+        tool(
+            "manual",
+            true,
+            "A chapter of the manual of this very version of ferruxe or, without its name, which \
+             ones there are. Read it before saying which keys to press. The user may have changed \
+             them in the configuration, that you cannot see.",
+            json!({
+                "chapter": {
+                    "type": "string",
+                    "enum": manual::CHAPTERS.map(|(name, _)| name),
+                },
+                "language": {
+                    "type": "string",
+                    "enum": manual::LANGS,
+                    "description": "That of the user if it is not given, or else English.",
+                },
+            }),
+            &[],
+        ),
+        tool(
+            "practice",
+            false,
+            "Makes a new directory with small files to practise on, and opens it in a new tab in \
+             both panes. It has a directory for each lesson of the course, from `1` to `8`. While \
+             the user is there, `state` also gives their last command. ferruxe removes it on exit.",
+            json!({}),
+            &[],
         ),
     ]
 }

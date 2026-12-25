@@ -860,3 +860,508 @@ fn k22_nothing_leads_out_of_the_limit() {
     let notice = s.h.notice();
     assert!(notice.contains("2 ficheros descartados"), "{notice}");
 }
+
+// --- Looking for files, the manual and practising --------------------------
+
+/// The names of what was found, from `d`.
+fn names(s: &Side, found: &Value) -> Vec<String> {
+    let base = s.path("d/");
+    let found = found["found"].as_array().unwrap().iter();
+    found
+        .map(|f| {
+            f["path"]
+                .as_str()
+                .unwrap()
+                .strip_prefix(&base)
+                .unwrap()
+                .into()
+        })
+        .collect()
+}
+
+fn dated(path: &Path, size: u64, time: &str) {
+    write(path, "");
+    let file = fs::File::options().write(true).open(path).unwrap();
+    file.set_len(size).unwrap();
+    let time: jiff::Timestamp = time.parse().unwrap();
+    let since = Duration::from_secs(time.as_second().try_into().unwrap());
+    file.set_modified(std::time::SystemTime::UNIX_EPOCH + since)
+        .unwrap();
+}
+
+#[test]
+fn k13_find_respects_what_it_is_asked() {
+    let mut s = Side::new(|dir| {
+        for (name, size, time) in [
+            ("a.mkv", 3_000_000_000, "2025-03-01T10:00:00Z"),
+            ("b.MP4", 2_000_000_000, "2026-06-01T10:00:00Z"),
+            ("c.mp4", 10, "2025-01-01T00:00:00Z"),
+            ("sub/d.mkv", 1_000_000_000, "2025-05-05T05:05:05Z"),
+            ("sub/.oculto/e.mkv", 5, "2025-05-05T05:05:05Z"),
+            ("sub/nota 50%.txt", 5, "2025-05-05T05:05:05Z"),
+        ] {
+            dated(&dir.join(name), size, time);
+        }
+        symlink("sub", dir.join("vinculo")).unwrap();
+        fs::write(dir.join(".gitignore"), "*.mkv").unwrap();
+    });
+    let dir = s.path("d");
+    let mut look = |args: Value| {
+        let mut args = args;
+        args["directory"] = json!(dir);
+        let found = s.ok("find", args);
+        assert_eq!(found["cut"], false);
+        assert_eq!(found["count"], found["found"].as_array().unwrap().len());
+        names(&s, &found)
+    };
+    // The example of the specification.
+    let old = json!({
+        "pattern": "*.{mkv,mp4}",
+        "min_size": 1_000_000_001,
+        "modified_before": "2026-01-01",
+    });
+    assert_eq!(look(old), ["a.mkv"]);
+    assert_eq!(
+        look(json!({})),
+        [
+            "a.mkv",
+            "b.MP4",
+            "c.mp4",
+            "sub",
+            "sub/d.mkv",
+            "sub/nota 50%25.txt",
+            "vinculo"
+        ]
+    );
+    assert_eq!(look(json!({ "pattern": "*.mp4" })), ["b.MP4", "c.mp4"]);
+    assert_eq!(look(json!({ "pattern": "*.MP4" })), ["b.MP4"]);
+    assert_eq!(
+        look(json!({ "pattern": "*.mkv", "hidden": true })),
+        ["a.mkv", "sub/.oculto/e.mkv", "sub/d.mkv"]
+    );
+    assert_eq!(look(json!({ "type": "directory" })), ["sub"]);
+    assert_eq!(look(json!({ "type": "link" })), ["vinculo"]);
+    assert_eq!(look(json!({ "type": "file", "recursive": false })).len(), 3);
+    assert_eq!(
+        look(json!({ "max_size": 10 })),
+        ["c.mp4", "sub/nota 50%25.txt"]
+    );
+    assert_eq!(
+        look(json!({ "min_size": 1_000_000_000, "max_size": 2_000_000_000 })),
+        ["b.MP4", "sub/d.mkv"]
+    );
+    let after = json!({ "modified_after": "2026-06-01T10:00:00Z", "type": "file" });
+    assert_eq!(look(after), ["b.MP4"]);
+    let before = json!({ "modified_before": "2025-01-01T00:00:00Z" });
+    assert!(look(before).is_empty());
+    let found = s.ok("find", json!({ "directory": s.path("d/sub") }));
+    assert_eq!(found["hidden_left_out"], 1);
+    let file = &found["found"][0];
+    assert_eq!(
+        (&file["type"], &file["size"]),
+        (&json!("file"), &json!(1_000_000_000))
+    );
+    assert_eq!(file["modified"], "2025-05-05T05:05:05Z");
+    // A link that was asked for is walked.
+    let link = s.ok("find", json!({ "directory": s.path("d/vinculo") }));
+    assert_eq!(
+        names(&s, &link),
+        ["vinculo/d.mkv", "vinculo/nota 50%25.txt"]
+    );
+}
+
+#[test]
+fn k13_find_says_when_it_cuts() {
+    let mut s = Side::new(|dir| {
+        for i in 0..1200 {
+            fs::write(dir.join(format!("{i:04}")), "").unwrap();
+        }
+    });
+    let dir = s.path("d");
+    let found = s.ok("find", json!({ "directory": dir }));
+    assert_eq!(
+        (&found["count"], &found["cut"]),
+        (&json!(1000), &json!(true))
+    );
+    let found = s.ok("find", json!({ "directory": dir, "limit": 5 }));
+    assert_eq!((&found["count"], &found["cut"]), (&json!(5), &json!(true)));
+    let found = s.ok(
+        "find",
+        json!({ "directory": dir, "limit": 9999, "pattern": "0*" }),
+    );
+    assert_eq!(
+        (&found["count"], &found["cut"]),
+        (&json!(1000), &json!(false))
+    );
+    // It may be done while the user is busy: nothing changes.
+    s.h.keys("V");
+    let before = seen(&s);
+    s.ok("find", json!({ "directory": dir, "pattern": "11*" }));
+    assert_eq!(seen(&s), before);
+}
+
+#[test]
+fn k13_wrong_searches_get_an_error() {
+    let mut s = Side::twenty();
+    let dir = s.path("d");
+    for args in [
+        json!({}),
+        json!({ "directory": "d" }),
+        json!({ "directory": s.path("nada") }),
+        json!({ "directory": s.path("d/f01") }),
+        json!({ "directory": dir, "pattern": "a/b" }),
+        json!({ "directory": dir, "pattern": "[" }),
+        json!({ "directory": dir, "type": "video" }),
+        json!({ "directory": dir, "modified_after": "enero" }),
+        json!({ "directory": dir, "min_size": "1G" }),
+        json!({ "directory": dir, "recursive": "no" }),
+        json!({ "directory": dir, "content": "x" }),
+    ] {
+        s.error("find", args);
+    }
+}
+
+#[test]
+fn k13_searches_are_few_and_can_be_cancelled() {
+    let mut s = Side::twenty();
+    s.h.hold = true;
+    let dir = s.path("d");
+    let calls: Vec<Call> = (0..4)
+        .map(|_| s.ask("find", json!({ "directory": dir })).0)
+        .collect();
+    s.error("find", json!({ "directory": dir }));
+    calls[0].cancel.set();
+    let effects =
+        s.h.state
+            .message(Message::Claude(News::Cancelled(calls[0].clone())));
+    s.h.carry_out(effects);
+    s.ask("find", json!({ "directory": dir }));
+    let errands: Vec<Effect> = std::mem::take(&mut s.h.others);
+    s.h.hold = false;
+    s.h.carry_out(errands);
+    assert!(s.answer(&calls[0]).is_none());
+    for call in &calls[1..] {
+        assert_eq!(s.answer(call).unwrap().unwrap()["count"], 20);
+    }
+}
+
+#[test]
+fn k22_find_and_practice_stay_inside_too() {
+    let mut s = Side::new(|dir| {
+        symlink("/etc", dir.join("puerta")).unwrap();
+        write(&dir.join("f"), "x");
+    });
+    for dir in [
+        "/etc".to_string(),
+        "/".into(),
+        s.path("d/puerta"),
+        "/nada".into(),
+    ] {
+        let why = s.error("find", json!({ "directory": dir }));
+        assert!(why.starts_with("Outside the limit"), "{why}");
+    }
+    s.h.configure("[behavior]\nconfine = \"@home@/d\"\n");
+    let before = seen(&s);
+    let why = s.error("practice", json!({}));
+    assert!(
+        why.starts_with("Outside the limit") && why.contains(&s.path("d")),
+        "{why}"
+    );
+    assert_eq!(seen(&s), before);
+    assert!(!s.h.home.join(".local").exists());
+}
+
+#[test]
+fn the_manual_is_that_of_the_repository() {
+    use ferruxe::claude::manual::{CHAPTERS, LANGS};
+    let mut s = Side::twenty();
+    for lang in LANGS {
+        let dir = Path::new("docs/manual").join(lang);
+        let files = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name());
+        let mut files: Vec<String> = files.map(|n| n.into_string().unwrap()).collect();
+        files.retain(|name| name != "README.md");
+        files.sort();
+        let known = CHAPTERS.map(|(name, _)| format!("{name}.md"));
+        assert_eq!(files, known);
+        for file in &files {
+            let page = s.ok("manual", json!({ "chapter": file, "language": lang }));
+            assert_eq!(page, fs::read_to_string(dir.join(file)).unwrap());
+        }
+        let index = s.ok("manual", json!({ "language": lang }));
+        assert_eq!(index.as_str().unwrap().lines().count(), CHAPTERS.len() + 1);
+    }
+    // In that of the user, if there is one.
+    let of = |s: &mut Side| s.ok("manual", json!({ "chapter": "lists" }));
+    let spanish = of(&mut s);
+    assert!(spanish.as_str().unwrap().starts_with("# Listas"));
+    s.h.configure("[ui]\nlanguage = \"gl\"\n");
+    assert_eq!(of(&mut s), spanish);
+    s.h.configure("[ui]\nlanguage = \"fr\"\n");
+    assert_ne!(of(&mut s), spanish);
+    let why = s.error("manual", json!({ "chapter": "../../../etc/passwd" }));
+    assert!(why.contains("- lists: "), "{why}");
+}
+
+#[test]
+fn k14_practice_opens_a_new_directory_in_a_new_tab() {
+    let mut s = Side::twenty();
+    let made = s.ok("practice", json!({}));
+    let dir = decode(made["directory"].as_str().unwrap());
+    assert!(dir.starts_with(s.h.home.join(".local/state/ferruxe/claude")));
+    assert_eq!(s.h.state.tabs.len(), 2);
+    assert_eq!(s.h.names_shown(), ["1", "2", "3", "4", "5", "6", "7", "8"]);
+    let panes = &s.h.state.current_tab().panes;
+    assert!(panes.iter().all(|p| p.dir() == dir));
+    assert!(s.h.notice().starts_with("Claude: carpeta de prácticas"));
+    // Another one, and not the same.
+    s.rest();
+    let other = s.ok("practice", json!({}));
+    assert_ne!(other["directory"], made["directory"]);
+    assert_eq!(s.h.state.practice_dirs().len(), 2);
+    // Nothing of them is for the next session.
+    s.rest();
+    s.h.keys("ma");
+    let saved = s.h.state.snapshot();
+    assert_eq!((saved.tabs.len(), saved.active_tab), (1, 0));
+    assert!(saved.marks.is_empty());
+    assert_eq!(s.h.state.last_dir(), s.h.home.join("d"));
+}
+
+#[test]
+fn k14_a_key_during_practice_leaves_the_tabs_alone() {
+    let mut s = Side::twenty();
+    s.h.hold = true;
+    let (call, _) = s.ask("practice", json!({}));
+    let Some(Effect::Claude(Order::Run(errand))) = s.h.others.pop() else {
+        panic!("{:?}", s.h.others);
+    };
+    // The directory is there, and the pane is reading it.
+    let effects = s.h.state.message(Message::Claude(errand.run()));
+    assert_eq!(s.h.state.tabs.len(), 2);
+    s.h.keys("j");
+    s.h.carry_out(effects);
+    assert_eq!((s.h.state.tabs.len(), s.h.cursor().as_str()), (1, "f02"));
+    assert!(s.answer(&call).unwrap().unwrap_err().starts_with("Busy"));
+    // It will be removed all the same.
+    assert_eq!(s.h.state.practice_dirs().len(), 1);
+}
+
+#[test]
+fn k16_the_last_command_is_told_only_where_one_practises() {
+    let mut s = Side::twenty();
+    let told = |s: &mut Side| s.state()["practice"].clone();
+    s.h.keys("5j");
+    assert!(told(&mut s).is_null());
+    s.rest();
+    let made = s.ok("practice", json!({}));
+    let dir = made["directory"].as_str().unwrap().to_string();
+    let practice = told(&mut s);
+    assert_eq!(practice["directory"], dir.as_str());
+    assert!(
+        practice["last_command"].is_null(),
+        "that was outside: {practice}"
+    );
+    s.rest();
+    s.h.keys("ma");
+    let practice = told(&mut s);
+    assert_eq!(practice["last_command"], "ma");
+    assert_eq!(practice["marks"], json!({ "a": format!("{dir}/1") }));
+    s.h.keys("l5j");
+    assert_eq!(told(&mut s)["last_command"], "5j");
+    s.h.keys("3");
+    assert_eq!(
+        told(&mut s)["last_command"],
+        "5j",
+        "half of one is not told"
+    );
+    s.h.keys("dd");
+    assert_eq!(told(&mut s)["last_command"], "3dd");
+    // Never what is typed in a line.
+    for keys in [
+        "cwsecreto<cr>",
+        ":cd<space>secreto<cr>",
+        "=secreto<esc>",
+        "/secreto<esc>",
+    ] {
+        s.h.keys(keys);
+        let state = s.state();
+        let last = state["practice"]["last_command"].as_str().unwrap();
+        assert!(keys.starts_with(last), "{keys}: {last}");
+        assert!(
+            !state["practice"].to_string().contains("secreto"),
+            "{state}"
+        );
+    }
+    // Outside, and back.
+    s.h.keys("H");
+    let state = s.state();
+    assert!(state["practice"].is_null(), "{state}");
+    s.h.keys("yyL");
+    let last = told(&mut s)["last_command"].clone();
+    assert!(last.is_null() || last == "L", "{last}");
+}
+
+mod any_call {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn value() -> impl Strategy<Value = Value> {
+        prop_oneof![
+            Just(Value::Null),
+            any::<bool>().prop_map(|b| json!(b)),
+            any::<i64>().prop_map(|n| json!(n)),
+            (0u64..50).prop_map(|n| json!(n)),
+            ".{0,12}".prop_map(|s| json!(s)),
+            prop::sample::select(vec![
+                "@/d",
+                "@/d/f01",
+                "@/d/.oculto",
+                "@/d/sub",
+                "@/d/sub/g",
+                "@/d/puerta",
+                "@",
+                "/",
+                "/etc",
+                "@/d/..",
+                "@/d/%00",
+                "@/d/a.tar/f01",
+                "",
+                "file",
+                "link",
+                "*",
+                "f0*",
+                "es",
+                "lists",
+                "2026-01-01",
+            ])
+            .prop_map(|s| json!(s)),
+        ]
+    }
+
+    fn call() -> impl Strategy<Value = (String, Value, u64)> {
+        let tools = vec![
+            "state",
+            "find",
+            "go",
+            "mark",
+            "show_list",
+            "wait",
+            "manual",
+            "practice",
+            "rm",
+            "",
+        ];
+        let names = vec![
+            "path",
+            "paths",
+            "title",
+            "directory",
+            "pattern",
+            "type",
+            "min_size",
+            "limit",
+            "modified_after",
+            "recursive",
+            "hidden",
+            "revision",
+            "seconds",
+            "chapter",
+            "language",
+            "otro",
+        ];
+        let one = prop_oneof![3 => value(), 1 => prop::collection::vec(value(), 0..4)
+            .prop_map(Value::Array)];
+        let args = prop::collection::hash_map(prop::sample::select(names), one, 0..4);
+        let args = args.prop_map(|args| json!(args));
+        let whole = prop_oneof![8 => args, 1 => value()];
+        // Calls that make sense, too: at random they seldom do.
+        let good = prop::sample::select(vec![
+            ("go", json!({ "path": "@/d/f01" })),
+            ("go", json!({ "path": "@/d/sub" })),
+            ("go", json!({ "path": "@/d" })),
+            ("mark", json!({ "paths": ["@/d/f01", "@/d/f02"] })),
+            ("mark", json!({ "paths": ["@/d/sub/g"] })),
+            ("mark", json!({ "paths": [] })),
+            (
+                "show_list",
+                json!({ "title": "x\u{1b}", "paths": ["@/d/f01", "@/d/sub/g"] }),
+            ),
+            ("find", json!({ "directory": "@/d", "hidden": true })),
+            ("wait", json!({ "revision": 1, "seconds": 1 })),
+            ("practice", json!({})),
+        ]);
+        let good = good.prop_map(|(tool, args)| (tool.to_string(), args));
+        let any = (prop::sample::select(tools), whole);
+        let any = any.prop_map(|(tool, args)| (tool.to_string(), args));
+        (prop_oneof![good, any], 0u64..2500).prop_map(|((tool, args), ms)| (tool, args, ms))
+    }
+
+    fn at_home(value: &mut Value, home: &str) {
+        match value {
+            Value::String(text) => *text = text.replace('@', home),
+            Value::Array(all) => all.iter_mut().for_each(|v| at_home(v, home)),
+            Value::Object(all) => all.values_mut().for_each(|v| at_home(v, home)),
+            _ => {}
+        }
+    }
+
+    /// Everything that there is: names, contents, permissions and dates.
+    fn tree(dir: &Path, except: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        names.sort();
+        for path in names.into_iter().filter(|path| path != except) {
+            let meta = path.symlink_metadata().unwrap();
+            let time = (!meta.is_dir()).then(|| meta.modified().unwrap());
+            let content = meta.is_file().then(|| fs::read(&path).unwrap());
+            out.push(format!(
+                "{path:?} {:?} {time:?} {content:?}",
+                meta.permissions()
+            ));
+            if meta.is_dir() {
+                out.extend(tree(&path, except));
+            }
+        }
+        out
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(96))]
+
+        #[test]
+        fn k14_no_call_changes_a_file(calls in prop::collection::vec(call(), 1..25)) {
+            let mut s = Side::new(|dir| {
+                for name in ["f01", "f02", ".oculto", "sub/g"] {
+                    write(&dir.join(name), name);
+                }
+                symlink("/etc", dir.join("puerta")).unwrap();
+                fs::create_dir_all(dir.parent().unwrap().join(".local/state/ferruxe")).unwrap();
+            });
+            let home = s.h.home.clone();
+            let claude = home.join(".local/state/ferruxe/claude");
+            let before = tree(&home, &claude);
+            for (tool, mut args, ms) in calls {
+                at_home(&mut args, home.to_str().unwrap());
+                s.ask(&tool, args);
+                s.after(ms);
+                s.h.screen();
+            }
+            s.after(100_000);
+            prop_assert_eq!(tree(&home, &claude), before);
+            // Nothing is asked of the rest of the program but answers.
+            let odd = s.h.others.iter().find(|e| {
+                !matches!(e, Effect::Claude(Order::Reply { .. }))
+            });
+            prop_assert!(odd.is_none(), "{:?}", odd);
+            prop_assert!(s.h.state.registers.is_empty());
+            let there = fs::read_dir(&claude).map_or(0, Iterator::count);
+            prop_assert_eq!(there, s.h.state.practice_dirs().len());
+            for dir in s.h.state.practice_dirs() {
+                prop_assert!(ferruxe::claude::practice::remove(dir));
+            }
+        }
+    }
+}

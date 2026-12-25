@@ -13,7 +13,7 @@ Un commit por paso.
 2. [x] Un reloj en `core`, `state` y `wait`. K-06, K-07.
 3. [x] `ferruxe mcp`. K-05.
 4. [x] `go`, `mark` y `show_list`, sin estorbar. K-08, K-09, K-10, K-11, K-12, K-15, K-22.
-5. [ ] `find`, `manual` y `practice`. K-13, K-14, K-16.
+5. [x] `find`, `manual` y `practice`. K-13, K-14, K-16.
 6. [ ] `:claude`, la pregunta inicial, `[claude] open` y dónde se abre. K-01, K-17, K-18.
 7. [ ] El cursillo, los catálogos, el manual y las notas de la versión. K-19.
 8. [ ] Medir K-20, probar lo que se pueda de K-21 y cerrar.

@@ -105,6 +105,7 @@ impl Harness {
         let loaded = loaded(config, &home);
         let mut state = State::new(loaded, home.clone(), size);
         state.trash_dir = fs::canonicalize(tmp.path()).unwrap().join("Trash");
+        state.claude_dir = home.join(".local/state/ferruxe/claude");
         state.users = Users::parse(b"nom05:x:1000:1000::/:/bin/sh", b"nom05:x:1000:");
         let effects = state.start(&[start], &saved::State::default(), &home);
         let trash = fs::canonicalize(tmp.path()).unwrap().join("Trash");

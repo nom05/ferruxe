@@ -8,6 +8,9 @@ use crate::confine::Limit;
 
 pub const BUSY: &str = "Busy: the user is in the middle of something. Nothing has changed.";
 pub const SLOW: &str = "Busy: the disk takes too long. Nothing has changed.";
+pub const MANY_SEARCHES: &str =
+    "There are too many searches under way. Wait for one, or cancel it.";
+pub const FAILED: &str = "ferruxe could not do it: something failed inside.";
 pub const NOT_SHOWN: &str = "It cannot be shown. Nothing has changed.";
 pub const FILE_GONE: &str =
     "The directory is shown, but the file is not there any more, so the cursor is elsewhere.";

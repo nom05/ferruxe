@@ -5,8 +5,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::News;
+use serde_json::Value;
+
+use super::find::Search;
 use super::say::outside;
+use super::{Cancel, News, practice};
 use crate::config::state::encode;
 use crate::confine::{Judge, Limit, Refused};
 use crate::fs::archive;
@@ -24,6 +27,9 @@ pub enum What {
     Place(PathBuf),
     /// Which of these files can be in a list.
     Sift(Vec<PathBuf>),
+    Find(Search, Cancel),
+    /// A new directory to practise in, there.
+    Practice(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +44,8 @@ pub enum Outcome {
         missing: usize,
         outside: usize,
     },
+    Found(Value),
+    Practice(PathBuf),
 }
 
 impl Errand {
@@ -46,6 +54,12 @@ impl Errand {
         let outcome = match self.what {
             What::Place(path) => place(path, limit),
             What::Sift(paths) => Ok(sift(paths, limit)),
+            What::Find(search, cancel) => search.run(limit, &cancel).map(Outcome::Found),
+            What::Practice(base) => admit(&base, limit).and_then(|()| {
+                let made = practice::create(&base);
+                made.map(Outcome::Practice)
+                    .map_err(|e| format!("{}: {e}. Nothing has changed.", encode(&base)))
+            }),
         };
         News::Done {
             id: self.id,
@@ -54,7 +68,7 @@ impl Errand {
     }
 }
 
-fn admit(path: &Path, limit: Option<&Limit>) -> Result<(), String> {
+pub(super) fn admit(path: &Path, limit: Option<&Limit>) -> Result<(), String> {
     match limit.map(|limit| (limit, limit.admits(path))) {
         None | Some((_, Ok(()))) => Ok(()),
         Some((limit, Err(Refused::Outside))) => Err(outside(limit)),

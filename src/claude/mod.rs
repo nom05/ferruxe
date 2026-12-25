@@ -4,7 +4,10 @@
 //! What this module writes for Claude is in English and is not translated.
 
 pub mod errand;
+pub mod find;
+pub mod manual;
 pub mod mcp;
+pub mod practice;
 pub mod request;
 pub mod say;
 pub mod server;

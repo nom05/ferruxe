@@ -383,6 +383,8 @@ pub struct State {
     effects: Vec<Effect>,
     /// Where the trash of the user is.
     pub trash_dir: PathBuf,
+    /// Where what Claude needs is written.
+    pub claude_dir: PathBuf,
     commands: Vec<String>,
     messages: VecDeque<String>,
     search: Option<regex::bytes::Regex>,
@@ -444,6 +446,7 @@ impl State {
             typed: 0,
             effects: Vec::new(),
             trash_dir: PathBuf::new(),
+            claude_dir: PathBuf::new(),
             commands: Vec::new(),
             messages: VecDeque::new(),
             search: None,
@@ -505,13 +508,19 @@ impl State {
         std::mem::take(&mut self.effects)
     }
 
-    /// What to save for the next session.
+    /// What to save for the next session. The directories to practise in are
+    /// of this one.
     pub fn snapshot(&self) -> state::State {
+        let stays = |tab: &&Tab| !tab.panes.iter().any(|p| self.is_practice(p.dir()));
+        let left = self.tabs.iter().filter(stays).count();
+        let active = self.tabs[..self.tab].iter().filter(stays).count();
+        let active = active.min(left.saturating_sub(1));
         state::State {
-            active_tab: self.tab,
+            active_tab: active,
             marks: self
                 .marks
                 .iter()
+                .filter(|(_, mark)| !self.is_practice(&mark.dir))
                 .map(|(name, mark)| {
                     let mark = state::Mark {
                         dir: mark.dir.clone(),
@@ -520,7 +529,7 @@ impl State {
                     (*name, mark)
                 })
                 .collect(),
-            tabs: self.tabs.iter().map(save_tab).collect(),
+            tabs: self.tabs.iter().filter(stays).map(save_tab).collect(),
             commands: self.commands.clone(),
             registers: self
                 .registers

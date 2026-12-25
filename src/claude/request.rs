@@ -4,6 +4,8 @@ use std::path::{Component, PathBuf};
 
 use serde_json::{Map, Value};
 
+use super::find::{MAX_FOUND, Search, Type};
+use super::manual;
 use crate::config::state::decode;
 use crate::text::{sanitize, truncate_end};
 
@@ -25,6 +27,13 @@ pub enum Request {
     },
     Go(PathBuf),
     Mark(Vec<PathBuf>),
+    Find(Search),
+    Manual {
+        chapter: Option<String>,
+        /// Which of the languages of the manual, if it was said.
+        lang: Option<usize>,
+    },
+    Practice,
     ShowList {
         /// Fit to be drawn.
         title: String,
@@ -88,6 +97,31 @@ impl Args<'_> {
         }
     }
 
+    fn flag(&mut self, name: &str, usual: bool) -> Result<bool, String> {
+        match self.map.remove(name) {
+            None | Some(Value::Null) => Ok(usual),
+            Some(Value::Bool(flag)) => Ok(flag),
+            Some(_) => Err(format!("`{name}` must be true or false.")),
+        }
+    }
+
+    fn one_of<T: Copy>(
+        &mut self,
+        name: &str,
+        choices: impl Iterator<Item = (&'static str, T)> + Clone,
+    ) -> Result<Option<T>, String> {
+        let Some(text) = self.text(name)? else {
+            return Ok(None);
+        };
+        match choices.clone().find(|(known, _)| *known == text) {
+            Some((_, value)) => Ok(Some(value)),
+            None => {
+                let known: Vec<&str> = choices.map(|(known, _)| known).collect();
+                Err(format!("`{name}` must be one of: {}.", known.join(", ")))
+            }
+        }
+    }
+
     fn paths(&mut self) -> Result<Vec<PathBuf>, String> {
         let given = match self.map.remove("paths") {
             Some(Value::Array(given)) => given,
@@ -135,6 +169,27 @@ impl Request {
                 let to = args.text("path")?;
                 Self::Go(path(&args.required("path", to)?)?)
             }
+            "find" => {
+                let dir = args.text("directory")?;
+                let most = args.number("limit")?.unwrap_or(MAX_FOUND as u64);
+                Self::Find(Search {
+                    dir: path(&args.required("directory", dir)?)?,
+                    pattern: args.text("pattern")?,
+                    kind: args.one_of("type", Type::ALL.into_iter())?,
+                    min_size: args.number("min_size")?,
+                    max_size: args.number("max_size")?,
+                    after: args.text("modified_after")?,
+                    before: args.text("modified_before")?,
+                    recursive: args.flag("recursive", true)?,
+                    hidden: args.flag("hidden", false)?,
+                    most: usize::try_from(most).map_or(MAX_FOUND, |n| n.min(MAX_FOUND)),
+                })
+            }
+            "manual" => Self::Manual {
+                chapter: args.text("chapter")?,
+                lang: args.one_of("language", (0..).zip(manual::LANGS).map(|(i, l)| (l, i)))?,
+            },
+            "practice" => Self::Practice,
             "mark" => Self::Mark(args.paths()?),
             "show_list" => {
                 let given = args.text("title")?;

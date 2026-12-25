@@ -7,7 +7,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::panic::{UnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, UnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,8 +21,8 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
-use crate::claude::Order;
 use crate::claude::server::Server;
+use crate::claude::{News, Order, practice, say};
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
 use crate::confine::Refused;
@@ -69,6 +69,11 @@ impl Mailbox {
     }
 
     fn spawn(&self, name: &str, work: impl FnOnce(&Mailbox) + Send + 'static) {
+        self.try_spawn(name, work);
+    }
+
+    /// Says whether there is somebody to do it.
+    fn try_spawn(&self, name: &str, work: impl FnOnce(&Mailbox) + Send + 'static) -> bool {
         let mailbox = self.clone();
         let started = std::thread::Builder::new()
             .name(name.into())
@@ -76,7 +81,9 @@ impl Mailbox {
         if let Err(e) = started {
             let text = Text::new("app-no-thread").with("why", explain(&e));
             self.send(Message::Notice(Severity::Error, text));
+            return false;
         }
+        true
     }
 }
 
@@ -303,6 +310,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
     state.choosing = options.choose_file.is_some();
     let trash = Trash::from_env(&paths.home);
     state.trash_dir = trash.home().to_path_buf();
+    state.claude_dir = paths.claude_dir();
     let effects = state.start(&dirs, &session, &cwd);
 
     term::install_panic_hook();
@@ -366,8 +374,15 @@ pub fn run(options: Options) -> Result<u8, Text> {
     drop(term);
     queue.stop(CLEAN_UP);
     scratch.remove();
+    for dir in state.practice_dirs() {
+        if !practice::remove(dir) {
+            let text = Text::new("claude-practice-kept").with("path", state.display_path(dir));
+            // There may be nobody to read it.
+            let _ = writeln!(io::stderr(), "ferruxe: {}", state.catalog().text(&text));
+        }
+    }
     if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
-        fs::write(&file, state.pane().dir().as_os_str().as_bytes())
+        fs::write(&file, state.last_dir().as_os_str().as_bytes())
             .map_err(|e| at(&file, explain(&e)))?;
     }
     if matches!(quit, Quit::Save) {
@@ -528,9 +543,21 @@ impl App {
     fn claude(&mut self, order: Order) {
         match order {
             Order::Reply { call, reply } => self.with_server(|server| server.reply(&call, reply)),
-            Order::Run(errand) => self.mailbox.spawn("claude", move |mailbox| {
-                mailbox.send(Message::Claude(errand.run()));
-            }),
+            Order::Run(errand) => {
+                let id = errand.id;
+                // Somebody waits for an answer, whatever happens.
+                let failed = move || {
+                    let outcome = Err(say::FAILED.into());
+                    Message::Claude(News::Done { id, outcome })
+                };
+                let started = self.mailbox.try_spawn("claude", move |mailbox| {
+                    let news = catch_unwind(AssertUnwindSafe(|| errand.run()));
+                    mailbox.send(news.map_or_else(|_| failed(), Message::Claude));
+                });
+                if !started {
+                    self.mailbox.send(failed());
+                }
+            }
         }
     }
 

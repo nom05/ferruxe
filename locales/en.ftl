@@ -839,3 +839,5 @@ claude-listed =
        *[other] Claude: { $title }, { $n } files
     }
 claude-key-dropped = Claude has just changed the pane: key discarded
+claude-practice = Claude: directory to practise in, { $path }
+claude-practice-kept = { $path } is kept: it has something that is not from the course

@@ -839,3 +839,5 @@ claude-listed =
        *[other] Claude: { $title }, { $n } ficheiros
     }
 claude-key-dropped = Claude acaba de cambiar o panel: tecla descartada
+claude-practice = Claude: directorio de prácticas, { $path }
+claude-practice-kept = consérvase { $path }: ten algo que non é do cursiño

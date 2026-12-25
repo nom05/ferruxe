@@ -839,3 +839,5 @@ claude-listed =
        *[other] Claude : { $title }, { $n } fichiers
     }
 claude-key-dropped = Claude vient de changer le panneau : touche ignorée
+claude-practice = Claude : répertoire d'exercices, { $path }
+claude-practice-kept = { $path } est conservé : il contient autre chose que les fichiers du cours

@@ -1,8 +1,8 @@
 //! Claude at the side: what it sees, when it may change something and what
 //! happens then. The time comes from outside, as everything else.
 
-use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -10,14 +10,14 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::files::Extent;
-use super::{Effect, Goal, Mode, Pane, Pending, Source, State};
+use super::{Effect, Goal, Mode, Pane, Pending, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
 use crate::claude::request::Request;
-use crate::claude::{Call, News, Order, Reply, VERSION, describe, say};
+use crate::claude::{Call, News, Order, Reply, VERSION, describe, manual, say};
 use crate::config::View;
 use crate::config::state::encode;
 use crate::fs::Member;
-use crate::i18n::Text;
+use crate::i18n::{Lang, Text};
 use crate::input::{Key, keys_to_string};
 use crate::ops::JobState;
 
@@ -34,6 +34,8 @@ const REST: Duration = Duration::from_secs(1);
 const STUNNED: Duration = Duration::from_millis(500);
 /// How long a disk may take.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// Searches at the same time.
+const SEARCHES: usize = 4;
 
 #[derive(Debug, Clone)]
 struct Wait {
@@ -63,6 +65,8 @@ enum Wish {
     Go {
         file: Option<PathBuf>,
     },
+    /// The new tab is there already.
+    Practice,
     List {
         title: String,
         missing: usize,
@@ -94,6 +98,7 @@ pub(super) struct Aside {
     /// Until when keys are discarded.
     stunned: Option<Duration>,
     doing: Option<Doing>,
+    finding: HashMap<u64, Call>,
     /// The files that Claude marked.
     marked: HashSet<PathBuf>,
 }
@@ -141,6 +146,7 @@ impl State {
             }
             News::Gone(client) => {
                 self.aside.waits.retain(|w| w.call.client != client);
+                self.aside.finding.retain(|_, c| c.client != client);
                 if matches!(&self.aside.doing, Some(d) if d.call.client == client) {
                     self.give_up(say::BUSY);
                 }
@@ -150,6 +156,7 @@ impl State {
             }
             News::Cancelled(call) => {
                 self.aside.waits.retain(|w| w.call != call);
+                self.aside.finding.retain(|_, c| *c != call);
                 if matches!(&self.aside.doing, Some(d) if d.call == call) {
                     self.give_up(say::BUSY);
                 }
@@ -184,8 +191,28 @@ impl State {
                 self.aside.unseen = true;
                 self.serve_waits();
             }
-            Request::Go(_) | Request::Mark(_) | Request::ShowList { .. } if !self.may_act() => {
+            Request::Find(_) if self.aside.finding.len() >= SEARCHES => {
+                self.reply(call, Err(say::MANY_SEARCHES.into()));
+            }
+            Request::Find(search) => {
+                let what = What::Find(search, call.cancel.clone());
+                let id = self.send(what);
+                self.aside.finding.insert(id, call);
+            }
+            Request::Manual { chapter, lang } => {
+                // Galician reads Spanish better than English.
+                let theirs = usize::from(!matches!(self.lang, Lang::Es | Lang::Gl));
+                let page = manual::read(chapter.as_deref(), lang.unwrap_or(theirs));
+                self.reply(call, page.map(Value::String));
+            }
+            Request::Go(_) | Request::Mark(_) | Request::ShowList { .. } | Request::Practice
+                if !self.may_act() =>
+            {
                 self.reply(call, Err(say::BUSY.into()));
+            }
+            Request::Practice => {
+                let base = self.claude_dir.clone();
+                self.look_first(call, What::Practice(base), Wish::Practice);
             }
             Request::Go(path) => {
                 self.look_first(call, What::Place(path), Wish::Go { file: None });
@@ -225,11 +252,16 @@ impl State {
         self.aside.last_key = Some(self.aside.now);
     }
 
-    fn look_first(&mut self, call: Call, what: What, wish: Wish) {
+    fn send(&mut self, what: What) -> u64 {
         let id = self.fresh_id();
         let limit = self.config.confine.clone();
         let errand = Errand { id, limit, what };
         self.effects.push(Effect::Claude(Order::Run(errand)));
+        id
+    }
+
+    fn look_first(&mut self, call: Call, what: What, wish: Wish) {
+        let id = self.send(what);
         self.aside.doing = Some(Doing {
             call,
             until: self.aside.now + PATIENCE,
@@ -238,6 +270,17 @@ impl State {
     }
 
     fn errand_done(&mut self, id: u64, outcome: Result<Outcome, String>) {
+        if let Ok(Outcome::Practice(dir)) = &outcome {
+            // It is there, whatever happens now.
+            self.aside.practice.push(dir.clone());
+        }
+        if let Some(call) = self.aside.finding.remove(&id) {
+            let reply = outcome.map(|outcome| match outcome {
+                Outcome::Found(found) => found,
+                _ => Value::Null,
+            });
+            return self.reply(call, reply);
+        }
         let is_it = |d: &mut Doing| matches!(&d.stage, Stage::Looking { id: i, .. } if *i == id);
         // The user may have typed since then: then nobody waits for this.
         let Some(doing) = self.aside.doing.take_if(is_it) else {
@@ -287,7 +330,15 @@ impl State {
                     outside,
                 }
             }
-            (Outcome::Sifted { .. }, Wish::Go { .. }) => return,
+            (Outcome::Practice(dir), _) => {
+                let panes = [(); 2].map(|()| Pane::new(dir.clone()));
+                let tab = Tab::new(panes, self.current_tab().view);
+                self.tab += 1;
+                self.tabs.insert(self.tab, tab);
+                self.navigate(dir, Goal::Remembered);
+                Wish::Practice
+            }
+            (Outcome::Sifted { .. } | Outcome::Found(_), _) => return,
         };
         let Some(pending) = &self.pane().pending else {
             // The limit changed meanwhile.
@@ -318,6 +369,11 @@ impl State {
             return self.reply(doing.call, Err(say::failed(why)));
         }
         let reply = match wish {
+            Wish::Practice => {
+                let shown = self.display_path(to.dir());
+                self.acted(Text::new("claude-practice").with("path", shown));
+                Ok(json!({ "directory": encode(to.dir()) }))
+            }
             Wish::Go { file } => {
                 if let Some(file) = &file {
                     self.pane_mut().reveal(file);
@@ -418,7 +474,15 @@ impl State {
         let Some(doing) = self.aside.doing.take() else {
             return;
         };
-        if let Stage::Arriving { .. } = doing.stage {
+        let wish = match &doing.stage {
+            Stage::Arriving { wish, .. } => Some(wish),
+            Stage::Looking { .. } => None,
+        };
+        if let Some(Wish::Practice) = wish {
+            // The tabs have not changed since: that takes a key.
+            self.tabs.remove(self.tab);
+            self.tab -= 1;
+        } else if wish.is_some() {
             let active = self.current_tab().active;
             self.pane_mut().pending = None;
             // It may have missed something in the meantime.
@@ -635,6 +699,23 @@ impl State {
     }
 
     // --- Practising ------------------------------------------------------
+
+    /// The directories to practise in made in this session, to remove them.
+    pub fn practice_dirs(&self) -> &[PathBuf] {
+        &self.aside.practice
+    }
+
+    pub(super) fn is_practice(&self, dir: &Path) -> bool {
+        self.aside.practice.iter().any(|made| dir.starts_with(made))
+    }
+
+    /// The directory to leave the shell in. Those to practise in will be gone.
+    pub fn last_dir(&self) -> &Path {
+        let tabs = self.tabs.iter().map(|tab| tab.panes[tab.active].dir());
+        let mut dirs = std::iter::once(self.pane().dir()).chain(tabs);
+        dirs.find(|dir| !self.is_practice(dir))
+            .unwrap_or(&self.home)
+    }
 
     /// The directory to practise in where the active pane is.
     fn practising(&self) -> Option<&Path> {
