@@ -1,6 +1,7 @@
 //! Claude at the side: what it sees, when it may change something and what
 //! happens then. The time comes from outside, as everything else.
 
+use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -8,11 +9,15 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::{Effect, Mode, Pane, State};
+use super::files::Extent;
+use super::{Effect, Goal, Mode, Pane, Pending, Source, State};
+use crate::claude::errand::{Errand, Outcome, What};
 use crate::claude::request::Request;
-use crate::claude::{Call, News, Order, Reply, VERSION, describe};
+use crate::claude::{Call, News, Order, Reply, VERSION, describe, say};
 use crate::config::View;
 use crate::config::state::encode;
+use crate::fs::Member;
+use crate::i18n::Text;
 use crate::input::{Key, keys_to_string};
 use crate::ops::JobState;
 
@@ -23,11 +28,46 @@ const NAMED_BYTES: usize = 100 * 1024;
 /// How long nothing has to happen before a change is told.
 const CALM: Duration = Duration::from_millis(500);
 
+/// How long the user must have been without typing for Claude to act.
+const REST: Duration = Duration::from_secs(1);
+/// After Claude acts, keys were meant for what there was before.
+const STUNNED: Duration = Duration::from_millis(500);
+/// How long a disk may take.
+const PATIENCE: Duration = Duration::from_secs(30);
+
 #[derive(Debug, Clone)]
 struct Wait {
     call: Call,
     revision: u64,
     until: Duration,
+}
+
+/// A change of Claude that is under way: there is one at a time.
+#[derive(Debug)]
+struct Doing {
+    call: Call,
+    until: Duration,
+    stage: Stage,
+}
+
+#[derive(Debug)]
+enum Stage {
+    /// A worker looks at the disk.
+    Looking { id: u64, wish: Wish },
+    /// The active pane reads the place.
+    Arriving { to: Source, wish: Wish },
+}
+
+#[derive(Debug, Clone)]
+enum Wish {
+    Go {
+        file: Option<PathBuf>,
+    },
+    List {
+        title: String,
+        missing: usize,
+        outside: usize,
+    },
 }
 
 /// What there is to know about whoever is at the side.
@@ -50,6 +90,12 @@ pub(super) struct Aside {
     practice: Vec<PathBuf>,
     /// The last command of Normal mode, only if it was typed in one of them.
     last_command: Option<String>,
+    last_key: Option<Duration>,
+    /// Until when keys are discarded.
+    stunned: Option<Duration>,
+    doing: Option<Doing>,
+    /// The files that Claude marked.
+    marked: HashSet<PathBuf>,
 }
 
 impl State {
@@ -61,6 +107,9 @@ impl State {
     /// Says what time it is, and gives what was waiting for it.
     pub fn tick(&mut self, now: Duration) -> Vec<Effect> {
         self.aside.now = now;
+        if self.aside.doing.as_ref().is_some_and(|d| now >= d.until) {
+            self.give_up(say::SLOW);
+        }
         self.serve_waits();
         std::mem::take(&mut self.effects)
     }
@@ -68,13 +117,12 @@ impl State {
     /// When `tick` has something to do.
     pub fn deadline(&self) -> Option<Duration> {
         let aside = &self.aside;
-        let first = aside.waits.iter().map(|w| w.until).min()?;
-        let look = aside.unseen && self.is_quiet();
-        Some(if look {
-            first.min(aside.stirred + CALM)
-        } else {
-            first
-        })
+        let look = !aside.waits.is_empty() && aside.unseen && self.is_quiet();
+        let waits = aside.waits.iter().map(|w| w.until);
+        waits
+            .chain(aside.doing.iter().map(|d| d.until))
+            .chain(look.then_some(aside.stirred + CALM))
+            .min()
     }
 
     /// Nothing is half done.
@@ -93,11 +141,20 @@ impl State {
             }
             News::Gone(client) => {
                 self.aside.waits.retain(|w| w.call.client != client);
+                if matches!(&self.aside.doing, Some(d) if d.call.client == client) {
+                    self.give_up(say::BUSY);
+                }
                 if self.aside.client == Some(client) {
                     self.aside.client = None;
                 }
             }
-            News::Cancelled(call) => self.aside.waits.retain(|w| w.call != call),
+            News::Cancelled(call) => {
+                self.aside.waits.retain(|w| w.call != call);
+                if matches!(&self.aside.doing, Some(d) if d.call == call) {
+                    self.give_up(say::BUSY);
+                }
+            }
+            News::Done { id, outcome } => self.errand_done(id, outcome),
             News::Asked { call, tool, args } => match Request::parse(&tool, args) {
                 Ok(request) => self.asked(call, request),
                 Err(why) => self.reply(call, Err(why)),
@@ -127,7 +184,248 @@ impl State {
                 self.aside.unseen = true;
                 self.serve_waits();
             }
+            Request::Go(_) | Request::Mark(_) | Request::ShowList { .. } if !self.may_act() => {
+                self.reply(call, Err(say::BUSY.into()));
+            }
+            Request::Go(path) => {
+                self.look_first(call, What::Place(path), Wish::Go { file: None });
+            }
+            Request::Mark(paths) => {
+                let reply = self.mark_for_claude(paths);
+                self.reply(call, reply);
+            }
+            Request::ShowList { title, paths } => {
+                let wish = Wish::List {
+                    title,
+                    missing: 0,
+                    outside: 0,
+                };
+                self.look_first(call, What::Sift(paths), wish);
+            }
         }
+    }
+
+    // --- Changing what the user sees -------------------------------------
+
+    /// The user is not in the middle of anything. The danger is that the
+    /// cursor moves when they are about to press `dd`.
+    fn may_act(&self) -> bool {
+        let aside = &self.aside;
+        matches!(self.mode, Mode::Normal)
+            && self.is_quiet()
+            && aside.doing.is_none()
+            && self.renaming.is_none()
+            && self.checking.is_none()
+            && aside.last_key.is_none_or(|key| aside.now >= key + REST)
+    }
+
+    /// The user is there: a key was pressed, or a program gave the terminal
+    /// back.
+    pub(super) fn noticed_user(&mut self) {
+        self.aside.last_key = Some(self.aside.now);
+    }
+
+    fn look_first(&mut self, call: Call, what: What, wish: Wish) {
+        let id = self.fresh_id();
+        let limit = self.config.confine.clone();
+        let errand = Errand { id, limit, what };
+        self.effects.push(Effect::Claude(Order::Run(errand)));
+        self.aside.doing = Some(Doing {
+            call,
+            until: self.aside.now + PATIENCE,
+            stage: Stage::Looking { id, wish },
+        });
+    }
+
+    fn errand_done(&mut self, id: u64, outcome: Result<Outcome, String>) {
+        let is_it = |d: &mut Doing| matches!(&d.stage, Stage::Looking { id: i, .. } if *i == id);
+        // The user may have typed since then: then nobody waits for this.
+        let Some(doing) = self.aside.doing.take_if(is_it) else {
+            return;
+        };
+        let Doing { call, until, stage } = doing;
+        let Stage::Looking { wish, .. } = stage else {
+            return;
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(why) => return self.reply(call, Err(why)),
+        };
+        // Something else may have happened.
+        if !self.may_act() {
+            return self.reply(call, Err(say::BUSY.into()));
+        }
+        let wish = match (outcome, wish) {
+            (Outcome::Place { dir, file }, _) => {
+                let goal = file.clone().map_or(Goal::Remembered, Goal::File);
+                self.navigate(dir, goal);
+                Wish::Go { file }
+            }
+            (
+                Outcome::Sifted {
+                    there,
+                    missing,
+                    outside,
+                },
+                Wish::List { title, .. },
+            ) => {
+                if there.is_empty() {
+                    let limit = self.config.confine.as_ref();
+                    let why = say::nothing_to_list(missing, outside, limit);
+                    return self.reply(call, Err(why));
+                }
+                // An archive is not a directory to go back to.
+                let pane = self.pane();
+                let origin = pane.archive_dir().unwrap_or(pane.dir()).to_path_buf();
+                let members = there.into_iter().map(|path| Member::new(path, None));
+                let (what, active) = (Text::raw(title.clone()), self.current_tab().active);
+                let members = members.collect();
+                self.open_list(active, what, Extent::Whole, origin, members, false);
+                Wish::List {
+                    title,
+                    missing,
+                    outside,
+                }
+            }
+            (Outcome::Sifted { .. }, Wish::Go { .. }) => return,
+        };
+        let Some(pending) = &self.pane().pending else {
+            // The limit changed meanwhile.
+            return self.reply(call, Err(say::NOT_SHOWN.into()));
+        };
+        let to = pending.source.clone();
+        self.aside.doing = Some(Doing {
+            call,
+            until,
+            stage: Stage::Arriving { to, wish },
+        });
+    }
+
+    /// After each message: whether the place that Claude asked for is there.
+    pub(super) fn follow_claude(&mut self) {
+        if self.pane().is_navigating() {
+            return;
+        }
+        let arriving = |d: &mut Doing| matches!(d.stage, Stage::Arriving { .. });
+        let Some(doing) = self.aside.doing.take_if(arriving) else {
+            return;
+        };
+        let Stage::Arriving { to, wish } = doing.stage else {
+            return;
+        };
+        if self.pane().source != to {
+            let why = self.notice.as_ref().map_or("", |(_, text)| text);
+            return self.reply(doing.call, Err(say::failed(why)));
+        }
+        let reply = match wish {
+            Wish::Go { file } => {
+                if let Some(file) = &file {
+                    self.pane_mut().reveal(file);
+                }
+                let at = self.pane().current_path();
+                let shown = file.as_deref().unwrap_or(to.dir());
+                let shown = self.display_path(shown);
+                self.acted(Text::new("claude-went").with("path", shown));
+                if file.is_some() && file != at {
+                    Err(say::FILE_GONE.into())
+                } else {
+                    Ok(json!({
+                        "directory": encode(to.dir()),
+                        "cursor": at.map(|path| encode(&path)),
+                    }))
+                }
+            }
+            Wish::List {
+                title,
+                missing,
+                outside,
+            } => {
+                let listed = self.pane().listing.as_ref().map_or(0, |l| l.entries.len());
+                let mut text = Text::new("claude-listed")
+                    .with("title", title)
+                    .with("n", listed);
+                if let Some(limit) = self.config.confine.as_ref().filter(|_| outside > 0) {
+                    let also = Text::new("list-outside")
+                        .with("n", outside)
+                        .with("limit", limit.shown());
+                    let both = Text::new("list-outside-too");
+                    text = both.with("what", text).with("also", also);
+                }
+                self.acted(text);
+                let mut reply = json!({ "listed": listed, "missing": missing });
+                if let Some(limit) = &self.config.confine {
+                    reply["outside_the_limit"] = json!(outside);
+                    reply["limit"] = json!(encode(limit.path()));
+                }
+                Ok(reply)
+            }
+        };
+        let reply = reply.map(|value| self.with_revision(value));
+        self.reply(doing.call, reply);
+    }
+
+    /// All of them or none.
+    fn mark_for_claude(&mut self, paths: Vec<PathBuf>) -> Reply {
+        let pane = self.pane();
+        let theirs = pane.marked != self.aside.marked;
+        if theirs && !pane.marked.is_empty() {
+            return Err(say::THEIR_MARKS.into());
+        }
+        let mut missing: HashSet<PathBuf> = paths.into_iter().collect();
+        let wanted = missing.clone();
+        for path in (0..pane.len()).filter_map(|i| pane.path(i)) {
+            missing.remove(&path);
+        }
+        if !missing.is_empty() {
+            let missing = missing.iter().map(PathBuf::as_path);
+            return Err(say::not_visible(missing));
+        }
+        let n = wanted.len();
+        self.aside.marked.clone_from(&wanted);
+        self.pane_mut().marked = wanted;
+        self.acted(Text::new("claude-marked").with("n", n));
+        Ok(self.with_revision(json!({ "marked": n })))
+    }
+
+    fn with_revision(&mut self, mut value: Value) -> Value {
+        value["revision"] = self.look()["revision"].clone();
+        value
+    }
+
+    /// Something has just changed because of Claude. It is told, and the keys
+    /// that were on their way are not for this.
+    fn acted(&mut self, text: Text) {
+        // What an operation of the user leaves does not move the cursor now.
+        self.typed += 1;
+        self.aside.stunned = Some(self.aside.now + STUNNED);
+        self.info(text);
+    }
+
+    /// Whether the next key is discarded.
+    pub(super) fn is_stunned(&self) -> bool {
+        self.aside.stunned.is_some_and(|end| self.aside.now < end)
+    }
+
+    /// A key arrives while a change is under way: the user goes first.
+    pub(super) fn yield_to_user(&mut self) {
+        if self.aside.doing.is_some() {
+            self.give_up(say::BUSY);
+        }
+    }
+
+    /// Leaves the change that is under way. The pane stays as it is.
+    fn give_up(&mut self, why: &str) {
+        let Some(doing) = self.aside.doing.take() else {
+            return;
+        };
+        if let Stage::Arriving { .. } = doing.stage {
+            let active = self.current_tab().active;
+            self.pane_mut().pending = None;
+            // It may have missed something in the meantime.
+            let place = self.pane().source.clone();
+            self.request(self.tab, active, Pending::climbing(place, Goal::Refresh));
+        }
+        self.reply(doing.call, Err(why.into()));
     }
 
     // --- Waiting ---------------------------------------------------------

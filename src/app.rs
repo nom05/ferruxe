@@ -528,6 +528,9 @@ impl App {
     fn claude(&mut self, order: Order) {
         match order {
             Order::Reply { call, reply } => self.with_server(|server| server.reply(&call, reply)),
+            Order::Run(errand) => self.mailbox.spawn("claude", move |mailbox| {
+                mailbox.send(Message::Claude(errand.run()));
+            }),
         }
     }
 
@@ -965,6 +968,9 @@ impl App {
 
     /// Back from lending the terminal: its size and the files may be others.
     fn resume<T>(&mut self, result: io::Result<io::Result<T>>) -> Option<T> {
+        // The clock stopped meanwhile.
+        let effects = self.state.tick(self.started.elapsed());
+        self.execute(effects);
         if let Ok(size) = crossterm::terminal::size() {
             let effects = self.state.resize(size);
             self.execute(effects);

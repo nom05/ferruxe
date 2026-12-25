@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use super::request::MAX_WAIT;
+use super::request::{MAX_PATHS, MAX_WAIT};
 
 /// What Claude knows from the start.
 pub const INSTRUCTIONS: &str = "\
@@ -35,6 +35,15 @@ fn tool(name: &str, looks: bool, description: &str, properties: Value, required:
             "destructiveHint": false,
             "openWorldHint": false,
         },
+    })
+}
+
+fn paths(description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "string" },
+        "maxItems": MAX_PATHS,
+        "description": description,
     })
 }
 
@@ -72,6 +81,43 @@ pub fn all() -> Vec<Value> {
                 },
             }),
             &["revision"],
+        ),
+        tool(
+            "go",
+            false,
+            "Takes the active pane of the user to a directory, or the cursor to a file, that is \
+             shown even if it is hidden. It opens nothing, and `Ctrl-o` takes the user back.",
+            json!({
+                "path": { "type": "string", "description": "Absolute path." },
+            }),
+            &["path"],
+        ),
+        tool(
+            "mark",
+            false,
+            "Marks files that are visible in the active pane, so that the next command of the \
+             user, such as `dd` or `yy`, works on them. It marks all of them or none, and it \
+             refuses if the user has already marked others. Your own marks are replaced, and no \
+             paths at all takes them away. For files of several directories, use `show_list`.",
+            json!({ "paths": paths("Absolute paths of visible files.") }),
+            &["paths"],
+        ),
+        tool(
+            "show_list",
+            false,
+            "Shows files of any directories as a list in the active pane. There the user can work \
+             on them as in a directory: `3dd` cuts three, `zd` takes one out of the list and \
+             leaves the file alone, `gf` goes to its directory, and `Ctrl-o` goes back. The files \
+             keep your order. Those that do not exist are left out, and it says how many.",
+            json!({
+                "title": {
+                    "type": "string",
+                    "description": "What the files are, in the language of the user. Short: it \
+                                    is cut to 60 columns.",
+                },
+                "paths": paths("Absolute paths."),
+            }),
+            &["title", "paths"],
         ),
     ]
 }

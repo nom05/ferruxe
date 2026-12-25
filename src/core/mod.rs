@@ -615,6 +615,7 @@ impl State {
     // --- Input -----------------------------------------------------------
 
     pub fn push_key(&mut self, key: Key) {
+        self.noticed_user();
         self.typeahead.push_back((key, false));
     }
 
@@ -640,6 +641,16 @@ impl State {
 
     /// Handles the next key. `None` when there is none, or when it must wait.
     pub fn step(&mut self, patient: bool) -> Option<Vec<Effect>> {
+        if !self.typeahead.is_empty() {
+            if self.is_stunned() {
+                self.typeahead.pop_front();
+                self.show_hints = false;
+                self.warn("claude-key-dropped");
+                self.settle();
+                return Some(std::mem::take(&mut self.effects));
+            }
+            self.yield_to_user();
+        }
         if patient && self.is_waiting() {
             return None;
         }
@@ -1476,6 +1487,7 @@ impl State {
             Message::Job(event) => self.job_event(event),
             Message::Claude(news) => self.claude_news(news),
         }
+        self.follow_claude();
         self.settle();
         self.stir(false);
         std::mem::take(&mut self.effects)
@@ -1795,6 +1807,7 @@ impl State {
 
     /// Something ran in the foreground and may have changed anything.
     pub fn returned(&mut self) -> Vec<Effect> {
+        self.noticed_user();
         // The terminal may have forgotten the pictures it had.
         self.previewed = None;
         for (p, _) in self.layout().panes {

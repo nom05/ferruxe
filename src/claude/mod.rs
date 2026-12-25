@@ -3,8 +3,10 @@
 //!
 //! What this module writes for Claude is in English and is not translated.
 
+pub mod errand;
 pub mod mcp;
 pub mod request;
+pub mod say;
 pub mod server;
 pub mod tools;
 pub mod wire;
@@ -65,12 +67,18 @@ pub enum News {
         args: Value,
     },
     Cancelled(Call),
+    /// What a worker found. The error is for Claude.
+    Done {
+        id: u64,
+        outcome: Result<errand::Outcome, String>,
+    },
 }
 
 /// What `core` asks to be done.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
     Reply { call: Call, reply: Reply },
+    Run(errand::Errand),
 }
 
 fn kind_name(kind: Kind) -> &'static str {

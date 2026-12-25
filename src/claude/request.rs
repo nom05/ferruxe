@@ -1,10 +1,19 @@
 //! What Claude may ask for. Pure: it reads the words and touches nothing.
 
+use std::path::{Component, PathBuf};
+
 use serde_json::{Map, Value};
+
+use crate::config::state::decode;
+use crate::text::{sanitize, truncate_end};
 
 /// The longest that a `wait` waits, in seconds. Claude Code sends to the
 /// background the calls that take two minutes.
 pub const MAX_WAIT: u64 = 90;
+/// Paths of a list, or to mark.
+pub const MAX_PATHS: usize = 10_000;
+/// Cells of the title of a list.
+pub const MAX_TITLE: usize = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
@@ -14,6 +23,39 @@ pub enum Request {
         revision: u64,
         seconds: u64,
     },
+    Go(PathBuf),
+    Mark(Vec<PathBuf>),
+    ShowList {
+        /// Fit to be drawn.
+        title: String,
+        paths: Vec<PathBuf>,
+    },
+}
+
+/// A path as `state` gives them.
+fn path(text: &str) -> Result<PathBuf, String> {
+    let path = decode(text);
+    let why = if !path.is_absolute() {
+        "is not absolute"
+    } else if path.components().any(|c| c == Component::ParentDir) {
+        "has `..`"
+    } else if path.as_os_str().as_encoded_bytes().contains(&0) {
+        "has a zero byte"
+    } else {
+        // `/x/` and `/x` are the same place.
+        return Ok(path.components().collect());
+    };
+    Err(format!("The path {} {why}.", Value::from(text)))
+}
+
+/// In one line, and without anything that acts on the terminal.
+fn title(text: &str) -> Result<String, String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let line = sanitize(&words.join(" ")).into_owned();
+    if line.is_empty() {
+        return Err("The title is empty.".into());
+    }
+    Ok(truncate_end(&line, MAX_TITLE).into_owned())
 }
 
 /// The arguments of a call. Those that nobody reads are an error: a word
@@ -36,6 +78,31 @@ impl Args<'_> {
                 None => Err(format!("`{name}` must be a whole number, not negative.")),
             },
         }
+    }
+
+    fn text(&mut self, name: &str) -> Result<Option<String>, String> {
+        match self.map.remove(name) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) => Ok(Some(text)),
+            Some(_) => Err(format!("`{name}` must be a string.")),
+        }
+    }
+
+    fn paths(&mut self) -> Result<Vec<PathBuf>, String> {
+        let given = match self.map.remove("paths") {
+            Some(Value::Array(given)) => given,
+            None => return self.required("paths", None),
+            Some(_) => return Err("`paths` must be an array.".into()),
+        };
+        if given.len() > MAX_PATHS {
+            return Err(format!("{MAX_PATHS} paths at most."));
+        }
+        let mut paths = Vec::with_capacity(given.len());
+        for value in &given {
+            let text = value.as_str().ok_or("Each path must be a string.")?;
+            paths.push(path(text)?);
+        }
+        Ok(paths)
     }
 
     fn finish(self) -> Result<(), String> {
@@ -63,6 +130,20 @@ impl Request {
                     revision: args.required("revision", revision)?,
                     seconds: seconds.min(MAX_WAIT),
                 }
+            }
+            "go" => {
+                let to = args.text("path")?;
+                Self::Go(path(&args.required("path", to)?)?)
+            }
+            "mark" => Self::Mark(args.paths()?),
+            "show_list" => {
+                let given = args.text("title")?;
+                let title = title(&args.required("title", given)?)?;
+                let paths = args.paths()?;
+                if paths.is_empty() {
+                    return Err("There are no paths.".into());
+                }
+                Self::ShowList { title, paths }
             }
             _ => return Err(format!("There is no tool `{tool}`.")),
         };

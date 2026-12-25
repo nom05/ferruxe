@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, SystemTime};
 
+use ferruxe::claude::Order;
 use ferruxe::config::{self, Loaded, state as saved};
 use ferruxe::core::{Effect, JobOrder, Message, Question, State};
 use ferruxe::find;
@@ -32,6 +33,8 @@ pub struct Harness {
     pub trash: PathBuf,
     queue: Queue,
     events: Receiver<Event>,
+    /// What Claude needs from the disk stays in `others`.
+    pub hold: bool,
     /// What the clock of the state says.
     pub now: Duration,
     /// Conflicts that got their answer, as job and conflict.
@@ -118,6 +121,7 @@ impl Harness {
             trash,
             queue,
             events,
+            hold: false,
             now: Duration::ZERO,
             answered: HashSet::new(),
             far,
@@ -247,6 +251,7 @@ impl Harness {
                     }
                     continue;
                 }
+                Effect::Claude(Order::Run(errand)) if !self.hold => Message::Claude(errand.run()),
                 Effect::Watch(_) | Effect::CancelPreview | Effect::FindStop => continue,
                 other => {
                     self.others.push(other);

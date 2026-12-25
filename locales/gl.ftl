@@ -826,3 +826,16 @@ import-icon-suffix = ferruxe non engade sufixos aos nomes
 
 # Claude
 claude-dir-not-ours = o directorio do socket non é teu ou non é un directorio
+claude-went = Claude: a { $path }
+claude-marked =
+    { $n ->
+        [0] Claude: marcas quitadas
+        [one] Claude: { $n } ficheiro marcado
+       *[other] Claude: { $n } ficheiros marcados
+    }
+claude-listed =
+    { $n ->
+        [one] Claude: { $title }, { $n } ficheiro
+       *[other] Claude: { $title }, { $n } ficheiros
+    }
+claude-key-dropped = Claude acaba de cambiar o panel: tecla descartada

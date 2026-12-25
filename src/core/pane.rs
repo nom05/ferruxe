@@ -547,6 +547,19 @@ impl Pane {
         self.refilter(cursor.as_deref(), anchor.as_deref());
     }
 
+    /// Puts the cursor on a file of the listing, whatever hides it.
+    pub fn reveal(&mut self, path: &Path) {
+        if self.position(path).is_none() {
+            let name = path.file_name().unwrap_or_default();
+            self.show_hidden |= name.as_encoded_bytes().starts_with(b".");
+            self.refilter(Some(path), None);
+        }
+        if self.position(path).is_none() {
+            self.filter = Filter::default();
+        }
+        self.refilter(Some(path), None);
+    }
+
     /// Takes files out of the list, without asking the disk.
     pub fn drop_entries(&mut self, paths: &HashSet<PathBuf>) {
         // What is being read has them still.

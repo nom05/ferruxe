@@ -423,3 +423,440 @@ fn the_status_bar_says_that_claude_is_there() {
     s.h.carry_out(effects);
     assert!(!s.h.screen().contains("Claude"));
 }
+
+// --- Changing what the user sees -------------------------------------------
+
+/// Everything that `go`, `mark` and `show_list` could change.
+fn seen(s: &Side) -> String {
+    let state = &s.h.state;
+    let panes = state.current_tab().panes.iter().map(|p| {
+        let mut marked: Vec<_> = p.marked.iter().collect();
+        marked.sort();
+        format!(
+            "{:?} {} {marked:?} {:?}",
+            p.source,
+            p.cursor,
+            p.history.places()
+        )
+    });
+    let panes: Vec<String> = panes.collect();
+    format!(
+        "{} {} {panes:?} {:?}",
+        state.tab,
+        state.tabs.len(),
+        state.registers
+    )
+}
+
+impl Side {
+    fn error(&mut self, tool: &str, args: Value) -> String {
+        match self.ask(tool, args.clone()).1 {
+            Some(Err(why)) => why,
+            other => panic!("{tool} {args}: {other:?}"),
+        }
+    }
+
+    fn changes(&self) -> Vec<(&'static str, Value)> {
+        vec![
+            ("go", json!({ "path": self.path("d/f07") })),
+            ("mark", json!({ "paths": [self.path("d/f07")] })),
+            (
+                "show_list",
+                json!({ "title": "x", "paths": [self.path("d/f07")] }),
+            ),
+        ]
+    }
+}
+
+#[test]
+fn k08_go_leads_to_a_directory_and_to_a_file() {
+    let mut s = Side::new(|dir| {
+        for name in ["a", "b", "otro/uno", "otro/.oculto", "otro/dos"] {
+            write(&dir.join(name), "x");
+        }
+        symlink("otro", dir.join("enlace")).unwrap();
+    });
+    let to = s.path("d/otro");
+    let reply = s.ok("go", json!({ "path": to }));
+    assert_eq!(reply["directory"], s.path("d/otro"));
+    assert_eq!(reply["revision"], s.state()["revision"]);
+    assert_eq!(s.h.dir(), "~/d/otro");
+    assert_eq!(s.h.notice(), "Claude: a ~/d/otro");
+    s.rest();
+    s.h.keys("<c-o>");
+    assert_eq!(s.h.dir(), "~/d");
+
+    s.rest();
+    let to = s.path("d/otro/.oculto");
+    let reply = s.ok("go", json!({ "path": to }));
+    assert_eq!(reply["cursor"], to);
+    assert_eq!(
+        (s.h.dir().as_str(), s.h.cursor().as_str()),
+        ("~/d/otro", ".oculto")
+    );
+    // A filter does not hide it either, and is left alone if it does not.
+    s.rest();
+    s.h.keys("=uno<cr>");
+    s.rest();
+    let to = s.path("d/otro/uno");
+    s.ok("go", json!({ "path": to }));
+    assert_eq!(s.h.names_shown(), ["uno"]);
+    let to = s.path("d/otro/dos");
+    s.ok("go", json!({ "path": to }));
+    assert_eq!(s.h.cursor(), "dos");
+    // As `cd` does: the path of a link is kept.
+    let to = s.path("d/enlace/");
+    s.ok("go", json!({ "path": to }));
+    assert_eq!(s.h.dir(), "~/d/enlace");
+    // Nothing was opened.
+    assert!(s.h.others.is_empty(), "{:?}", s.h.others);
+}
+
+#[test]
+fn k08_go_to_what_is_not_there_changes_nothing() {
+    let mut s = Side::twenty();
+    std::process::Command::new("tar")
+        .args(["-cf", "a.tar", "f01"])
+        .current_dir(s.h.home.join("d"))
+        .status()
+        .unwrap();
+    let before = seen(&s);
+    for path in ["d/nada", "d/nada/mas", "d/f01/x", "d/a.tar/f01"] {
+        let path = s.path(path);
+        let why = s.error("go", json!({ "path": path }));
+        assert!(!why.starts_with("Busy"), "{why}");
+        assert_eq!(seen(&s), before, "{path}");
+    }
+    for args in [
+        json!({}),
+        json!({ "path": 3 }),
+        json!({ "path": "" }),
+        json!({ "path": "d" }),
+        json!({ "path": s.path("d/../d") }),
+        json!({ "path": s.path("d%00") }),
+        json!({ "path": s.path("d"), "open": true }),
+    ] {
+        s.error("go", args);
+        assert_eq!(seen(&s), before);
+    }
+    // It is not the end of the keys: nothing changed.
+    s.h.keys("j");
+    assert_eq!(s.h.cursor(), "f02");
+}
+
+#[test]
+fn k09_mark_marks_all_or_none() {
+    let mut s = Side::twenty();
+    let of = |s: &Side, names: &[&str]| {
+        let paths: Vec<String> = names.iter().map(|n| s.path(&format!("d/{n}"))).collect();
+        json!({ "paths": paths })
+    };
+    let marked = |s: &Side| {
+        let pane = s.h.state.pane();
+        let names = pane
+            .marked_entries()
+            .map(|e| e.name.to_string_lossy().into_owned());
+        names.collect::<Vec<_>>()
+    };
+    let args = of(&s, &["f03", "f05", "nada"]);
+    let why = s.error("mark", args);
+    assert!(
+        why.contains(&s.path("d/nada")) && why.starts_with("1 of"),
+        "{why}"
+    );
+    assert!(marked(&s).is_empty());
+    let args = of(&s, &["f05", "f03", "f05"]);
+    assert_eq!(s.ok("mark", args)["marked"], 2);
+    assert_eq!(marked(&s), ["f03", "f05"]);
+    assert_eq!(s.h.notice(), "Claude: 2 ficheros marcados");
+    // Its own may be changed, and taken away.
+    let args = of(&s, &["f07"]);
+    s.ok("mark", args);
+    assert_eq!(marked(&s), ["f07"]);
+    s.ok("mark", json!({ "paths": [] }));
+    assert!(marked(&s).is_empty());
+    // Not once the user has put a hand on them.
+    let args = of(&s, &["f07"]);
+    s.ok("mark", args);
+    s.rest();
+    s.h.keys("t");
+    s.rest();
+    for names in [&["f09"][..], &[]] {
+        let args = of(&s, names);
+        let why = s.error("mark", args);
+        assert!(why.contains("already marked"), "{why}");
+        assert_eq!(marked(&s), ["f01", "f07"]);
+    }
+    // What a filter hides is not visible.
+    s.h.keys("<esc>=f1<cr>");
+    s.rest();
+    let args = of(&s, &["f12", "f05"]);
+    s.error("mark", args);
+    assert!(marked(&s).is_empty());
+    // Neither the registers nor the undo list know about it.
+    let args = of(&s, &["f12", "f14"]);
+    s.ok("mark", args);
+    assert!(s.h.state.registers.is_empty());
+    s.rest();
+    s.h.keys("dd");
+    assert_eq!(s.h.names("d").len(), 18);
+    s.h.keys("u");
+    assert_eq!(s.h.names("d").len(), 20);
+}
+
+#[test]
+fn k10_show_list_opens_a_list_to_work_on() {
+    let mut s = Side::new(|dir| {
+        for name in ["a/x.log", "b/x.log", "b/y.log", "c/z.log", "c/otro"] {
+            write(&dir.join(name), "x");
+        }
+    });
+    let paths: Vec<String> = [
+        "c/z.log", "a/x.log", "nada", "b/y.log", "a/x.log", "b/x.log",
+    ]
+    .iter()
+    .map(|name| s.path(&format!("d/{name}")))
+    .collect();
+    let args = json!({ "title": "registros viejos", "paths": paths });
+    let reply = s.ok("show_list", args);
+    assert_eq!(
+        (&reply["listed"], &reply["missing"]),
+        (&json!(4), &json!(1))
+    );
+    assert_eq!(s.h.notice(), "Claude: registros viejos, 4 ficheros");
+    assert_eq!(s.h.names_shown(), ["z.log", "x.log", "y.log", "x.log"]);
+    assert!(s.h.screen().contains("registros viejos · 4"));
+    s.rest();
+    s.h.keys("zd3dd");
+    assert_eq!(s.h.names("d/c"), ["otro", "z.log"]);
+    assert_eq!((s.h.names("d/a").len(), s.h.names("d/b").len()), (0, 0));
+    s.h.keys("u");
+    assert_eq!((s.h.names("d/a").len(), s.h.names("d/b").len()), (1, 2));
+    assert_eq!(s.h.names_shown(), ["x.log", "y.log", "x.log"]);
+    s.h.keys("<c-o>");
+    assert_eq!(
+        (s.h.dir().as_str(), s.h.state.pane().is_list()),
+        ("~/d", false)
+    );
+}
+
+#[test]
+fn k10_a_list_of_nothing_is_not_opened() {
+    let mut s = Side::twenty();
+    let before = seen(&s);
+    let (nothing, one) = (s.path("d/nada"), s.path("d/f01"));
+    for args in [
+        json!({ "title": "x", "paths": [nothing] }),
+        json!({ "title": "x", "paths": [] }),
+        json!({ "title": " \n ", "paths": [one] }),
+        json!({ "paths": [one] }),
+        json!({ "title": "x" }),
+        json!({ "title": "x", "paths": one }),
+        json!({ "title": "x", "paths": [1] }),
+        json!({ "title": "x", "paths": ["f01"] }),
+        json!({ "title": "x", "paths": vec!["/x"; 10_001] }),
+    ] {
+        s.error("show_list", args);
+        assert_eq!(seen(&s), before);
+    }
+}
+
+#[test]
+fn k11_nothing_changes_while_the_user_does_something() {
+    let mut s = Side::twenty();
+    for (enter, leave) in [
+        ("V", "<esc>"),
+        (":mkdir", "<esc>"),
+        ("cw", "<esc>"),
+        ("<f7>x", "<esc>"),
+        ("=f", "<cr>"),
+        ("/f", "<esc>"),
+        ("S", "<esc>"),
+        ("DD", "n"),
+        ("d", "<esc>"),
+        ("\"", "<esc>"),
+        ("3", "<esc>"),
+        ("g", "<esc>"),
+        ("ma:marks<cr>", "q"),
+        ("j", "k"),
+    ] {
+        s.h.keys(enter);
+        // The last one is only too soon.
+        s.after(if enter == "j" { 999 } else { 5000 });
+        let before = seen(&s);
+        for (tool, args) in s.changes() {
+            let (_, reply) = s.ask(tool, args);
+            let busy = matches!(&reply, Some(Err(why)) if why.starts_with("Busy"));
+            assert!(busy, "{enter} {tool}: {reply:?}");
+            assert_eq!(seen(&s), before, "{enter} {tool}");
+        }
+        // It is not kept for later.
+        s.h.keys(leave);
+        s.after(5000);
+        assert!(!s.h.state.pane().is_list() && s.h.state.pane().marked.is_empty());
+        assert!(s.h.others.is_empty());
+    }
+    s.h.keys("j");
+    s.after(1000);
+    for (tool, args) in s.changes() {
+        s.ok(tool, args);
+    }
+}
+
+#[test]
+fn k11_coming_back_from_an_editor_is_not_a_rest() {
+    let mut s = Side::twenty();
+    s.h.now += Duration::from_secs(600);
+    let now = s.h.now;
+    let effects = s.h.state.tick(now);
+    s.h.carry_out(effects);
+    let effects = s.h.state.returned();
+    s.h.carry_out(effects);
+    let (tool, args) = s.changes().remove(0);
+    assert!(s.error(tool, args).starts_with("Busy"));
+}
+
+#[test]
+fn k11_a_key_wins_over_a_change_that_is_on_its_way() {
+    for at in ["disk", "listing"] {
+        let mut s = Side::twenty();
+        fs::create_dir(s.h.home.join("d/z")).unwrap();
+        s.h.hold = true;
+        let path = s.path("d/z");
+        let (call, reply) = s.ask("go", json!({ "path": path }));
+        assert!(reply.is_none());
+        let Some(Effect::Claude(Order::Run(errand))) = s.h.others.pop() else {
+            panic!("{:?}", s.h.others);
+        };
+        let found = Message::Claude(errand.run());
+        if at == "listing" {
+            // The disk is slow with the directory.
+            let effects = s.h.state.message(found.clone());
+            assert!(s.h.state.pane().is_navigating());
+            assert!(s.answer(&call).is_none());
+            s.after(200);
+            s.h.keys("j");
+            s.h.carry_out(effects);
+        } else {
+            s.after(200);
+            s.h.keys("j");
+            let effects = s.h.state.message(found);
+            s.h.carry_out(effects);
+        }
+        // The key did its work on what was seen, and at once.
+        assert_eq!((s.h.dir().as_str(), s.h.cursor().as_str()), ("~/d", "f02"));
+        let why = s.answer(&call).unwrap().unwrap_err();
+        assert!(why.starts_with("Busy"), "{why}");
+        s.h.hold = false;
+        s.rest();
+        s.ok("go", json!({ "path": path }));
+        assert_eq!(s.h.dir(), "~/d/z");
+    }
+}
+
+#[test]
+fn a_change_that_the_disk_does_not_answer_is_left() {
+    let mut s = Side::twenty();
+    s.h.hold = true;
+    let path = s.path("");
+    let (call, _) = s.ask("go", json!({ "path": path }));
+    // One at a time.
+    let why = s.error("go", json!({ "path": path }));
+    assert!(why.starts_with("Busy"));
+    s.after(29_999);
+    assert!(s.answer(&call).is_none());
+    s.after(1);
+    assert!(s.answer(&call).unwrap().is_err());
+    s.h.others.clear();
+    s.h.hold = false;
+    s.ok("go", json!({ "path": path }));
+}
+
+#[test]
+fn k12_keys_on_their_way_are_not_for_what_claude_shows() {
+    for at in 0..3 {
+        let mut s = Side::twenty();
+        let (tool, args) = s.changes().remove(at);
+        s.ok(tool, args);
+        s.after(100);
+        let before = seen(&s);
+        s.h.keys("dd");
+        assert_eq!(s.h.names("d").len(), 20, "{tool}");
+        assert_eq!(seen(&s), before, "{tool}");
+        assert_eq!(
+            s.h.notice(),
+            "Claude acaba de cambiar el panel: tecla descartada"
+        );
+        s.after(399);
+        s.h.keys("d");
+        s.after(1);
+        s.h.keys("d");
+        assert_eq!(s.h.names("d").len(), 20, "{tool}: half a dd is not one");
+        s.h.keys("d");
+        assert_eq!(s.h.names("d").len(), 19, "{tool}");
+        assert!(!s.h.names("d").contains(&"f07".into()));
+    }
+}
+
+#[test]
+fn k15_titles_and_names_reach_the_screen_harmless() {
+    let mut s = Side::new(|dir| write(&dir.join("a\u{1b}[31mb\u{202e}c"), "x"));
+    let path = s.path("d/a\u{1b}[31mb\u{202e}c");
+    let title = format!("uno\n\tdos \u{1b}[2J\u{9b}31m\u{202e}{}", "ñ漢".repeat(60));
+    s.ok("show_list", json!({ "title": title, "paths": [path] }));
+    let shown = s.state();
+    let title = pane(&shown)["title"].as_str().unwrap();
+    let (what, _) = title.rsplit_once(" · ").unwrap();
+    assert!(ferruxe::text::width(what) <= 60, "{what}");
+    assert!(what.starts_with("uno dos ␛[2J"), "{what}");
+    let harmful = |c: char| c.is_control() && c != '\n' || c == '\u{202e}';
+    assert!(!s.h.screen().contains(harmful));
+    assert!(!s.h.notice().contains(harmful));
+    s.ok("go", json!({ "path": path }));
+    assert!(!s.h.notice().contains(harmful));
+    assert!(!s.h.screen().contains(harmful));
+}
+
+#[test]
+fn k22_nothing_leads_out_of_the_limit() {
+    let mut s = Side::new(|dir| {
+        write(&dir.join("dentro"), "x");
+        // Out of the home, that is the limit.
+        let out = dir.parent().unwrap().parent().unwrap().join("fuera");
+        write(&out.join("f"), "x");
+        symlink(&out, dir.join("puerta")).unwrap();
+    });
+    let limit = s.path("").trim_end_matches('/').to_string();
+    let out = encode(&s.h.home.parent().unwrap().join("fuera"));
+    let before = seen(&s);
+    for path in [
+        out.clone(),
+        format!("{out}/f"),
+        format!("{out}/nada"),
+        s.path("d/puerta"),
+        s.path("d/puerta/f"),
+        "/".into(),
+        "/etc/passwd".into(),
+    ] {
+        let why = s.error("go", json!({ "path": path }));
+        assert!(
+            why.starts_with("Outside the limit") && why.contains(&limit),
+            "{path}: {why}"
+        );
+        assert_eq!(seen(&s), before, "{path}");
+    }
+    let (inside, door) = (s.path("d/dentro"), s.path("d/puerta/f"));
+    let beyond = [format!("{out}/f"), door];
+    let why = s.error("show_list", json!({ "title": "x", "paths": beyond }));
+    assert!(why.contains("2 are outside the limit"), "{why}");
+    assert_eq!(seen(&s), before);
+    let args = json!({ "title": "x", "paths": [beyond[0], inside, beyond[1]] });
+    let reply = s.ok("show_list", args);
+    assert_eq!(
+        (&reply["listed"], &reply["outside_the_limit"]),
+        (&json!(1), &json!(2))
+    );
+    assert_eq!(s.h.names_shown(), ["dentro"]);
+    let notice = s.h.notice();
+    assert!(notice.contains("2 ficheros descartados"), "{notice}");
+}
