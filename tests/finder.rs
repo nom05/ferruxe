@@ -175,11 +175,8 @@ fn arrows_choose_and_control_v_marks() {
     h.keys("<c-v>");
     assert!(matches!(h.state.mode, Mode::Normal));
     let pane = h.state.pane();
-    assert_eq!(pane.dir.join(h.cursor()), h.home.join("p").join(&second));
-    assert!(
-        pane.marked
-            .contains(pane.current().unwrap().name.as_os_str())
-    );
+    assert_eq!(pane.dir().join(h.cursor()), h.home.join("p").join(&second));
+    assert!(pane.marked.contains(&pane.current_path().unwrap()));
     // In the directory already shown it is marked at once.
     h.keys("/");
     h.keys(&format!("{}<c-v>", h.cursor()));
@@ -220,7 +217,7 @@ fn control_q_turns_the_results_into_a_list() {
     let second = lines[1].clone();
     h.keys("j<cr>");
     assert_eq!(
-        h.state.pane().dir.join(h.cursor()),
+        h.state.pane().dir().join(h.cursor()),
         h.home.join("p").join(second)
     );
 }

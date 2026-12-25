@@ -1,6 +1,5 @@
 //! The fuzzy finder: what is typed, what was found and where to go.
 
-use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
@@ -57,7 +56,7 @@ impl State {
     pub(super) fn open_finder(&mut self) {
         let finder = Finder {
             id: self.fresh_id(),
-            root: self.pane().dir.clone(),
+            root: self.pane().dir().to_path_buf(),
             line: LineEdit::default(),
             hidden: false,
             hits: Vec::new(),
@@ -147,15 +146,12 @@ impl State {
             p.show_hidden |= dotted;
             p.filter = Default::default();
         });
-        let name = path.file_name().map(OsStr::to_os_string);
-        if path.parent() == Some(&self.pane().dir) {
+        if path.parent() == Some(self.pane().dir()) {
             let pane = self.pane_mut();
-            if let Some(name) = name
-                && let Some(at) = pane.find(&name)
-            {
+            if let Some(at) = pane.position(&path) {
                 pane.cursor = at;
                 if mark {
-                    pane.marked.insert(name);
+                    pane.marked.insert(path);
                 }
             }
         } else {

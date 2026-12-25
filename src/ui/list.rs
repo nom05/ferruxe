@@ -60,7 +60,7 @@ pub fn pane(
         _ => None,
     };
     let mut typing = None;
-    let mut title = cx.state.display_path(&pane.dir);
+    let mut title = cx.state.display_path(pane.dir());
     if pane.is_archive() {
         title.push_str(&format!(" [{}]", cx.get("read-only-mark")));
     }
@@ -103,7 +103,7 @@ pub fn pane(
         let line = Rect::new(inner.x, y, inner.width, 1);
         let on_cursor = index == pane.cursor;
         let selected = selection.is_some_and(|(a, b)| (a..=b).contains(&index));
-        let marked = pane.marked.contains(&entry.name);
+        let marked = pane.is_marked(entry);
         if selected || marked {
             buffer.set_style(line, cx.palette.selected());
         }
@@ -137,7 +137,7 @@ pub fn pane(
         let (icon, style) = cx.look(entry);
         buffer.set_string(x, y, &icon, paint(style));
         x += cx.icon_width() as u16;
-        let named = |r: &&Rename| r.from.file_name() == Some(&entry.name);
+        let named = |r: &&Rename| r.from == pane.path_of(entry);
         if let Some(rename) = renaming.filter(named) {
             let room = usize::from(inner.right().saturating_sub(x));
             typing = Some((x + edit(buffer, (x, y), room, rename, cx), y));
@@ -190,7 +190,7 @@ fn edit(buffer: &mut Buffer, at: (u16, u16), room: usize, rename: &Rename, cx: &
 fn size(pane: &Pane, entry: &Entry, cx: &Context) -> String {
     let known = &cx.state.dir_sizes;
     let size = if entry.is_dir() && !known.is_empty() {
-        known.get(&pane.dir.join(&entry.name)).copied()
+        known.get(&pane.path_of(entry)).copied()
     } else {
         None
     };
@@ -207,7 +207,7 @@ fn note(buffer: &mut Buffer, inner: Rect, text: &str, cx: &Context) {
 /// The directory above, with the current one highlighted.
 pub fn parent(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let pane = cx.state.pane();
-    let Some(dir) = pane.dir.parent() else {
+    let Some(dir) = pane.dir().parent() else {
         framed(buffer, area, "", false, cx);
         return;
     };
@@ -217,7 +217,7 @@ pub fn parent(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let Some(listing) = pane.parent.as_ref().filter(|l| l.dir == dir) else {
         return;
     };
-    let name = pane.dir.file_name().unwrap_or_default();
+    let name = pane.dir().file_name().unwrap_or_default();
     let show_hidden = pane.show_hidden || name.as_encoded_bytes().starts_with(b".");
     let visible = Filter::default().apply(&listing.entries, show_hidden);
     let entry = |i: usize| visible.get(i).map(|&i| &listing.entries[i as usize]);

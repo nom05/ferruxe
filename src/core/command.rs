@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use regex::bytes::{Regex, RegexBuilder};
 
 use super::operate::After;
-use super::{Effect, Goal, Mark, Mode, Question, State, UNNAMED};
+use super::{Effect, Goal, Mark, Mode, Question, Source, State, UNNAMED};
 use crate::config::View;
 use crate::fs::{Filter, Listing, Sort, SortKey};
 use crate::i18n::Text;
@@ -601,15 +601,11 @@ impl State {
         };
         let tab = self.current_tab();
         let (pane, other) = (&tab.panes[tab.active], &tab.panes[1 - tab.active]);
-        let marked: Vec<OsString> = (0..other.len())
-            .filter_map(|i| other.entry(i))
-            .filter(|e| other.marked.contains(&e.name))
-            .map(|e| e.name.clone())
-            .collect();
+        let marked: Vec<OsString> = other.marked_entries().map(|e| e.name.clone()).collect();
         let other_current = other.current().map(|e| e.name.clone());
         Ok(macros::Context {
-            dir: pane.dir.clone(),
-            other_dir: other.dir.clone(),
+            dir: pane.dir().to_path_buf(),
+            other_dir: other.dir().to_path_buf(),
             current: pane.current().map(|e| e.name.clone()),
             selection: Self::names_of(&selection),
             other_selection: if marked.is_empty() {
@@ -676,7 +672,7 @@ impl State {
             Address::Last(o) => (last, o),
             Address::Mark(name, o) => {
                 let visual = pane.last_visual.as_ref().and_then(|(a, c)| {
-                    let (a, c) = (pane.find(a)?, pane.find(c)?);
+                    let (a, c) = (pane.position(a)?, pane.position(c)?);
                     Some((a.min(c), a.max(c)))
                 });
                 let at = match name {
@@ -684,8 +680,8 @@ impl State {
                     '>' => visual.map(|v| v.1),
                     _ => self
                         .mark(name)
-                        .filter(|m| m.dir == pane.dir)
-                        .and_then(|m| pane.find(m.file.as_deref()?)),
+                        .filter(|m| m.dir == pane.dir())
+                        .and_then(|m| pane.position(&m.dir.join(m.file.as_deref()?))),
                 };
                 (
                     at.ok_or_else(|| Text::new("mark-not-here").with("name", name))?,
@@ -701,20 +697,13 @@ impl State {
         let (a, b) = (self.address(range.from)?, self.address(range.to)?);
         let pane = self.pane_mut();
         pane.cursor = a.min(b);
-        Ok((a.min(b)..=a.max(b))
-            .filter_map(|i| pane.entry(i))
-            .map(|e| pane.dir.join(&e.name))
-            .collect())
+        Ok((a.min(b)..=a.max(b)).filter_map(|i| pane.path(i)).collect())
     }
 
     /// The marked files, or the one under the cursor.
     fn picked(&self) -> Vec<PathBuf> {
         let pane = self.pane();
-        let marked: Vec<PathBuf> = (0..pane.len())
-            .filter_map(|i| pane.entry(i))
-            .filter(|e| pane.marked.contains(&e.name))
-            .map(|e| pane.dir.join(&e.name))
-            .collect();
+        let marked: Vec<PathBuf> = pane.marked_entries().map(|e| pane.path_of(e)).collect();
         if marked.is_empty() {
             pane.current_path().into_iter().collect()
         } else {
@@ -728,7 +717,7 @@ impl State {
             Some(range) => self.lines(range)?,
             None => {
                 let pane = self.pane();
-                let hidden = pane.marked.iter().any(|name| pane.find(name).is_none());
+                let hidden = pane.marked.iter().any(|path| pane.position(path).is_none());
                 if hidden {
                     return Err("marked-hidden".into());
                 }
@@ -753,7 +742,7 @@ impl State {
             }
             _ => path.to_path_buf(),
         };
-        normalize(&self.pane().dir.join(path))
+        normalize(&self.pane().dir().join(path))
     }
 
     /// The words of the arguments, with their macros.
@@ -801,7 +790,7 @@ impl State {
         let word = words.first().map(PathBuf::from);
         let text = word.as_ref().map(|w| w.to_string_lossy().into_owned());
         let tab = self.current_tab();
-        let other = tab.panes[1 - tab.active].dir.clone();
+        let other = tab.panes[1 - tab.active].dir().to_path_buf();
         let into_other = tab.panes[1 - tab.active].is_archive() && word.is_none();
         let changes = matches!(
             name,
@@ -815,20 +804,20 @@ impl State {
         }
         match name {
             "cd" => {
-                let dir = match text.as_deref() {
-                    None => self.home.clone(),
+                let place: Source = match text.as_deref() {
+                    None => self.home.clone().into(),
                     Some("-") => self
                         .pane()
                         .history
                         .peek(1, true)
-                        .map(|(_, dir)| dir)
+                        .map(|(_, place)| place)
                         .ok_or("no-previous-dir")?,
-                    Some(_) => self.path_of(word.as_deref().expect("has text")),
+                    Some(_) => self.path_of(word.as_deref().expect("has text")).into(),
                 };
-                self.navigate(dir, Goal::Remembered);
+                self.navigate(place, Goal::Remembered);
             }
             "pwd" => {
-                let dir = self.pane().dir.to_string_lossy().into_owned();
+                let dir = self.pane().dir().to_string_lossy().into_owned();
                 self.info(Text::raw(dir));
             }
             "mkdir" | "touch" => {
@@ -948,15 +937,10 @@ impl State {
             }
             "select" | "unselect" => {
                 let select = name == "select";
-                let found: Vec<OsString> = if args.is_empty() {
+                let found: Vec<PathBuf> = if args.is_empty() {
                     match range {
-                        Some(range) => Self::names_of(&self.lines(range)?),
-                        None if select => self
-                            .pane()
-                            .current()
-                            .map(|e| e.name.clone())
-                            .into_iter()
-                            .collect(),
+                        Some(range) => self.lines(range)?,
+                        None if select => self.pane().current_path().into_iter().collect(),
                         None => self.pane().marked.iter().cloned().collect(),
                     }
                 } else {
@@ -965,15 +949,15 @@ impl State {
                     (0..pane.len())
                         .filter_map(|i| pane.entry(i))
                         .filter(|e| wanted.is_match(e.name.as_bytes()))
-                        .map(|e| e.name.clone())
+                        .map(|e| pane.path_of(e))
                         .collect()
                 };
                 let pane = self.pane_mut();
-                for name in found {
+                for path in found {
                     if select {
-                        pane.marked.insert(name);
+                        pane.marked.insert(path);
                     } else {
-                        pane.marked.remove(&name);
+                        pane.marked.remove(&path);
                     }
                 }
             }
@@ -984,11 +968,11 @@ impl State {
                     let pane = self.pane();
                     let file = pane
                         .current()
-                        .filter(|e| !e.is_dir() && pane.dir.join(&e.name) == path);
+                        .filter(|e| !e.is_dir() && pane.path_of(e) == path);
                     match file {
                         Some(e) => {
-                            let goal = Goal::Name(e.name.clone());
-                            self.sync(pane.dir.clone(), goal);
+                            let dir = pane.dir_of(e).to_path_buf();
+                            self.sync(dir, Goal::File(path));
                         }
                         None => self.sync(path, Goal::Remembered),
                     }
@@ -1014,7 +998,7 @@ impl State {
                         file: words.get(2).cloned(),
                     },
                     None => Mark {
-                        dir: pane.dir.clone(),
+                        dir: pane.dir().to_path_buf(),
                         file: pane.current().map(|e| e.name.clone()),
                     },
                 };
@@ -1140,7 +1124,7 @@ impl State {
         if !self.operations.is_empty() {
             return Err("busy-wait".into());
         }
-        let near = self.pane().dir.clone();
+        let near = self.pane().dir().to_path_buf();
         self.mode = Mode::Confirm(Question::EmptyTrash { near });
         Ok(())
     }
@@ -1238,8 +1222,8 @@ impl State {
     /// The directory of a file, with the cursor on it.
     pub(super) fn go_to(&mut self, path: &Path) {
         match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) => {
-                self.navigate(parent.to_path_buf(), Goal::Name(name.to_os_string()));
+            (Some(parent), Some(_)) => {
+                self.navigate(parent.to_path_buf(), Goal::File(path.to_path_buf()));
             }
             _ => self.navigate(path.to_path_buf(), Goal::Remembered),
         }

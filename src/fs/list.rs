@@ -3,6 +3,7 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, StatxFlags, open, readlinkat, statx};
 
@@ -45,6 +46,8 @@ pub struct Link {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub name: OsString,
+    /// Where it is, in a list with files of many directories.
+    pub dir: Option<Arc<Path>>,
     pub kind: Kind,
     pub size: u64,
     pub mode: u32,
@@ -191,6 +194,7 @@ fn read_entry(dir: BorrowedFd<'_>, name: CString, listed: FileType) -> Entry {
         mtime: (0, 0),
         link: None,
         name: OsString::new(),
+        dir: None,
     };
     if let Some(s) = stat(dir, &name, AtFlags::SYMLINK_NOFOLLOW) {
         entry.kind = FileType::from_raw_mode(u32::from(s.stx_mode)).into();

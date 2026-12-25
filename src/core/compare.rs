@@ -1,6 +1,5 @@
 //! `:compare`: what differs between the directories of the two panes.
 
-use std::ffi::OsString;
 use std::path::{Component, Path};
 
 use super::{Effect, Mode, State};
@@ -15,10 +14,10 @@ impl State {
         if here.is_archive() || other.is_archive() {
             return Err("compare-in-archive".into());
         }
-        if here.dir == other.dir {
+        if here.dir() == other.dir() {
             return Err("compare-same".into());
         }
-        let (left, right) = (here.dir.clone(), other.dir.clone());
+        let (left, right) = (here.dir().to_path_buf(), other.dir().to_path_buf());
         let hidden = here.show_hidden;
         let id = self.fresh_id();
         self.mode = Mode::Comparing {
@@ -121,7 +120,7 @@ impl State {
     fn mark_differences(&mut self, found: &Comparison, left: &Path, right: &Path) {
         let tab = &mut self.tabs[self.tab];
         for (dir, absent) in [(left, Side::OnlyRight), (right, Side::OnlyLeft)] {
-            let Some(pane) = tab.panes.iter_mut().find(|p| p.dir == dir) else {
+            let Some(pane) = tab.panes.iter_mut().find(|p| p.dir() == dir) else {
                 continue;
             };
             pane.marked = found
@@ -129,7 +128,7 @@ impl State {
                 .iter()
                 .filter(|d| d.side != absent && d.side != Side::Unknown)
                 .filter_map(|d| match d.path.components().next() {
-                    Some(Component::Normal(first)) => Some(OsString::from(first)),
+                    Some(Component::Normal(first)) => Some(dir.join(first)),
                     _ => None,
                 })
                 .collect();

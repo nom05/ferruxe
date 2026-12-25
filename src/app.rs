@@ -343,7 +343,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
     queue.stop(CLEAN_UP);
     scratch.remove();
     if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
-        fs::write(&file, state.pane().dir.as_os_str().as_bytes())
+        fs::write(&file, state.pane().dir().as_os_str().as_bytes())
             .map_err(|e| at(&file, explain(&e)))?;
     }
     if matches!(quit, Quit::Save) {

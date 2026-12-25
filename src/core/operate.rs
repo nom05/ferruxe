@@ -172,11 +172,7 @@ impl State {
                 (pane.cursor.min(to), pane.cursor.max(to))
             }
             Target::Lines(_) if !pane.marked.is_empty() => {
-                let paths = (0..pane.len())
-                    .filter_map(|i| pane.entry(i))
-                    .filter(|e| pane.marked.contains(&e.name))
-                    .map(|e| pane.dir.join(&e.name))
-                    .collect::<Vec<_>>();
+                let paths: Vec<_> = pane.marked_entries().map(|e| pane.path_of(e)).collect();
                 if paths.len() < pane.marked.len() {
                     return Err("marked-hidden".into());
                 }
@@ -189,10 +185,7 @@ impl State {
             }
             Target::Selection => pane.selection().unwrap_or((pane.cursor, pane.cursor)),
         };
-        let paths: Vec<PathBuf> = (from..=to)
-            .filter_map(|i| pane.entry(i))
-            .map(|e| pane.dir.join(&e.name))
-            .collect();
+        let paths: Vec<PathBuf> = (from..=to).filter_map(|i| pane.path(i)).collect();
         if matches!(self.mode, Mode::Visual) {
             self.leave_visual();
         }
@@ -316,7 +309,7 @@ impl State {
             Err(message) => return self.warn(message),
         };
         self.last_change = Some(Change::Run(command, register));
-        let dir = self.pane().dir.clone();
+        let dir = self.pane().dir().to_path_buf();
         let place = self.display_path(&dir);
         if matches!(command, Command::LinkAbsolute | Command::LinkRelative) {
             if held.iter().any(|h| h.trashed) {
@@ -369,7 +362,7 @@ impl State {
     pub(super) fn send_to_other(&mut self, mode: Transfer) {
         let tab = self.current_tab();
         let other = &tab.panes[1 - tab.active];
-        let dir = other.dir.clone();
+        let dir = other.dir().to_path_buf();
         if other.is_archive() || (mode == Transfer::Move && self.pane().is_archive()) {
             return self.refuse_archive();
         }
@@ -405,7 +398,7 @@ impl State {
 
     pub(super) fn yank_path(&mut self, whole_dir: bool) {
         let paths = if whole_dir {
-            vec![self.pane().dir.clone()]
+            vec![self.pane().dir().to_path_buf()]
         } else {
             match self.chosen() {
                 Ok(paths) => paths,
@@ -671,26 +664,15 @@ impl State {
             let Some(pane) = self.tabs.get(t).map(|tab| &tab.panes[p]) else {
                 continue;
             };
-            if pane.is_navigating() || !(forgotten || dirs.contains(&pane.dir.as_path())) {
+            if pane.is_navigating() || !(forgotten || dirs.contains(&pane.dir())) {
                 continue;
             }
             let goal = report
                 .arrived()
-                .filter(|path| follow && (t, p) == active && path.parent() == Some(&pane.dir))
-                .and_then(Path::file_name)
-                .map_or(Goal::Refresh, |name| Goal::Name(name.to_os_string()));
-            let dir = pane.dir.clone();
-            self.request(
-                t,
-                p,
-                Pending {
-                    id: 0,
-                    dir,
-                    goal,
-                    history: None,
-                    climb: true,
-                },
-            );
+                .filter(|path| follow && (t, p) == active && path.parent() == Some(pane.dir()))
+                .map_or(Goal::Refresh, |path| Goal::File(path.to_path_buf()));
+            let place = pane.source.clone();
+            self.request(t, p, Pending::climbing(place, goal));
             if (t, p) == active {
                 self.settling = Some(self.next_id);
             }
@@ -773,7 +755,7 @@ impl State {
                     return self.warn(message);
                 }
                 self.mode = Mode::Normal;
-                let path = self.pane().dir.join(name);
+                let path = self.pane().dir().join(name);
                 let title = Text::new("job-create").with("path", self.display_path(&path));
                 let request = Request::MakeDir {
                     paths: vec![path],

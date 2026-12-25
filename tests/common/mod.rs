@@ -336,7 +336,7 @@ impl Harness {
 
     /// The directory shown, from the home of the test.
     pub fn dir(&self) -> String {
-        self.state.display_path(&self.state.pane().dir)
+        self.state.display_path(self.state.pane().dir())
     }
 
     pub fn notice(&self) -> String {

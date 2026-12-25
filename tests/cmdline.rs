@@ -266,7 +266,7 @@ fn emptying_the_trash_asks_and_says_what_goes() {
     assert!(h.names("../Trash/info").is_empty());
     assert_eq!(h.names("d"), numbered(4..=20));
     run(&mut h, "trash");
-    assert!(h.state.pane().dir.ends_with("Trash/files"));
+    assert!(h.state.pane().dir().ends_with("Trash/files"));
 }
 
 #[test]

@@ -59,7 +59,7 @@ impl State {
         let tab = self.current_tab();
         let context = Context {
             dir: dir.to_path_buf(),
-            other_dir: tab.panes[1 - tab.active].dir.clone(),
+            other_dir: tab.panes[1 - tab.active].dir().to_path_buf(),
             current: Some(name.to_owned()),
             selection: vec![name.to_owned()],
             ..Context::default()

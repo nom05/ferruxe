@@ -333,7 +333,7 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
         }
         let size = state
             .dir_sizes
-            .get(&pane.dir.join(&entry.name))
+            .get(&pane.path_of(entry))
             .copied()
             .unwrap_or(entry.size);
         details.push_str(&format!(

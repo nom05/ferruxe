@@ -88,7 +88,7 @@ fn d02_with_a_bang_the_differences_are_marked_in_both_panes() {
         let mut names: Vec<_> = h.state.current_tab().panes[side]
             .marked
             .iter()
-            .map(|n| n.to_str().unwrap().to_string())
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
             .collect();
         names.sort();
         names

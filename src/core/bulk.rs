@@ -103,7 +103,7 @@ impl State {
                 return self.warn(about("bulk-newline", name));
             }
             let dir = pane
-                .find(OsStr::from_bytes(name))
+                .position(path)
                 .and_then(|i| pane.entry(i))
                 .is_some_and(|e| e.is_dir());
             let kept: &[u8] = if stem && !dir { suffix(name) } else { b"" };
