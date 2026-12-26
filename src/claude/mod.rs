@@ -9,6 +9,7 @@ pub mod manual;
 pub mod mcp;
 pub mod open;
 pub mod practice;
+pub mod pty;
 pub mod request;
 pub mod say;
 pub mod server;
