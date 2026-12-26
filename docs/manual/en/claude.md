@@ -93,6 +93,15 @@ in mind that:
 
 In screen, closing Claude Code leaves the region empty: `Ctrl-a X` removes it.
 
+### The model
+
+The one you have in Claude Code is used. To have another here, without changing yours:
+
+```toml
+[claude]
+model = "sonnet"
+```
+
 ### The keys of zellij
 
 zellij takes some keys before they reach ferruxe. With its default ones, **`<c-q>` closes

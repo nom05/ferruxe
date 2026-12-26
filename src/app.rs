@@ -733,8 +733,7 @@ impl App {
     fn start_claude(&self, start: Start) {
         let base = self.config.paths.claude_dir();
         let stays = self.stays;
-        let config = &self.state.config;
-        let scene = Scene::from_env(config.claude_open.clone(), config.claude_multiplexer);
+        let scene = Scene::from_env(&self.state.config);
         let dir = self.state.pane().dir().to_path_buf();
         let (desk, turn) = (self.desk.clone(), self.turn.clone());
         let ours = turn.load(Ordering::Relaxed);

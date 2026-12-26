@@ -93,6 +93,15 @@ que:
 
 En screen, al cerrar Claude Code queda la región vacía: `Ctrl-a X` la quita.
 
+### El modelo
+
+Se usa el que tengas en Claude Code. Para que aquí sea otro, sin cambiar el tuyo:
+
+```toml
+[claude]
+model = "sonnet"
+```
+
 ### Las teclas de zellij
 
 zellij se queda con algunas teclas antes de que lleguen a ferruxe. Con las suyas de

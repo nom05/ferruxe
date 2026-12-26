@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::action::{CharCommand, Command, Motion, Operator};
-use super::key::{Key, KeyCode, KeyParseError, parse_keys};
+use super::key::{Key, KeyCode, KeyParseError, keys_to_string, parse_keys};
 use crate::i18n::Text;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +68,21 @@ impl Keymap {
 
     pub fn iter(&self) -> impl Iterator<Item = (&[Key], &Binding)> {
         self.map.iter().map(|(k, b)| (k.as_slice(), b))
+    }
+
+    /// What to press here for what `keys` do from the factory: the same or, if
+    /// they have been changed, others that lead to them. Whether they are the
+    /// same is said too: those take a count. `None` if there is no way.
+    pub fn leading_to(&self, keys: &str) -> Option<(String, bool)> {
+        let wanted = parse_keys(keys).ok()?;
+        let factory = Self::factory_normal();
+        let mut starts = (1..=wanted.len()).map(|n| &wanted[..n]);
+        if starts.all(|start| self.get(start) == factory.get(start)) {
+            return Some((keys_to_string(&wanted), true));
+        }
+        let leads = |b: &Binding| matches!(&b.kind, BindingKind::Keys(k) if *k == wanted);
+        let (keys, _) = self.iter().find(|(_, b)| leads(b))?;
+        Some((keys_to_string(keys), false))
     }
 
     /// Adds a user binding. A right side that starts with `:` is a command

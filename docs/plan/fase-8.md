@@ -52,6 +52,7 @@ Las pruebas llevan el criterio en el nombre (`k06_…`). Dónde están:
 | K-20 | `scripts/bench-ui.py`, en `docs/BENCH.md` |
 | K-21 | A mano. Ver abajo |
 | K-23 | `tests/claude.rs`, `tests/claude_program.rs`, `src/claude/wrap.rs`, `src/claude/open.rs` |
+| K-24 | `tests/claude.rs`, `tests/claude_program.rs`, `src/config/mod.rs` |
 
 ## K-21: qué se ha probado y qué falta
 

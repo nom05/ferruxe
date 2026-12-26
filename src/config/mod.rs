@@ -101,6 +101,8 @@ pub struct Config {
     pub claude_open: Option<String>,
     /// Which one to use, if there are several.
     pub claude_multiplexer: Option<Multiplexer>,
+    /// Which one Claude Code uses, as its `--model` takes it.
+    pub claude_model: Option<String>,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -136,6 +138,7 @@ impl Default for Config {
             confine: None,
             claude_open: None,
             claude_multiplexer: None,
+            claude_model: None,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -629,6 +632,15 @@ fn read_ui<'a>(
     }
 }
 
+/// Whether it may be the name of a model, that only Claude Code knows. It
+/// must not be taken for one of its options.
+fn is_model(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:/@[]".contains(c))
+}
+
 fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &reader::Value) {
     match key.get_ref().as_ref() {
         "open" => {
@@ -643,7 +655,15 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
             let choices = Multiplexer::ALL.map(|(name, one)| (name, Some(one)));
             r.choice(&mut config.claude_multiplexer, key, value, &choices);
         }
-        _ => r.unknown(key, &["open", "multiplexer"]),
+        "model" => {
+            if let Some(name) = r.string(key, value) {
+                config.claude_model = is_model(&name).then_some(name);
+                if config.claude_model.is_none() {
+                    r.error(value.span(), "config-claude-model");
+                }
+            }
+        }
+        _ => r.unknown(key, &["open", "multiplexer", "model"]),
     }
 }
 
@@ -750,6 +770,21 @@ mod tests {
             format!("{}:{line}: {why}", d.file.display())
         };
         (config, errors.iter().map(shown).collect())
+    }
+
+    #[test]
+    fn k24_the_model_is_a_name_and_not_an_option() {
+        for name in ["haiku", "claude-haiku-5-5", "opus[1m]", "eu.x/y:1"] {
+            let (config, errors) = read(&format!("[claude]\nmodel = \"{name}\""));
+            assert_eq!(
+                (config.claude_model.as_deref(), errors.len()),
+                (Some(name), 0)
+            );
+        }
+        for wrong in ["\"\"", "\"--tools\"", "\"haiku sonnet\"", "\"ñ\"", "1"] {
+            let (config, errors) = read(&format!("[claude]\nmodel = {wrong}"));
+            assert_eq!((config.claude_model, errors.len()), (None, 1), "{wrong}");
+        }
     }
 
     #[test]

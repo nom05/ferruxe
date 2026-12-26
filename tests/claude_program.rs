@@ -188,16 +188,18 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         ("TERMINAL", "foot -a b"),
     ];
     let programs = ["claude", "zellij", "tmux", "foot", "mio"];
-    for (config, env, name, first) in [
+    let haiku = "[claude]\nmodel = \"haiku\"\n";
+    for (config, env, name, first, model_wanted) in [
         (
             "",
             all,
             "zellij",
             "run --direction right --close-on-exit --name Claude --",
+            None,
         ),
-        ("", &all[1..], "tmux", "split-window -h"),
-        ("", &all[2..], "foot", "-a b -e"),
-        (open, all, "mio", ""),
+        (haiku, &all[1..], "tmux", "split-window -h", Some("haiku")),
+        ("", &all[2..], "foot", "-a b -e", None),
+        (open, all, "mio", "", None),
     ] {
         // Out of all of them, it would move into one if it could.
         let alone = ["claude", "foot"];
@@ -228,6 +230,9 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
             &words[at.unwrap_or_else(|| panic!("{option}: {words:?}")) + 1]
         };
         assert_eq!(after("--tools"), "Skill");
+        // Whichever Claude Code has, unless the configuration says.
+        let model = words.iter().position(|w| w == "--model");
+        assert_eq!(model.map(|at| words[at + 1].as_str()), model_wanted);
         assert_eq!(after("--allowedTools"), "mcp__ferruxe__*");
         assert_eq!(after("--settings"), r#"{"enableArtifact":false}"#);
         assert!(words.iter().any(|w| w == "--strict-mcp-config"));

@@ -640,6 +640,64 @@ fn k10_show_list_opens_a_list_to_work_on() {
     );
 }
 
+/// The files that a key leaves in `d`, pressed as the answer says.
+fn pressed(config: &str, tool: &str, does: &str) -> (Vec<String>, String) {
+    let mut s = Side::with(config, |dir| {
+        for name in ["a", "b", "c", "d", "e"] {
+            write(&dir.join(name), "x");
+        }
+    });
+    let paths = [s.path("d/b"), s.path("d/d")];
+    let args = match tool {
+        "mark" => json!({ "paths": paths }),
+        _ => json!({ "title": "dos", "paths": paths }),
+    };
+    let reply = s.ok(tool, args);
+    let keys = reply["keys"].as_object().unwrap();
+    let found = keys
+        .iter()
+        .find(|(_, d)| d.as_str().unwrap().contains(does));
+    let Some((key, _)) = found else {
+        return (s.h.names("d"), String::new());
+    };
+    s.rest();
+    s.h.keys(key);
+    (s.h.names("d"), key.clone())
+}
+
+#[test]
+fn k24_the_answers_say_keys_that_do_what_they_say() {
+    let trash = "to the trash";
+    for (config, tool, does, key, left) in [
+        ("", "show_list", "Cuts all 2", "2dd", "a c e"),
+        ("", "show_list", "under the cursor", "dd", "a c d e"),
+        ("", "show_list", "out of the list", "zd", "a b c d e"),
+        ("", "mark", trash, "dd", "a c e"),
+        // As this user has them.
+        (
+            "[keys.normal]\nx = \"dd\"\ndd = \"<nop>\"\nd = \"j\"",
+            "mark",
+            trash,
+            "x",
+            "a c e",
+        ),
+        ("[keys.normal]\ndd = \"yy\"", "mark", trash, "", "a b c d e"),
+        // Without trash it asks, and nothing has gone yet.
+        ("trash = false", "mark", trash, "", "a b c d e"),
+        ("trash = false", "mark", "asks", "dd", "a b c d e"),
+    ] {
+        let (names, pressed) = pressed(config, tool, does);
+        assert_eq!(
+            (pressed.as_str(), names.join(" ").as_str()),
+            (key, left),
+            "{config} {tool}"
+        );
+    }
+    // Nothing is marked: there is nothing to press.
+    let mut s = Side::twenty();
+    assert!(s.ok("mark", json!({ "paths": [] })).get("keys").is_none());
+}
+
 #[test]
 fn k10_a_list_of_nothing_is_not_opened() {
     let mut s = Side::twenty();

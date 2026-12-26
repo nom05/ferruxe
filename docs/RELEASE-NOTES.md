@@ -11,7 +11,8 @@ touched since January” and it opens them as a list, where you decide. `:claude
 teaches you ferruxe in eight short lessons. Its tools only look and point: they cannot
 create, change, move, delete or open your files, nor read them. The names, sizes and dates
 that it looks at go to Anthropic, and ferruxe asks you before the first time. Nothing runs
-until you type the command. It needs Claude Code, that is not included.
+until you type the command. `model` in `[claude]` picks the model, such as `haiku`. It
+needs Claude Code, that is not included.
 
 **Lists you can work on.** `Ctrl-q` in the finder, `%u` and `:compare` now open a
 pane with files from any directories, instead of a window. Everything works there:

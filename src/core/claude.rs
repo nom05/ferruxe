@@ -448,7 +448,10 @@ impl State {
             Wish::Practice => {
                 let shown = self.display_path(to.dir());
                 self.acted(Text::new("claude-practice").with("path", shown));
-                Ok(json!({ "directory": encode(to.dir()) }))
+                Ok(json!({
+                    "directory": encode(to.dir()),
+                    "first_lesson": encode(&to.dir().join("1")),
+                }))
             }
             Wish::Go { file } => {
                 if let Some(file) = &file {
@@ -489,6 +492,7 @@ impl State {
                     reply["outside_the_limit"] = json!(outside);
                     reply["limit"] = json!(encode(limit.path()));
                 }
+                reply["keys"] = self.keys_to_say(listed, true);
                 Ok(reply)
             }
         };
@@ -516,7 +520,15 @@ impl State {
         self.aside.marked.clone_from(&wanted);
         self.pane_mut().marked = wanted;
         self.acted(Text::new("claude-marked").with("n", n));
-        Ok(self.with_revision(json!({ "marked": n })))
+        let mut reply = json!({ "marked": n });
+        if n > 0 {
+            reply["keys"] = self.keys_to_say(n, false);
+        }
+        Ok(self.with_revision(reply))
+    }
+
+    fn keys_to_say(&self, n: usize, list: bool) -> Value {
+        say::keys(n, list, self.config.trash, &self.config.normal)
     }
 
     fn with_revision(&mut self, mut value: Value) -> Value {

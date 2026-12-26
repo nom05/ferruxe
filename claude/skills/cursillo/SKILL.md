@@ -35,16 +35,19 @@ repite, da pistas o cambia de orden si hace falta.
    nueva. Dile que ahí puede romper lo que quiera, y que ferruxe la borra al salir.
 4. Dile cómo pasar de tu ventana a la de ferruxe. Depende de dónde estéis: en zellij,
    `Alt` y una flecha; en tmux, `Ctrl-b` y una flecha; en screen, `Ctrl-a` y
-   Tab; en ventanas distintas, como siempre cambie de ventana. Si no lo sabes, pregúntale.
+   Tab; en ventanas distintas, como siempre cambie de ventana. Si no lo sabes, dile las
+   cuatro en una línea y sigue: no pares a preguntárselo.
 5. **Si está en zellij, avísale antes de la lección 2:** con las teclas de fábrica de
    zellij, `Ctrl-q` lo cierra entero, con ferruxe y contigo dentro, y `Ctrl-o` y `Alt-i`
    tampoco llegan a ferruxe. Tiene que pulsar `Ctrl-g` para que zellij las deje pasar, y
    otra vez `Ctrl-g` antes de cambiar de ventana. Si el zellij lo ha abierto ferruxe, ya
    empieza así: abajo pone `UNLOCK`. Recuérdaselo en la 7 y la 8.
+6. En ese mismo turno, empieza su primera lección por el punto 1 de «Cada lección». La
+   carpeta de la 1 es `first_lesson`, en la respuesta de `practice`.
 
 ## Cada lección
 
-1. Llévale con `go` a la carpeta de la lección: la de `practice.directory` más `/1`,
+1. **Antes de escribir nada**, llévale con `go` a la carpeta de la lección: la de `practice.directory` más `/1`,
    `/2`, etc. Si `practice` no sale en `state`, no está en la pestaña de prácticas: pídele
    que vuelva a ella con `L` o `H` antes de usar `go`.
 2. Escribe el título, la explicación y el ejercicio entero, con sus pasos en orden, y pide

@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
+use crate::config::Config;
 use crate::i18n::Text;
 use crate::ops::explain;
 
@@ -92,6 +93,8 @@ pub struct Scene {
     /// Those that ferruxe is inside of.
     pub inside: Vec<Multiplexer>,
     pub terminal: Option<OsString>,
+    /// `[claude] model`, or the one that Claude Code has.
+    pub model: Option<String>,
 }
 
 /// Starts what it is given in the directory that it is given. An error stays
@@ -199,6 +202,7 @@ pub fn command(
     ferruxe: &Path,
     socket: &Path,
     plugin: &Path,
+    model: Option<&str>,
     start: Start,
 ) -> Result<Vec<OsString>, Text> {
     let text = |path: &Path| {
@@ -212,6 +216,9 @@ pub fn command(
     } } });
     let servers = servers.to_string();
     let mut words: Vec<OsString> = vec![claude.into()];
+    if let Some(model) = model {
+        words.extend(["--model".into(), model.into()]);
+    }
     words.extend(
         [
             "--tools",
@@ -248,13 +255,14 @@ fn in_dir(dir: &Path, words: Vec<OsString>) -> Vec<OsString> {
 }
 
 impl Scene {
-    pub fn from_env(open: Option<String>, wanted: Option<Multiplexer>) -> Self {
+    pub fn from_env(config: &Config) -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
         Self {
-            open,
-            wanted,
+            open: config.claude_open.clone(),
+            wanted: config.claude_multiplexer,
             inside: Multiplexer::around(),
             terminal: var("TERMINAL"),
+            model: config.claude_model.clone(),
         }
     }
 
@@ -384,7 +392,8 @@ pub fn prepare(
     // Never the one of the pane: it may have instructions of somebody else.
     let work = base.join("work");
     private(&work).map_err(|e| at(&work, &e))?;
-    let words = command(claude, &ferruxe, socket, &plugin, start)?;
+    let model = scene.model.as_deref();
+    let words = command(claude, &ferruxe, socket, &plugin, model, start)?;
     let words = in_dir(&work, words);
     let as_script = || {
         let mut text = OsString::from("#!/bin/sh\nexec ");
@@ -468,6 +477,7 @@ mod tests {
             wanted: None,
             inside: Multiplexer::ALL.map(|(_, one)| one).to_vec(),
             terminal: Some("foot --app-id x".into()),
+            model: None,
         };
         let words = [OsString::from("a b"), "c'd".into()];
         let run = |scene: &Scene| {
@@ -505,6 +515,7 @@ mod tests {
                 wanted,
                 inside,
                 terminal,
+                model: None,
             };
             scene.launcher(&["x".into()]).map(|(name, _)| name)
         };
@@ -538,6 +549,7 @@ mod tests {
                 wanted,
                 inside: inside.to_vec(),
                 terminal: Some("foot".into()),
+                model: None,
             };
             scene.to_start(search)
         };

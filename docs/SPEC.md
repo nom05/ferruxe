@@ -752,7 +752,7 @@ Ejemplo: escribes `:claude` y le pides «enséñame los vídeos de más de 1 GB 
 6. `$TERMINAL` con `-e`, que entienden casi todas las terminales. Para las demás está `open`.
 7. Si no hay nada, ferruxe escucha y enseña la orden para copiarla.
 
-Si uno está dentro del otro, no se puede saber cuál es el de dentro: gana el orden anterior. `[claude] multiplexer` (`zellij`, `tmux` o `screen`) elige otro. Si no se está dentro del elegido, se busca como si no se hubiera puesto; fuera de todos, es el que se abre. `open` gana a los dos. Son las dos únicas claves nuevas.
+Si uno está dentro del otro, no se puede saber cuál es el de dentro: gana el orden anterior. `[claude] multiplexer` (`zellij`, `tmux` o `screen`) elige otro. Si no se está dentro del elegido, se busca como si no se hubiera puesto; fuera de todos, es el que se abre. `open` gana a los dos. Con `[claude] model` se elige el modelo, que pasa tal cual a `--model`; sin ella, decide Claude Code. Son las tres únicas claves nuevas.
 
 **La mudanza.** El ferruxe nuevo sigue donde estaba el otro: pestañas, cursores, historial, registros, listas, filtros, marcados y lo que se puede deshacer. Lo recibe en un fichero temporal, `$XDG_STATE_HOME/ferruxe/claude/moving-<pid>.json`, que solo puede leer el usuario y que se borra al leerlo; a Claude no le llega. Con operaciones en marcha no se muda, y lo dice. Si el multiplexor falla, el ferruxe de antes sigue como estaba, avisa y prueba lo siguiente de la lista. Al salir de ferruxe se cierra también el multiplexor, y al cerrar la ventana no queda nada escondido. Con `--choose-file` no se muda.
 
@@ -889,3 +889,4 @@ Las pruebas automáticas usan un cliente propio, sin red ni cuenta de Claude. Lo
 | K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo del principio funciona y las lecciones 1 y 3 se completan. Se prueba en zellij, en tmux y en screen |
 | K-22 | Con `confine`, `go`, `find` y `practice` hacia fuera dan un error y no cambian nada, y `show_list` abre solo lo de dentro y dice cuántas ha descartado |
 | K-23 | Fuera de todo multiplexor, `:claude` mueve ferruxe al elegido o al primero instalado, y allí siguen el sitio, las listas, los filtros, los marcados y `u`. Con operaciones en marcha no se muda; si el multiplexor falla, no se pierde nada. Se prueba con zellij, tmux y screen de verdad |
+| K-24 | `show_list` y `mark` contestan con las teclas que sirven para lo que acaban de enseñar, tal como las tiene ese usuario y según tenga papelera o no. `[claude] model` llega a Claude Code, y sin ella no se le pasa ninguno |

@@ -858,6 +858,7 @@ claude-updated = ferruxe se ha actualizado: ciérralo y ábrelo para usar Claude
 claude-by-hand = para abrir Claude Code, en otra terminal: { $command }
 claude-by-hand-title = En otra terminal (ya copiado)
 config-claude-open = en open tiene que estar %s una vez, suelto y sin comillas: ahí va Claude Code
+config-claude-model = model tiene que ser un modelo de Claude Code, como haiku, sonnet u opus
 multiplexer-failed = { $name } no ha podido abrirse: { $why }
 claude-move-busy = hay operaciones en marcha: cuando acaben, escribe :claude otra vez
 claude-opened-zellij = abriendo Claude Code · cambia de panel con Alt y flecha (antes, Ctrl-g)
