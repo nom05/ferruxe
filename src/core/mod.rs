@@ -1744,6 +1744,7 @@ impl State {
     /// Keeps cursors on screen and asks for whatever the screen lacks.
     fn finish(&mut self) {
         let layout = self.layout();
+        self.fit_window(&layout);
         let scrolloff = self.config.scrolloff;
         let tab = self.tab;
         let mut watch = Vec::new();

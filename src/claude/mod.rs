@@ -79,6 +79,11 @@ pub enum News {
         id: u64,
         outcome: Result<errand::Outcome, String>,
     },
+    /// What Claude Code has written in the window with this number.
+    Output {
+        id: u64,
+        bytes: Vec<u8>,
+    },
     /// What became of `:claude`. The error is for the user.
     Opened(Result<open::Opened, Text>),
 }
@@ -95,6 +100,8 @@ pub enum Order {
     Start(open::Start),
     /// Go on in a multiplexer, and open it there.
     Move(open::Multiplexer, open::Start),
+    /// Columns and rows of the window have changed.
+    Resize((u16, u16)),
     /// Nobody can connect any more, and whoever was is out.
     Stop,
     /// The user agrees, and is not asked again.

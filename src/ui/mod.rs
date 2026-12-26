@@ -130,12 +130,14 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     if let Some(r) = layout.preview {
         preview::render(buffer, rect(r), cx);
     }
-    if let (Some(place), Some(claude)) = (layout.window, &state.window) {
-        window::render(buffer, area, place, claude, cx);
-    }
     status(buffer, Rect::new(0, area.height - 2, area.width, 1), cx);
     let cursor = message(buffer, Rect::new(0, area.height - 1, area.width, 1), cx);
 
+    let claude = layout.window.zip(state.window.as_ref());
+    // Without the focus, a question goes over it.
+    if let Some((place, claude)) = claude.filter(|(_, w)| !w.focused) {
+        window::render(buffer, area, place, claude, cx);
+    }
     if state.show_hints {
         popup::hints(buffer, area, cx);
     }
@@ -173,6 +175,9 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
             }
         }
         _ => {}
+    }
+    if let Some((place, claude)) = claude.filter(|(_, w)| w.focused) {
+        return window::render(buffer, area, place, claude, cx);
     }
     cursor.or(typing)
 }

@@ -47,6 +47,10 @@ impl<'a> Palette<'a> {
         }
     }
 
+    pub fn has_colors(&self) -> bool {
+        self.depth != Depth::None
+    }
+
     pub fn fg(&self, color: Rgb) -> Style {
         Style::new().fg(self.color(color))
     }

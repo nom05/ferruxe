@@ -661,6 +661,7 @@ impl App {
             Order::Reply { call, reply } => {
                 self.with_server(|server| server.reply(&call, reply));
             }
+            Order::Resize(_) => {}
             Order::Start(start) => self.start_claude(start),
             Order::Move(one, start) => self.move_into(one, start),
             Order::Stop => {

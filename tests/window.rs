@@ -3,11 +3,15 @@
 mod common;
 
 use common::{Harness, write};
-use ferruxe::claude::News;
 use ferruxe::claude::open::Opened;
+use ferruxe::claude::{News, Order};
 use ferruxe::config::{Place, View};
-use ferruxe::core::Message;
 use ferruxe::core::layout::{self, Input, Layout, Rect};
+use ferruxe::core::{Effect, Message};
+use ferruxe::ui::Depth;
+use proptest::prelude::*;
+use ratatui::buffer::Cell;
+use ratatui::style::{Color, Modifier};
 
 fn input(size: (u16, u16), view: View, place: Place) -> Input {
     Input {
@@ -263,6 +267,248 @@ fn k25_screens() {
                 if (width, height) == (160, 45) {
                     h.state.focus_files();
                     insta::assert_snapshot!(format!("{name}_apart"), h.screen());
+                }
+            }
+        }
+    }
+}
+
+// --- What it draws ----------------------------------------------------------
+
+fn output(h: &mut Harness, bytes: &[u8]) {
+    let bytes = bytes.to_vec();
+    news(h, News::Output { id: 1, bytes });
+}
+
+/// The cells inside the frame, from the first to the last row.
+fn drawn(h: &Harness, depth: Depth) -> Vec<Vec<Cell>> {
+    let area = h.state.layout().window.unwrap().area;
+    let terminal = h.terminal(depth);
+    let buffer = terminal.backend().buffer();
+    let columns = area.x + 1..area.x + area.width - 1;
+    (area.y + 1..area.y + area.height - 1)
+        .map(|y| columns.clone().map(|x| buffer[(x, y)].clone()).collect())
+        .collect()
+}
+
+fn row(h: &Harness, y: usize) -> String {
+    let cells = &drawn(h, Depth::True)[y];
+    let text: String = cells.iter().map(|c| c.symbol()).collect();
+    text.trim_end().into()
+}
+
+#[test]
+fn k34_colors_and_attributes() {
+    let mut h = sixty((160, 45), "");
+    output(
+        &mut h,
+        b"\x1b[1mB\x1b[0;2mD\x1b[0;3mI\x1b[0;4mU\x1b[0;7mR\x1b[0m.\
+          \x1b[38;2;10;20;200mT\x1b[48;5;33mX\x1b[0;31mr\x1b[0m",
+    );
+    let cells = &drawn(&h, Depth::True)[0];
+    let modifiers = [
+        Modifier::BOLD,
+        Modifier::DIM,
+        Modifier::ITALIC,
+        Modifier::UNDERLINED,
+        Modifier::REVERSED,
+        Modifier::empty(),
+    ];
+    for (cell, modifier) in cells.iter().zip(modifiers) {
+        assert_eq!(cell.modifier, modifier, "{cell:?}");
+    }
+    let plain = (cells[5].fg, cells[5].bg);
+    assert_eq!(
+        (cells[6].fg, cells[6].bg),
+        (Color::Rgb(10, 20, 200), plain.1)
+    );
+    assert_eq!(cells[7].fg, Color::Rgb(10, 20, 200));
+    assert_eq!(cells[7].bg, Color::Indexed(33));
+    assert_eq!((cells[8].fg, cells[8].bg), (Color::Indexed(1), plain.1));
+    // The colors go down with those of ferruxe.
+    let cells = &drawn(&h, Depth::Ansi256)[0];
+    assert!(
+        matches!(cells[6].fg, Color::Indexed(16..)),
+        "{:?}",
+        cells[6]
+    );
+    let cells = &drawn(&h, Depth::None)[0];
+    assert!(
+        cells
+            .iter()
+            .all(|c| (c.fg, c.bg) == (Color::Reset, Color::Reset))
+    );
+    assert_eq!(cells[0].modifier, Modifier::BOLD);
+}
+
+#[test]
+fn k34_wide_and_combined_characters() {
+    let mut h = sixty((160, 45), "");
+    output(&mut h, "日本 e\u{301} ❤\u{fe0f}|\r\n".as_bytes());
+    let cells = &drawn(&h, Depth::True)[0];
+    let symbols: Vec<&str> = cells.iter().take(10).map(|c| c.symbol()).collect();
+    assert_eq!((symbols[0], symbols[2]), ("日", "本"));
+    assert_eq!((symbols[4], symbols[5], symbols[6]), (" ", "e\u{301}", " "));
+    assert_eq!((symbols[7], symbols[9]), ("❤\u{fe0f}", "|"));
+    // One that does not fit in the last column goes to the next row.
+    output(&mut h, format!("{}日x", "-".repeat(51)).as_bytes());
+    assert_eq!(row(&h, 1), "-".repeat(51));
+    assert!(row(&h, 2).starts_with('日'));
+    // Cut by a change of size, it does not go over the frame.
+    output(&mut h, b"\x1b[2J\x1b[H");
+    output(&mut h, format!("{}日", "-".repeat(50)).as_bytes());
+    h.state.resize((158, 45));
+    let width = h.state.window.as_ref().unwrap().size().0;
+    for size in (100..158).rev() {
+        h.state.resize((size, 45));
+        let screen = h.screen();
+        for line in screen.lines() {
+            let mut frame = line.chars().filter(|c| "│╮╯".contains(*c));
+            assert!(frame.next().is_some() || !line.contains('日'), "{line}");
+        }
+    }
+    assert!(width < 52);
+}
+
+#[test]
+fn k34_the_other_screen_and_the_size() {
+    let mut h = sixty((160, 45), "");
+    let size = |h: &Harness| h.state.window.as_ref().unwrap().size();
+    assert_eq!(size(&h), (52, 19));
+    output(&mut h, b"antes\x1b[?1049h\x1b[Hdurante");
+    assert_eq!(row(&h, 0), "durante");
+    output(&mut h, b"\x1b[?1049l");
+    assert_eq!(row(&h, 0), "antes");
+
+    h.others.clear();
+    let effects = h.state.resize((200, 60));
+    h.carry_out(effects);
+    let inside = h.state.layout().window.unwrap().inner();
+    assert_eq!(size(&h), inside);
+    // The program knows at the same time.
+    let told = h.others.iter().filter_map(|e| match e {
+        Effect::Claude(Order::Resize(size)) => Some(*size),
+        _ => None,
+    });
+    assert_eq!(told.collect::<Vec<_>>(), [inside]);
+    let last = format!("\x1b[{};{}H#", inside.1, inside.0);
+    output(&mut h, last.as_bytes());
+    let cells = drawn(&h, Depth::True);
+    assert_eq!(cells.last().unwrap().last().unwrap().symbol(), "#");
+}
+
+#[test]
+fn k34_the_cursor_is_where_the_program_leaves_it() {
+    let mut h = sixty((160, 45), "");
+    let area = h.state.layout().window.unwrap().area;
+    let at = |h: &Harness| {
+        let mut terminal = h.terminal(Depth::True);
+        let visible = terminal.backend().cursor_visible();
+        let at = terminal.get_cursor_position().unwrap();
+        visible.then_some((at.x, at.y))
+    };
+    output(&mut h, b"ab\x1b[3;5H");
+    assert_eq!(at(&h), Some((area.x + 5, area.y + 3)));
+    output(&mut h, b"\x1b[?25l");
+    assert_eq!(at(&h), None);
+    output(&mut h, b"\x1b[?25h");
+    h.state.focus_files();
+    assert_eq!(at(&h), None, "the keys are not for it");
+}
+
+#[test]
+fn k35_what_is_drawn_carries_no_orders() {
+    let mut h = sixty((160, 45), "");
+    let title = "\x1b]0;otro\x07\x07\x1b[8;5;5t\x1b[c\x1b[6n\x1b]8;;http://x\x07y\x1b]8;;\x07";
+    output(&mut h, title.as_bytes());
+    output(&mut h, "a\u{202e}b\u{200f}\u{9b}31m\x7f".as_bytes());
+    assert_eq!(row(&h, 0), "yab31m");
+    // What `sanitize` puts in its place does not push the frame.
+    output(&mut h, "\x1b[2;52Hz\u{202e}\u{202e}".as_bytes());
+    let line = h.screen().lines().nth(24).unwrap().to_string();
+    assert!(line.ends_with("z│\""), "{line}");
+    assert!(!h.others.iter().any(|e| matches!(e, Effect::Clipboard(_))));
+}
+
+#[test]
+fn k40_a_text_without_end_does_not_grow() {
+    let mut h = sixty((160, 45), "");
+    output(&mut h, b"uno\r\n\x1b]0;");
+    for _ in 0..64 {
+        output(&mut h, &[b'x'; 64 * 1024]);
+    }
+    assert_eq!(row(&h, 0), "uno");
+    // It ends at last, in any of the ways there are.
+    output(&mut h, b"\x07dos\r\n\x1b]0;");
+    output(&mut h, &[b'x'; 3 * 1024 * 1024]);
+    output(&mut h, b"\x1b");
+    output(&mut h, b"\\tres");
+    assert_eq!((row(&h, 1), row(&h, 2)), ("dos".into(), "tres".into()));
+}
+
+fn piece() -> impl Strategy<Value = Vec<u8>> {
+    let text = |t: &'static str| Just(t.as_bytes().to_vec());
+    prop_oneof![
+        4 => proptest::collection::vec(any::<u8>(), 0..40),
+        3 => "\\PC{0,30}".prop_map(String::into_bytes),
+        3 => (proptest::collection::vec(0_u16..400, 0..4), "[@-~]").prop_map(|(n, end)| {
+            let n: Vec<String> = n.iter().map(ToString::to_string).collect();
+            format!("\x1b[{}{end}", n.join(";")).into_bytes()
+        }),
+        2 => (0_u16..3000, prop_oneof![Just('h'), Just('l')])
+            .prop_map(|(n, end)| format!("\x1b[?{n}{end}").into_bytes()),
+        1 => text("\x1b[?1049h"),
+        1 => text("\x1b[?1049l"),
+        1 => text("\x1b[?6h\x1b[3;7r"),
+        1 => text("\x1b]0;tit\x1b\\"),
+        2 => text("日本語❤\u{fe0f}👨‍👩‍👧e\u{301}"),
+        1 => text("\r\n\n\n\x08\t\x1bM"),
+        1 => text("\x1bc"),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(400))]
+    #[test]
+    fn k35_nothing_that_comes_goes_out_of_the_window(
+        pieces in proptest::collection::vec(piece(), 1..30),
+        cuts in proptest::collection::vec(1_usize..50, 1..20),
+        sizes in proptest::collection::vec((40_u16..180, 10_u16..60), 1..6),
+    ) {
+        let mut h = files((160, 45), "");
+        open(&mut h);
+        let bytes: Vec<u8> = pieces.concat();
+        let (mut rest, mut turn) = (bytes.as_slice(), 0);
+        while !rest.is_empty() {
+            let (now, after) = rest.split_at(cuts[turn % cuts.len()].min(rest.len()));
+            output(&mut h, now);
+            rest = after;
+            if turn % 4 == 3 {
+                let effects = h.state.resize(sizes[turn / 4 % sizes.len()]);
+                h.carry_out(effects);
+            }
+            turn += 1;
+            if turn % 8 != 0 && !rest.is_empty() {
+                continue;
+            }
+            let terminal = h.terminal(Depth::True);
+            let with = terminal.backend().buffer().clone();
+            for cell in with.content() {
+                prop_assert!(!cell.symbol().chars().any(char::is_control), "{cell:?}");
+            }
+            // The rest of the screen is as if it had written nothing.
+            let area = h.state.layout().window.unwrap().area;
+            let mut empty = files(h.state.size, "");
+            open(&mut empty);
+            let terminal = empty.terminal(Depth::True);
+            let without = terminal.backend().buffer();
+            for y in 0..h.state.size.1 {
+                for x in 0..h.state.size.0 {
+                    let inside = (area.x + 1..area.x + area.width - 1).contains(&x)
+                        && (area.y + 1..area.y + area.height - 1).contains(&y);
+                    if !inside {
+                        prop_assert_eq!(&with[(x, y)], &without[(x, y)], "{:?}", (x, y));
+                    }
                 }
             }
         }

@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::files::Extent;
-use super::{Effect, Goal, Mode, Pane, Pending, Question, Source, State, Tab, Window};
+use super::{Effect, Goal, Mode, Pane, Pending, Question, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
 use crate::claude::open::{Multiplexer, Opened, Start, by_hand};
 use crate::claude::request::Request;
@@ -158,8 +158,9 @@ impl State {
                 }
             }
             News::Done { id, outcome } => self.errand_done(id, outcome),
+            News::Output { id, bytes } => self.window_output(id, &bytes),
             News::Opened(Ok(Opened::Listening)) => self.info("claude-on"),
-            News::Opened(Ok(Opened::Here(id))) => self.window = Some(Window::new(id)),
+            News::Opened(Ok(Opened::Here(id))) => self.open_window(id),
             News::Opened(Ok(Opened::Launched(at))) => self.info(match at {
                 None => "claude-opened",
                 Some(Multiplexer::Zellij) => "claude-opened-zellij",
