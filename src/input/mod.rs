@@ -7,6 +7,7 @@ mod keymap;
 mod line;
 pub mod macros;
 mod parser;
+pub mod terminal;
 
 pub use action::{Action, CharCommand, Command, Motion, Operator, Target};
 pub use key::{Key, KeyCode, KeyParseError, keys_to_string, parse_keys};

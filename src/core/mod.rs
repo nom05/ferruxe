@@ -21,8 +21,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crossterm::event::KeyEvent;
+
 use crate::config::state::{self, PaneState, TabState};
-use crate::config::{Config, Diagnostic, Loaded, Rule, Theme, Trouble, View};
+use crate::config::{Config, Diagnostic, Loaded, Place, Rule, Theme, Trouble, View};
 use crate::confine::{Limit, Refused};
 use crate::find::{Found, Query};
 use crate::fs::compare::Comparison;
@@ -30,7 +32,7 @@ use crate::fs::{Filter, FsInfo, Kind, Listing, Member, Sort, SortKey, Users};
 use crate::i18n::{Catalog, Lang, Text};
 use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
-    Outcome, Parser, Target,
+    Outcome, Parser, Target, terminal,
 };
 use crate::open::Launch;
 use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
@@ -362,7 +364,7 @@ pub struct State {
     /// Marks from the saved state and from this session.
     marks: BTreeMap<char, Mark>,
     last_find: Option<(char, bool)>,
-    typeahead: VecDeque<(Key, bool)>,
+    typeahead: VecDeque<Typed>,
     previewed: Option<Request>,
     watched: Vec<PathBuf>,
     /// Panes on the screen, as tab and side.
@@ -410,6 +412,30 @@ pub struct State {
     aside: claude::Aside,
     /// Claude Code, if it is open here.
     pub window: Option<Window>,
+    /// Where the user has put it with `<c-w>f`, until the end.
+    placing: Option<Place>,
+    /// Keys typed for the files, and how many when Claude Code was asked for.
+    pushed: usize,
+    opening: Option<usize>,
+}
+
+/// What waits for its turn. Whom it is for is decided when it comes.
+#[derive(Debug, Clone)]
+enum Typed {
+    /// As ferruxe understands it, and as the terminal gave it.
+    Key(Key, KeyEvent),
+    /// Of a binding: it means what it means from the factory.
+    Bound(Key),
+    Paste(String),
+}
+
+impl Typed {
+    fn key(&self) -> Option<Key> {
+        match self {
+            Self::Key(key, _) | Self::Bound(key) => Some(*key),
+            Self::Paste(_) => None,
+        }
+    }
 }
 
 impl State {
@@ -466,6 +492,9 @@ impl State {
             viewers: Arc::from([]),
             aside: claude::Aside::default(),
             window: None,
+            placing: None,
+            pushed: 0,
+            opening: None,
         };
         state.configure(loaded);
         state
@@ -648,15 +677,43 @@ impl State {
     // --- Input -----------------------------------------------------------
 
     pub fn push_key(&mut self, key: Key) {
-        self.noticed_user();
-        self.typeahead.push_back((key, false));
+        self.push(Typed::Key(key, terminal::event(key)));
+    }
+
+    /// A key as the terminal gives it.
+    pub fn push_event(&mut self, event: KeyEvent) {
+        match terminal::key(&event) {
+            Some(key) => self.push(Typed::Key(key, event)),
+            // ferruxe does not know it, but Claude Code may.
+            None if self.is_for_window() => self.type_in_window(&event),
+            None => {}
+        }
+    }
+
+    /// Pasted text is text: it is never run as commands.
+    pub fn push_paste(&mut self, text: String) {
+        self.push(Typed::Paste(text));
+    }
+
+    fn push(&mut self, typed: Typed) {
+        // What is for Claude does not make it wait.
+        if !self.is_for_window() {
+            self.noticed_user();
+            self.pushed += 1;
+        }
+        self.typeahead.push_back(typed);
+    }
+
+    /// Whether what is typed now is for Claude Code.
+    fn is_for_window(&self) -> bool {
+        self.is_in_window() && self.typeahead.is_empty()
     }
 
     /// Keys typed after `l` belong to the directory being opened, and those
     /// after `dd` to the list without the file: they wait for it, for as long
     /// as the caller is patient.
     pub fn is_waiting(&self) -> bool {
-        !self.typeahead.is_empty() && self.is_busy()
+        !self.typeahead.is_empty() && !self.is_in_window() && self.is_busy()
     }
 
     /// Something is under way that the next key would wait for.
@@ -668,12 +725,19 @@ impl State {
             || !self.script.is_empty()
             || matches!(&self.mode, Mode::Command(m) if m.listing.is_some())
             || matches!(&self.mode, Mode::Find(f)
-                if self.typeahead.front().is_some_and(|(k, _)| f.must_wait_for(*k)))
+                if self.typeahead.front().and_then(Typed::key).is_some_and(|k| f.must_wait_for(k)))
             || pane.pending.as_ref().is_some_and(settling)
     }
 
     /// Handles the next key. `None` when there is none, or when it must wait.
     pub fn step(&mut self, patient: bool) -> Option<Vec<Effect>> {
+        if self.is_in_window() {
+            // Claude Code does not wait for the files.
+            let typed = self.typeahead.pop_front()?;
+            self.window_typed(typed);
+            self.settle();
+            return Some(std::mem::take(&mut self.effects));
+        }
         if !self.typeahead.is_empty() {
             if self.is_stunned() {
                 self.typeahead.pop_front();
@@ -687,7 +751,16 @@ impl State {
         if patient && self.is_waiting() {
             return None;
         }
-        let (key, noremap) = self.typeahead.pop_front()?;
+        let (key, noremap) = match self.typeahead.pop_front()? {
+            Typed::Key(key, _) => (key, false),
+            Typed::Bound(key) => (key, true),
+            Typed::Paste(text) => {
+                self.notice = None;
+                self.pasted(&text);
+                self.settle();
+                return Some(std::mem::take(&mut self.effects));
+            }
+        };
         // Once out of patience, there is no more waiting for the same.
         self.awaited = None;
         self.settling = None;
@@ -698,18 +771,27 @@ impl State {
         self.show_hints = false;
         self.notice = None;
         match self.mode {
+            Mode::Normal | Mode::Visual if key == self.config.claude_toggle => {
+                self.parser.reset();
+                self.toggle_window();
+            }
             Mode::Normal | Mode::Visual => {
                 let normal = matches!(self.mode, Mode::Normal) && !noremap;
                 let typed = normal.then(|| self.typed_in_practice(Some(key)));
                 let mut outcomes = self.parser.feed(key, noremap);
+                let before = self.last_command();
                 if let Some(typed) = typed {
                     self.remember_typed(typed);
                 }
                 // A binding ends where its keys end: nothing more is coming.
-                if noremap && !matches!(self.typeahead.front(), Some((_, true))) {
+                if noremap && !matches!(self.typeahead.front(), Some(Typed::Bound(_))) {
                     outcomes.extend(self.parser.timeout());
                 }
                 self.run(outcomes);
+                if self.is_in_window() {
+                    // Going to tell Claude is not what one was asked to do.
+                    self.remember_typed(before);
+                }
             }
             Mode::Filter { .. } => self.filter_key(key),
             Mode::Menu(_) => self.menu_key(key),
@@ -756,7 +838,7 @@ impl State {
                 Outcome::Action(action) => self.action(action),
                 Outcome::Expand(keys) => {
                     for key in keys.into_iter().rev() {
-                        self.typeahead.push_front((key, true));
+                        self.typeahead.push_front(Typed::Bound(key));
                     }
                 }
                 // Only a binding of the configuration gives a whole line.
@@ -1129,7 +1211,9 @@ impl State {
             }
             Command::OtherPane => self.focus(1 - self.current_tab().active),
             Command::PaneLeft => self.focus(0),
-            Command::PaneRight => self.focus(1),
+            Command::PaneRight => self.pane_right(),
+            Command::WindowFocus => self.focus_window(),
+            Command::WindowPlace => self.move_window(),
             Command::SwapPanes => self.tab_mut().panes.swap(0, 1),
             Command::OnlyPane => {
                 let tab = self.tab_mut();
@@ -1875,7 +1959,12 @@ impl State {
         }
         let catalog = self.catalog();
         let shell = self.may(Reach::Open);
-        let offered = |c| shell || !matches!(c, Command::Shell | Command::Terminal);
+        let window = self.window.is_some();
+        let offered = |c| match c {
+            Command::Shell | Command::Terminal => shell,
+            Command::WindowFocus | Command::WindowPlace => window,
+            _ => true,
+        };
         let keys = self.parser.continuations(offered).into_iter();
         keys.map(|(keys, what)| (keys, catalog.text(&what)))
             .collect()

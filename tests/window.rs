@@ -2,12 +2,17 @@
 
 mod common;
 
+use std::time::Duration;
+
 use common::{Harness, write};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferruxe::claude::open::Opened;
 use ferruxe::claude::{News, Order};
 use ferruxe::config::{Place, View};
 use ferruxe::core::layout::{self, Input, Layout, Rect};
-use ferruxe::core::{Effect, Message};
+use ferruxe::core::{Effect, Message, Mode};
+use ferruxe::input::parse_keys;
+use ferruxe::ops::{Conflict, Event, JobState, JobView, Progress, Stat};
 use ferruxe::ui::Depth;
 use proptest::prelude::*;
 use ratatui::buffer::Cell;
@@ -57,6 +62,41 @@ fn news(h: &mut Harness, news: News) {
 /// As if Claude Code had just started.
 fn open(h: &mut Harness) {
     news(h, News::Opened(Ok(Opened::Here(1))));
+}
+
+/// The user goes on with the files while it opens.
+fn open_apart(h: &mut Harness) {
+    h.keys(":claude<cr>s<esc>");
+    open(h);
+}
+
+/// What the program has been given since the last time.
+fn typed(h: &mut Harness) -> String {
+    let mut bytes = Vec::new();
+    h.others.retain(|effect| match effect {
+        Effect::Claude(Order::Type(more)) => {
+            bytes.extend(more);
+            false
+        }
+        _ => true,
+    });
+    String::from_utf8(bytes).unwrap()
+}
+
+fn focused(h: &Harness) -> bool {
+    h.state.is_in_window()
+}
+
+fn visible(h: &Harness) -> bool {
+    h.state.window.as_ref().unwrap().visible
+}
+
+fn floats(h: &Harness) -> bool {
+    h.state.layout().window.unwrap().floats
+}
+
+fn active(h: &Harness) -> usize {
+    h.state.current_tab().active
 }
 
 // --- Where it goes ----------------------------------------------------------
@@ -198,7 +238,6 @@ fn k26_nothing_overlaps_at_any_size() {
 
 #[test]
 fn k26_it_moves_with_whatever_changes_the_place() {
-    let floats = |h: &Harness| h.state.layout().window.unwrap().floats;
     let mut h = sixty((160, 45), "");
     assert!(!floats(&h));
     h.state.resize((100, 30));
@@ -217,15 +256,13 @@ fn k26_it_moves_with_whatever_changes_the_place() {
 #[test]
 fn k27_each_pane_scrolls_by_its_own_rows() {
     let mut h = sixty((160, 45), "[ui]\nview = \"dual\"\nscrolloff = 0\n");
-    news(&mut h, News::Opened(Ok(Opened::Listening)));
     let visible = |h: &Harness, side: usize| {
         let pane = &h.state.current_tab().panes[side];
         let rows = h.state.layout().rows_of(side);
         assert!((pane.top..pane.top + rows).contains(&pane.cursor));
         (pane.top, pane.cursor, rows)
     };
-    h.state.focus_files();
-    h.keys("G");
+    h.keys("<c-w>hG");
     assert_eq!(visible(&h, 0), (20, 59, 40));
     h.keys("gg<c-d>");
     assert_eq!(visible(&h, 0).1, 20);
@@ -257,15 +294,16 @@ fn k25_screens() {
                 let mut h = files((width, height), &config);
                 h.keys(keys);
                 open(&mut h);
-                let floats = h.state.layout().window.unwrap().floats;
-                if floats == (place == "panel") {
+                if floats(&h) == (place == "panel") {
                     // It does not fit: it is the other one.
                     continue;
                 }
                 let name = format!("{view}_{place}_{width}x{height}");
                 insta::assert_snapshot!(name.clone(), h.screen());
                 if (width, height) == (160, 45) {
-                    h.state.focus_files();
+                    let mut h = files((width, height), &config);
+                    h.keys(keys);
+                    open_apart(&mut h);
                     insta::assert_snapshot!(format!("{name}_apart"), h.screen());
                 }
             }
@@ -412,7 +450,7 @@ fn k34_the_cursor_is_where_the_program_leaves_it() {
     output(&mut h, b"\x1b[?25l");
     assert_eq!(at(&h), None);
     output(&mut h, b"\x1b[?25h");
-    h.state.focus_files();
+    h.keys("<c-w>w");
     assert_eq!(at(&h), None, "the keys are not for it");
 }
 
@@ -513,4 +551,274 @@ proptest! {
             }
         }
     }
+}
+
+// --- Whom the keys are for --------------------------------------------------
+
+#[test]
+fn k28_with_the_focus_everything_is_for_the_program() {
+    let mut h = sixty((160, 45), "[keys.normal]\nx = \"<c-w>ldd\"\n");
+    let before = h.names("d");
+    h.keys("dd<esc><tab>:q<cr><c-c>G'a");
+    assert_eq!(typed(&mut h), "dd\x1b\t:q\r\x03G'a");
+    assert_eq!((h.names("d"), h.cursor()), (before, "f01".into()));
+    assert!(focused(&h) && h.others.iter().all(|e| matches!(e, Effect::Claude(_))));
+
+    h.keys("<c-w>h");
+    typed(&mut h);
+    h.keys("jjdd:marks<cr><esc>");
+    assert_eq!((typed(&mut h).as_str(), h.names("d").len()), ("", 59));
+    // What is left of a binding is not for it either.
+    h.keys("x");
+    assert!(focused(&h));
+    assert_eq!((typed(&mut h).as_str(), h.names("d").len()), ("", 59));
+}
+
+#[test]
+fn k28_each_key_goes_to_whoever_has_the_focus_when_its_turn_comes() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<c-w>h");
+    typed(&mut h);
+    // All at once, before anything is handled.
+    for key in parse_keys("j<c-w>lhola<c-w>hj").unwrap() {
+        h.state.push_key(key);
+    }
+    h.state.push_paste("no se pega".into());
+    while let Some(effects) = h.state.step(true) {
+        h.carry_out(effects);
+    }
+    assert_eq!(
+        (typed(&mut h).as_str(), h.cursor().as_str()),
+        ("hola", "f03")
+    );
+    assert_eq!(h.notice(), "lo pegado se ignora fuera de un texto");
+}
+
+#[test]
+fn k29_from_the_files_in_miller() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<c-w>h");
+    for _ in 0..2 {
+        assert!(!focused(&h));
+        h.keys("<c-w>l");
+        assert_eq!((focused(&h), active(&h)), (true, 0), "always to Claude");
+        h.keys("<c-w>w");
+    }
+    h.keys("<c-w>b");
+    assert!(focused(&h));
+    h.keys("<c-w><c-w><a-c>");
+    assert_eq!((focused(&h), visible(&h)), (false, false));
+    // Hidden, there is only the other pane.
+    h.keys("<c-w>l");
+    assert_eq!((focused(&h), active(&h)), (false, 1));
+    h.keys("<c-w>b");
+    assert!(
+        !focused(&h) && h.notice().contains("Alt-c"),
+        "{}",
+        h.notice()
+    );
+    h.keys("<a-c>");
+    assert_eq!((focused(&h), visible(&h), active(&h)), (true, true, 1));
+    // Out of the grammar: what was half typed is forgotten.
+    h.keys("<c-w>h2d<a-c>");
+    assert!(!visible(&h) && h.names("d").len() == 60);
+    h.keys("d<esc><a-c>");
+    // In Visual too, and the selection is still there.
+    h.keys("<c-w>hvj<c-w>l");
+    assert!(focused(&h) && matches!(h.state.mode, Mode::Visual));
+    h.keys("<c-w>h<c-w>f");
+    assert!(!focused(&h) && floats(&h) && matches!(h.state.mode, Mode::Visual));
+    h.keys("<c-w>f<a-c><a-c>");
+    assert!(focused(&h) && !floats(&h));
+}
+
+#[test]
+fn k29_from_the_files_in_two_panes() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<c-w>hM");
+    h.keys("<c-w>l");
+    assert_eq!((focused(&h), active(&h)), (false, 1));
+    h.keys("<c-w>l");
+    assert_eq!((focused(&h), active(&h)), (true, 1));
+    h.keys("<c-w>h");
+    assert_eq!((focused(&h), active(&h)), (false, 0));
+    h.keys("<c-w>b<c-w>w");
+    assert_eq!((focused(&h), active(&h)), (false, 0), "the last one");
+    h.keys("<c-w>b<c-w>k");
+    assert_eq!((focused(&h), active(&h)), (false, 1), "the one above");
+    // Visual does not go from one pane to another.
+    h.keys("<c-w>hv<c-w>l");
+    assert_eq!(active(&h), 1);
+    assert!(matches!(h.state.mode, Mode::Normal));
+}
+
+#[test]
+fn k29_without_claude_the_keys_explain_themselves() {
+    let mut h = files((160, 45), "");
+    for keys in ["<a-c>", "<c-w>b", "<c-w>f"] {
+        h.keys("j").keys(keys);
+        assert!(h.notice().contains(":claude"), "{keys}: {}", h.notice());
+    }
+    h.keys("<c-w>l");
+    assert_eq!(active(&h), 1, "as always");
+    let mut h = files((160, 45), "[claude]\nopen = \"foot %s\"\n");
+    h.keys("<a-c>");
+    assert!(h.notice().contains("«open»"), "{}", h.notice());
+}
+
+#[test]
+fn k29_from_claude() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<c-w>.");
+    assert_eq!(typed(&mut h), "\x17");
+    h.keys("<c-z>");
+    assert_eq!((typed(&mut h).as_str(), focused(&h)), ("", true));
+    assert!(h.notice().contains("suspender"), "{}", h.notice());
+    // Any other after `<c-w>` is lost.
+    for key in ["x", "l", "<esc>", "<a-c>", "<cr>", "<c-h>"] {
+        h.keys("<c-w>").keys(key);
+        assert_eq!((typed(&mut h).as_str(), focused(&h)), ("", true), "{key}");
+        assert!(visible(&h));
+    }
+    // It waits for as long as it takes.
+    h.keys("<c-w>").timeout();
+    h.advance(Duration::from_secs(9));
+    assert_eq!(h.state.pending_keys(), "<c-w>");
+    h.keys("f");
+    assert_eq!((focused(&h), floats(&h)), (true, true));
+    h.keys("<c-w>f");
+    assert_eq!((focused(&h), floats(&h)), (true, false));
+    // Whoever leaves a floating one hides it.
+    for keys in ["<c-w>h", "<c-w>k", "<c-w>w", "<a-c>"] {
+        h.keys("<c-w>f").keys(keys);
+        assert_eq!((focused(&h), visible(&h)), (false, false), "{keys}");
+        h.keys("<a-c><c-w>f");
+        assert_eq!((focused(&h), floats(&h)), (true, false), "{keys}");
+    }
+    assert_eq!(typed(&mut h), "");
+}
+
+#[test]
+fn k29_what_does_not_fit_goes_on_floating() {
+    let mut h = sixty((90, 20), "");
+    assert!(floats(&h));
+    h.keys("<c-w>f");
+    assert!(floats(&h) && focused(&h));
+    assert!(h.notice().contains("no hay sitio"), "{}", h.notice());
+    // It is what the user wants: there it goes when it fits.
+    h.state.resize((90, 30));
+    assert!(!floats(&h));
+    h.keys("<c-w>f");
+    h.state.resize((160, 45));
+    assert!(floats(&h), "until ferruxe is closed");
+    h.keys("<a-c><c-w>o<a-c><c-w>f");
+    assert!(h.notice().contains("un solo panel"), "{}", h.notice());
+}
+
+#[test]
+fn k30_a_question_is_not_answered_from_the_window() {
+    for (floating, key) in [(false, "Ctrl-w h"), (true, "Alt-c")] {
+        let place = if floating { "float" } else { "auto" };
+        let mut h = sixty((160, 45), &format!("[claude]\nwindow = \"{place}\"\n"));
+        h.keys("<a-c>DD");
+        assert!(matches!(h.state.mode, Mode::Confirm(_)));
+        let there = h.names("d");
+        open(&mut h);
+        typed(&mut h);
+        for keys in ["s", "n", "<cr>", "<esc>", "y"] {
+            h.keys(keys);
+            assert!(matches!(h.state.mode, Mode::Confirm(_)), "{keys}");
+            let last = h.screen().lines().last().unwrap().to_string();
+            assert!(last.contains("ferruxe pregunta algo"), "{last}");
+            assert!(last.contains(key), "{last}");
+        }
+        assert_eq!((typed(&mut h).as_str(), h.names("d")), ("sn\r\x1by", there));
+        // Back in the files it is answered.
+        h.keys(if floating { "<a-c>n" } else { "<c-w>hn" });
+        assert!(matches!(h.state.mode, Mode::Normal));
+    }
+}
+
+#[test]
+fn k30_a_conflict_that_appears_is_told() {
+    let mut h = sixty((160, 45), "");
+    let side = |name: &str| (Stat::of(&h.home.join(name)).unwrap(), h.home.join(name));
+    let ((source, from), (target, to)) = (side("d/f01"), side("d/f02"));
+    let conflict = Conflict {
+        id: 7,
+        from,
+        to,
+        source,
+        target,
+        origin: None,
+    };
+    let job = JobView {
+        id: 1,
+        title: "job-empty-trash".into(),
+        state: JobState::Waiting,
+        progress: Progress::default(),
+        speed: 0,
+        left: None,
+        conflicts: vec![conflict],
+        errors: Vec::new(),
+        failed: 0,
+    };
+    h.keys("escribo");
+    let effects = h.state.message(Message::Job(Event::Jobs(vec![job])));
+    h.carry_out(effects);
+    h.keys("s");
+    let last = h.screen().lines().last().unwrap().to_string();
+    assert!(last.contains("ferruxe pregunta algo: Ctrl-w h"), "{last}");
+    assert!(focused(&h) && typed(&mut h) == "escribos");
+}
+
+#[test]
+fn k33_a_paste_goes_to_whoever_has_the_focus() {
+    let mut h = sixty((160, 45), "");
+    let paste = |h: &mut Harness, text: &str| {
+        h.state.push_paste(text.into());
+        while let Some(effects) = h.state.step(true) {
+            h.carry_out(effects);
+        }
+    };
+    paste(&mut h, "uno\ndos\x1b[201~tres");
+    assert_eq!(typed(&mut h), "\x1b[200~uno\ndostres\x1b[201~");
+    h.keys("<c-w>h=");
+    typed(&mut h);
+    paste(&mut h, "f0\n7");
+    assert_eq!(h.names_shown(), ["f07"]);
+    assert_eq!(typed(&mut h), "");
+}
+
+#[test]
+fn k28_the_program_knows_whether_it_has_the_focus() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<c-w>h<c-w>l");
+    assert_eq!(typed(&mut h), "", "it has not asked");
+    output(&mut h, b"\x1b[?1004;2004h");
+    assert_eq!(typed(&mut h), "\x1b[I");
+    h.keys("<c-w>h");
+    assert_eq!(typed(&mut h), "\x1b[O");
+    h.keys("jk<a-c><a-c>");
+    assert_eq!(typed(&mut h), "\x1b[I");
+    h.keys("<a-c>");
+    assert_eq!(typed(&mut h), "\x1b[O");
+    output(&mut h, b"\x1b[?1004l");
+    h.keys("<a-c>");
+    assert_eq!(typed(&mut h), "");
+}
+
+#[test]
+fn k32_the_arrows_are_those_that_the_program_wants() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<up>");
+    output(&mut h, b"\x1b[?1h");
+    h.keys("<up>");
+    assert_eq!(typed(&mut h), "\x1b[A\x1bOA");
+    // One that ferruxe does not know.
+    let insert = KeyEvent::new(KeyCode::Insert, KeyModifiers::NONE);
+    h.state.push_event(insert);
+    let effects = h.state.message(Message::DirChanged("/".into()));
+    h.carry_out(effects);
+    assert_eq!(typed(&mut h), "\x1b[2~");
 }

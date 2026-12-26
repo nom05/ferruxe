@@ -968,7 +968,7 @@ impl State {
         self.jobs.iter().find(|j| j.id == id)
     }
 
-    fn next_conflict(&self, job: &JobView) -> Option<Conflict> {
+    pub(super) fn next_conflict(&self, job: &JobView) -> Option<Conflict> {
         let open = |c: &&Conflict| !self.answered.contains(&(job.id, c.id));
         job.conflicts.iter().find(open).cloned()
     }

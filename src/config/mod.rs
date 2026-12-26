@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use crate::claude::open::{Multiplexer, template};
 use crate::confine::Limit;
 use crate::i18n::{Lang, Text, failure};
-use crate::input::Keymap;
+use crate::input::{self, Keymap};
 use crate::ops::explain;
 pub use icons::{CLASSES, IconRule, IconSet};
 use reader::Reader;
@@ -115,6 +115,8 @@ pub struct Config {
     /// Which one Claude Code uses, as its `--model` takes it.
     pub claude_model: Option<String>,
     pub claude_window: Place,
+    /// Shows the window of Claude and hides it, whoever has the focus.
+    pub claude_toggle: input::Key,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -152,6 +154,10 @@ impl Default for Config {
             claude_multiplexer: None,
             claude_model: None,
             claude_window: Place::Auto,
+            claude_toggle: input::Key {
+                alt: true,
+                ..input::Key::char('c')
+            },
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),

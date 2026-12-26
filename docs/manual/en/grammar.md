@@ -111,6 +111,7 @@ With several files selected or marked, your editor opens. This is explained in
 | `<tab>`, `<space>`, `<c-w>w` | Change pane |
 | `<c-w>h`, `<c-w>l` | Go to the left or right pane |
 | `<c-w>j` | Go to the operations panel |
+| `<c-w>b`, `<c-w>f` | Go to the [window of Claude](claude.md); fix it or let it float |
 | `<c-w>x`, `<c-u>` | Swap the panes |
 | `<c-w>o`, `<c-w>v` | A single pane or two |
 | `-`, `_` | Move the separator left or right |

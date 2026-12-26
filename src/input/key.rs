@@ -76,6 +76,25 @@ impl Key {
     }
 }
 
+impl Key {
+    /// Its name for people, as `Alt-c`. `shift` is what that key is called.
+    pub fn label(self, shift: &str) -> String {
+        let name = match self.code {
+            KeyCode::Char(' ') => "Space".into(),
+            KeyCode::Char(c) => c.to_string(),
+            KeyCode::Up => "↑".into(),
+            KeyCode::Down => "↓".into(),
+            KeyCode::Left => "←".into(),
+            KeyCode::Right => "→".into(),
+            KeyCode::F(n) => format!("F{n}"),
+            code => format!("{code:?}"),
+        };
+        let held = [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, shift)];
+        let held = held.into_iter().filter(|(on, _)| *on);
+        held.map(|(_, name)| format!("{name}-")).collect::<String>() + &name
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self.code {

@@ -4,10 +4,15 @@
 
 use std::num::NonZeroU16;
 
+use crossterm::event::KeyEvent;
+
 use super::layout::Layout;
-use super::{Effect, State};
+use super::{Effect, Mode, Severity, State, Typed};
 use crate::claude::Order;
-use crate::config::Place;
+use crate::config::{Place, View};
+use crate::i18n::Text;
+use crate::input::{Key, KeyCode, terminal};
+use crate::ops::JobView;
 
 /// The longest text that may come for the clipboard, once decoded.
 const COPY_LIMIT: usize = 1024 * 1024;
@@ -21,6 +26,10 @@ pub struct Window {
     pub visible: bool,
     /// The keys are for it and not for the files.
     pub focused: bool,
+    /// `<c-w>` has been typed in it, and waits for another key.
+    prefix: bool,
+    /// What the program knows of the focus.
+    told: Option<bool>,
     terminal: vt100::Parser<Asked>,
     guard: Guard,
 }
@@ -73,6 +82,8 @@ impl Window {
             id,
             visible: true,
             focused: true,
+            prefix: false,
+            told: None,
             terminal: vt100::Parser::new_with_callbacks(rows, columns, 0, Asked::default()),
             guard: Guard::Out,
         }
@@ -127,22 +138,48 @@ impl Window {
     }
 }
 
+impl Window {
+    /// To be told of the focus, if it has asked and it is not what it knows.
+    fn news_of_focus(&mut self) -> Option<Vec<u8>> {
+        if !self.terminal.callbacks().focus {
+            self.told = None;
+            return None;
+        }
+        let news = self.focused;
+        (self.told.replace(news) != Some(news)).then(|| {
+            let end = if news { "I" } else { "O" };
+            format!("\x1b[{end}").into_bytes()
+        })
+    }
+}
+
 impl State {
     /// Whether the keys are for Claude Code.
     pub fn is_in_window(&self) -> bool {
         self.window.as_ref().is_some_and(|w| w.focused)
     }
 
+    fn is_window_visible(&self) -> bool {
+        self.window.as_ref().is_some_and(|w| w.visible)
+    }
+
+    fn floats(&self) -> bool {
+        self.layout().window.is_some_and(|w| w.floats)
+    }
+
     /// Where it is wanted, if it is shown.
     pub(super) fn place_of_window(&self) -> Option<Place> {
-        let shown = self.window.as_ref().is_some_and(|w| w.visible);
-        shown.then_some(self.config.claude_window)
+        self.is_window_visible().then(|| self.wanted_place())
+    }
+
+    fn wanted_place(&self) -> Place {
+        self.placing.unwrap_or(self.config.claude_window)
     }
 
     /// Columns and rows that it would have if it were opened now.
     pub fn room_for_window(&self) -> (u16, u16) {
         let mut input = self.layout_input();
-        input.window = Some(self.config.claude_window);
+        input.window = Some(self.wanted_place());
         let window = super::layout::compute(&input).window;
         // In a terminal too small for anything, those of always.
         window.map_or((80, 24), |window| window.inner())
@@ -150,7 +187,11 @@ impl State {
 
     pub(super) fn open_window(&mut self, id: u64) {
         let size = self.room_for_window();
-        self.window = Some(Window::new(id, size));
+        let mut window = Window::new(id, size);
+        // Whoever has gone on with the files is not taken away from them.
+        let before = self.opening.take();
+        window.focused = before.is_none_or(|before| before == self.pushed);
+        self.window = Some(window);
         self.effects.push(Effect::Claude(Order::Resize(size)));
     }
 
@@ -160,21 +201,250 @@ impl State {
         }
     }
 
+    /// After every change: it knows its size and whether it has the focus.
     /// Hidden, it keeps the size that it had.
     pub(super) fn fit_window(&mut self, layout: &Layout) {
-        if let (Some(place), Some(window)) = (layout.window, &mut self.window) {
-            let size = place.inner();
-            if size != window.size() {
-                window.resize(size);
-                self.effects.push(Effect::Claude(Order::Resize(size)));
-            }
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        if let Some(size) = layout.window.map(|place| place.inner())
+            && size != window.size()
+        {
+            window.resize(size);
+            self.effects.push(Effect::Claude(Order::Resize(size)));
+        }
+        if let Some(bytes) = window.news_of_focus() {
+            self.effects.push(Effect::Claude(Order::Type(bytes)));
         }
     }
 
-    /// The keys are for the files again.
-    pub fn focus_files(&mut self) {
+    // --- Keys for it -----------------------------------------------------
+
+    fn type_bytes(&mut self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            self.effects.push(Effect::Claude(Order::Type(bytes)));
+        }
+    }
+
+    pub(super) fn type_in_window(&mut self, event: &KeyEvent) {
+        if let Some(window) = &self.window {
+            let application = window.screen().application_cursor();
+            self.type_bytes(terminal::bytes(event, application));
+        }
+    }
+
+    /// With the focus in the window everything is for Claude Code, but for a
+    /// few keys that lead out.
+    pub(super) fn window_typed(&mut self, typed: Typed) {
+        self.show_hints = false;
+        // A mistake is told until one is back.
+        if !matches!(self.notice, Some((Severity::Error, _))) {
+            self.notice = None;
+        }
+        let (key, event) = match typed {
+            Typed::Key(key, event) => (key, event),
+            Typed::Paste(text) => return self.type_bytes(terminal::pasted(&text)),
+            // What is left of a binding was for the files.
+            Typed::Bound(_) => return,
+        };
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        if std::mem::take(&mut window.prefix) {
+            return self.window_command(key);
+        }
+        if key == self.config.claude_toggle {
+            self.toggle_window();
+        } else if key == Key::ctrl('w') {
+            window.prefix = true;
+        } else if key == Key::ctrl('z') {
+            self.warn("window-no-suspend");
+        } else {
+            self.type_in_window(&event);
+        }
+    }
+
+    /// After `<c-w>`.
+    fn window_command(&mut self, key: Key) {
+        let layout = self.layout();
+        let dual = self.current_tab().view == View::Dual;
+        let shows = |pane| dual && layout.panes.iter().any(|(p, _)| *p == pane);
+        let above = layout.window.is_some_and(|w| !w.floats);
+        match (key.code, key.ctrl) {
+            _ if key.alt => {}
+            (KeyCode::Char('h'), false) => self.leave_window(shows(0).then_some(0)),
+            (KeyCode::Char('k'), false) => {
+                self.leave_window((above && shows(1)).then_some(1));
+            }
+            (KeyCode::Char('w'), _) => self.leave_window(None),
+            (KeyCode::Char('f'), false) => self.move_window(),
+            (KeyCode::Char('.'), false) => self.type_bytes(vec![0x17]),
+            _ => {}
+        }
+    }
+
+    /// Back to a pane, or to the last one.
+    fn leave_window(&mut self, pane: Option<usize>) {
+        if self.floats() {
+            // It would cover the files.
+            self.hide_window();
+        } else {
+            self.focus_files();
+        }
+        if let Some(pane) = pane {
+            self.focus(pane);
+        }
+    }
+
+    /// The keys are for the files again. The user has just arrived, and Claude
+    /// does not move anything yet.
+    fn focus_files(&mut self) {
         if let Some(window) = &mut self.window {
             window.focused = false;
         }
+        self.noticed_user();
+        self.yield_to_user();
+    }
+
+    fn hide_window(&mut self) {
+        self.focus_files();
+        if let Some(window) = &mut self.window {
+            window.visible = false;
+        }
+    }
+
+    // --- Keys of the files -----------------------------------------------
+
+    /// Shows it with the focus, or hides it.
+    pub(super) fn toggle_window(&mut self) {
+        if self.is_window_visible() {
+            self.hide_window();
+        } else if !self.show_window() {
+            self.no_window();
+        }
+    }
+
+    /// Says whether there was one.
+    pub(super) fn show_window(&mut self) -> bool {
+        let Some(window) = &mut self.window else {
+            return false;
+        };
+        window.visible = true;
+        window.focused = true;
+        true
+    }
+
+    fn no_window(&mut self) {
+        self.info(if self.config.claude_open.is_some() {
+            "window-elsewhere"
+        } else {
+            "window-none"
+        });
+    }
+
+    /// Whether it is on the screen. If not, how to have it is told.
+    fn needs_window(&mut self) -> bool {
+        let visible = self.is_window_visible();
+        if self.window.is_none() {
+            self.no_window();
+        } else if !visible {
+            let key = self.label_of_toggle();
+            self.info(Text::new("window-hidden").with("key", key));
+        }
+        visible
+    }
+
+    pub(super) fn focus_window(&mut self) {
+        if self.needs_window() {
+            self.show_window();
+        }
+    }
+
+    /// To the pane at the right or, if there is none, to Claude. In Miller the
+    /// fixed window is what is at the right.
+    pub(super) fn pane_right(&mut self) {
+        let tab = self.current_tab();
+        let last = match tab.view {
+            View::Miller if !self.floats() => true,
+            _ => tab.active == 1,
+        };
+        if last && self.is_window_visible() {
+            self.show_window();
+            return;
+        }
+        if matches!(self.mode, Mode::Visual) && self.current_tab().active == 0 {
+            self.leave_visual();
+        }
+        self.focus(1);
+    }
+
+    /// From the right to floating, or the other way round.
+    pub(super) fn move_window(&mut self) {
+        if !self.needs_window() {
+            return;
+        }
+        let floated = self.floats();
+        self.placing = Some(if floated { Place::Panel } else { Place::Float });
+        if floated && self.floats() {
+            self.warn(if self.current_tab().view == View::Single {
+                "window-one-pane"
+            } else {
+                "window-no-room"
+            });
+        }
+    }
+
+    pub(super) fn pasted(&mut self, text: &str) {
+        if !self.is_typing() {
+            return self.warn("app-paste-ignored");
+        }
+        for c in text.chars().rev().filter(|c| !c.is_control()) {
+            let key = Key::char(c);
+            let typed = Typed::Key(key, terminal::event(key));
+            self.typeahead.push_front(typed);
+        }
+    }
+
+    // --- What the screen needs -------------------------------------------
+
+    /// The keys of a command that is half typed.
+    pub fn pending_keys(&self) -> String {
+        match &self.window {
+            Some(window) if window.focused && window.prefix => Key::ctrl('w').to_string(),
+            Some(window) if window.focused => String::new(),
+            _ => self.parser.pending(),
+        }
+    }
+
+    /// Keys for people, with the names that are on them.
+    fn label(&self, keys: &[Key]) -> String {
+        let shift = self.catalog().get("key-shift");
+        let labels: Vec<String> = keys.iter().map(|key| key.label(&shift)).collect();
+        labels.join(" ")
+    }
+
+    pub fn label_of_toggle(&self) -> String {
+        self.label(&[self.config.claude_toggle])
+    }
+
+    /// With the keys for Claude, something of the files that waits for the
+    /// user, and how to go there.
+    pub fn asks_from_afar(&self) -> Option<Text> {
+        let asks = matches!(
+            self.mode,
+            Mode::Confirm(_) | Mode::Conflict { .. } | Mode::Errors { .. }
+        );
+        let waits = |job: &JobView| self.next_conflict(job).is_some();
+        // One that was left for later does not hide what else there is to say.
+        let waiting = self.notice.is_none() && self.jobs.iter().any(waits);
+        if !self.is_in_window() || !(asks || waiting) {
+            return None;
+        }
+        let key = if self.floats() {
+            self.label_of_toggle()
+        } else {
+            self.label(&[Key::ctrl('w'), Key::char('h')])
+        };
+        Some(Text::new("window-asks").with("key", key))
     }
 }

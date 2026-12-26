@@ -100,6 +100,8 @@ pub enum Order {
     Start(open::Start),
     /// Go on in a multiplexer, and open it there.
     Move(open::Multiplexer, open::Start),
+    /// Bytes for the program of the window, as if they were typed.
+    Type(Vec<u8>),
     /// Columns and rows of the window have changed.
     Resize((u16, u16)),
     /// Nobody can connect any more, and whoever was is out.

@@ -78,6 +78,10 @@ pub enum Command {
     PaneLeft,
     PaneRight,
     PaneJobs,
+    /// To the window of Claude.
+    WindowFocus,
+    /// The window of Claude at the right or floating.
+    WindowPlace,
     SwapPanes,
     OnlyPane,
     TwoPanes,

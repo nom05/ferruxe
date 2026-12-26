@@ -774,6 +774,60 @@ fn k11_coming_back_from_an_editor_is_not_a_rest() {
     assert!(s.error(tool, args).starts_with("Busy"));
 }
 
+/// With room for the window at the right, where leaving it does not hide it.
+fn beside() -> Side {
+    Side::with("[claude]\nwindow = \"panel\"\n", |dir| {
+        for i in 1..=20 {
+            write(&dir.join(format!("f{i:02}")), "hola");
+        }
+    })
+}
+
+#[test]
+fn k31_typing_to_claude_does_not_make_it_wait() {
+    use ferruxe::claude::open::Opened;
+    let mut s = beside();
+    let go = json!({ "path": s.path("d/f05") });
+    let news = Message::Claude(News::Opened(Ok(Opened::Here(1))));
+    let effects = s.h.state.message(news);
+    s.h.carry_out(effects);
+    s.h.keys("ya he acabado<cr>");
+    s.ok("go", go.clone());
+    // Neither does it lose keys because of what Claude has just done.
+    s.h.others.clear();
+    s.h.keys("vale");
+    assert_eq!(s.h.others.len(), 4);
+    for back in ["<c-w>h", "<a-c>"] {
+        s.after(5000);
+        s.h.keys("<c-w>b").keys(back);
+        s.after(900);
+        assert!(s.error("go", go.clone()).starts_with("Busy"));
+        s.after(200);
+        s.ok("go", go.clone());
+    }
+}
+
+#[test]
+fn k31_telling_claude_is_not_the_last_command() {
+    use ferruxe::claude::open::Opened;
+    let mut s = beside();
+    let made = s.ok("practice", json!({}));
+    let first = made["first_lesson"].clone();
+    s.rest();
+    s.ok("go", json!({ "path": first }));
+    s.rest();
+    let effects =
+        s.h.state
+            .message(Message::Claude(News::Opened(Ok(Opened::Here(1)))));
+    s.h.carry_out(effects);
+    for keys in ["<c-w>l", "<c-w>b", "<a-c><a-c>"] {
+        s.h.keys("<c-w>h3j").keys(keys);
+        assert_eq!(s.state()["practice"]["last_command"], "3j", "{keys}");
+        s.h.keys("hecho");
+        assert_eq!(s.state()["practice"]["last_command"], "3j", "{keys}");
+    }
+}
+
 #[test]
 fn k11_a_key_wins_over_a_change_that_is_on_its_way() {
     for at in ["disk", "listing"] {

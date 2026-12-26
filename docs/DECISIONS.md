@@ -497,3 +497,23 @@ Lo que la sección 15 de la especificación no dice.
   que tenga el foco.
 - **zellij** se queda de fábrica con `Ctrl-q` (y se cierra), `Ctrl-o` y `Alt-i`. No se
   cambian los atajos: el manual y el cursillo explican `Ctrl-g`.
+
+## Fase 8b: Claude dentro de ferruxe
+
+- **`pidfd_open`** (Linux 5.3 o posterior) avisa de que el programa ha acabado sin esperar
+  a ciegas ni confundir su número con el de otro proceso.
+- **El único `unsafe`** está en `claude/pty.rs`: entre `fork` y `exec` hacen falta `setsid`
+  y hacer del pseudoterminal la terminal de control. Solo llama a funciones que se pueden
+  llamar ahí.
+- **Las secuencias de texto** (OSC) de más de 1,4 MiB sin acabar se cortan antes de
+  `vt100`, que las guardaría enteras en memoria. Es lo que ocupa 1 MiB en base64.
+- **Cada tecla es de quien tenga el foco cuando le toca**, y no cuando se pulsa: así
+  `Ctrl-w l` y lo que se teclee detrás llega entero aunque la interfaz vaya con retraso.
+- **Un atajo de `[keys]` no escribe en Claude.** Si lleva a su recuadro, lo que le quede por
+  hacer se pierde: eran órdenes para los ficheros.
+- **`Ctrl-w l` en Visual** deja Visual si va a otro panel, porque la selección es de este. Si
+  va a Claude, la conserva.
+- **`Ctrl-w f` y `Ctrl-w b`** no cuentan como última orden del cursillo, ni `Alt-c`.
+- **`Ctrl-w h` desde Claude** con un solo panel vuelve a ese panel, sea el que sea.
+- **Los avisos de ferruxe** se borran al teclear en Claude, menos los errores, que se quedan
+  hasta que se vuelve a los ficheros.

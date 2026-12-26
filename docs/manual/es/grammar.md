@@ -111,6 +111,7 @@ Con varios ficheros seleccionados o marcados se abre tu editor. Se explica en
 | `<tab>`, `<space>`, `<c-w>w` | Cambiar de panel |
 | `<c-w>h`, `<c-w>l` | Ir al panel izquierdo o al derecho |
 | `<c-w>j` | Ir al panel de operaciones |
+| `<c-w>b`, `<c-w>f` | Ir al [recuadro de Claude](claude.md); ponerlo fijo o flotante |
 | `<c-w>x`, `<c-u>` | Intercambiar los paneles |
 | `<c-w>o`, `<c-w>v` | Un solo panel o dos |
 | `-`, `_` | Mover el separador a la izquierda o a la derecha |

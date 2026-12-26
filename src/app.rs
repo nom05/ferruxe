@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant, SystemTime};
 
-use crossterm::event::{self, Event, KeyCode as TermCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyEventKind};
 use jiff::tz::TimeZone;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
@@ -36,7 +36,6 @@ use crate::fs::{
 };
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
-use crate::input::{Key, KeyCode};
 use crate::open;
 use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
@@ -565,20 +564,15 @@ impl App {
             while event::poll(Duration::ZERO)? {
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
-                        if let Some(key) = translate(key) {
-                            self.state.push_key(key);
-                            last_key = Instant::now();
-                        }
+                        self.state.push_event(key);
+                        last_key = Instant::now();
                     }
                     Event::Resize(..) => {
                         let effects = self.state.resize(crossterm::terminal::size()?);
                         self.execute(effects);
                         dirty = true;
                     }
-                    Event::Paste(text) => {
-                        self.paste(&text);
-                        dirty = true;
-                    }
+                    Event::Paste(text) => self.state.push_paste(text),
                     _ => {}
                 }
             }
@@ -661,7 +655,7 @@ impl App {
             Order::Reply { call, reply } => {
                 self.with_server(|server| server.reply(&call, reply));
             }
-            Order::Resize(_) => {}
+            Order::Type(_) | Order::Resize(_) => {}
             Order::Start(start) => self.start_claude(start),
             Order::Move(one, start) => self.move_into(one, start),
             Order::Stop => {
@@ -784,17 +778,6 @@ impl App {
                 say(failed(ending(status)));
             }
         });
-    }
-
-    /// Pasted text is text: it is never run as commands.
-    fn paste(&mut self, text: &str) {
-        if self.state.is_typing() {
-            for c in text.chars().filter(|c| !c.is_control()) {
-                self.state.push_key(Key::char(c));
-            }
-        } else {
-            self.notice(Severity::Warning, "app-paste-ignored");
-        }
     }
 
     fn notice(&mut self, severity: Severity, text: impl Into<Text>) {
@@ -1277,35 +1260,4 @@ impl App {
 
 fn environment(name: &str) -> Option<OsString> {
     std::env::var_os(name).filter(|v| !v.is_empty())
-}
-
-fn translate(event: event::KeyEvent) -> Option<Key> {
-    let code = match event.code {
-        TermCode::Char(c) => KeyCode::Char(c),
-        TermCode::Enter => KeyCode::Enter,
-        TermCode::Esc => KeyCode::Esc,
-        TermCode::Tab | TermCode::BackTab => KeyCode::Tab,
-        TermCode::Backspace => KeyCode::Backspace,
-        TermCode::Delete => KeyCode::Delete,
-        TermCode::Up => KeyCode::Up,
-        TermCode::Down => KeyCode::Down,
-        TermCode::Left => KeyCode::Left,
-        TermCode::Right => KeyCode::Right,
-        TermCode::PageUp => KeyCode::PageUp,
-        TermCode::PageDown => KeyCode::PageDown,
-        TermCode::Home => KeyCode::Home,
-        TermCode::End => KeyCode::End,
-        TermCode::F(n) => KeyCode::F(n),
-        _ => return None,
-    };
-    let has = |m| event.modifiers.contains(m);
-    Some(
-        Key {
-            code,
-            ctrl: has(KeyModifiers::CONTROL),
-            alt: has(KeyModifiers::ALT),
-            shift: has(KeyModifiers::SHIFT) || event.code == TermCode::BackTab,
-        }
-        .normalized(),
-    )
 }

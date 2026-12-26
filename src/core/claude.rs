@@ -194,6 +194,9 @@ impl State {
         if self.has_claude() {
             self.info("claude-already");
         } else if self.aside.agreed {
+            if start != Start::Listen {
+                self.opening = Some(self.pushed - self.typeahead.len().min(self.pushed));
+            }
             self.effects.push(Effect::Claude(Order::Start(start)));
         } else {
             self.mode = Mode::Confirm(Question::Claude(start));
@@ -820,6 +823,10 @@ impl State {
         self.practising()?;
         let key = key.map(|key| keys_to_string(&[key]));
         Some(self.parser.pending() + &key.unwrap_or_default())
+    }
+
+    pub(super) fn last_command(&self) -> Option<String> {
+        self.aside.last_command.clone()
     }
 
     /// After it. Outside, what was typed before is forgotten too.

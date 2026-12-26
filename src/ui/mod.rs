@@ -379,7 +379,9 @@ fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> 
         buffer.set_string(area.x + 1, area.y, text, cx.palette.secondary());
         return None;
     }
-    let typed = state.typed_line().filter(|_| state.notice.is_none());
+    let afar = state.asks_from_afar();
+    let typed = state.typed_line();
+    let typed = typed.filter(|_| state.notice.is_none() && afar.is_none());
     if let Some((label, before, after)) = typed {
         let before = format!("{label}{}", text::sanitize(before));
         let room = width.saturating_sub(1);
@@ -391,14 +393,18 @@ fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> 
         buffer.set_string(area.x + at as u16, area.y, after, Style::new());
         return Some((area.x + at as u16, area.y));
     }
-    let pending = text::truncate_start(&state.parser.pending(), width / 3).into_owned();
+    let pending = text::truncate_start(&state.pending_keys(), width / 3).into_owned();
     let pending_at = width.saturating_sub(text::width(&pending) + 1);
     let style = cx
         .palette
         .fg(cx.palette.theme.pending)
         .add_modifier(Modifier::BOLD);
     buffer.set_string(area.x + pending_at as u16, area.y, &pending, style);
-    if let Some((severity, notice)) = &state.notice {
+    if let Some(text) = afar {
+        let text = cx.words(&text);
+        let text = text::truncate_end(&text, pending_at.saturating_sub(2));
+        buffer.set_string(area.x + 1, area.y, &text, style);
+    } else if let Some((severity, notice)) = &state.notice {
         let style = match severity {
             Severity::Info => cx.palette.secondary(),
             Severity::Warning => cx.palette.fg(cx.palette.theme.pending),

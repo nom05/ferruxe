@@ -231,6 +231,8 @@ impl Keymap {
             ("<c-w>l", C::PaneRight, "key-pane-right"),
             ("<c-w>w", C::OtherPane, "key-pane-other"),
             ("<c-w>j", C::PaneJobs, "key-pane-jobs"),
+            ("<c-w>b", C::WindowFocus, "key-window-focus"),
+            ("<c-w>f", C::WindowPlace, "key-window-place"),
             ("<c-w>x", C::SwapPanes, "key-swap-panes"),
             ("<c-w>o", C::OnlyPane, "key-one-pane"),
             ("<c-w>v", C::TwoPanes, "key-two-panes"),
@@ -293,6 +295,9 @@ impl Keymap {
             ("zz", C::ScrollMiddle, "key-scroll-middle"),
             ("zb", C::ScrollBottom, "key-scroll-bottom"),
             ("zd", C::DropEntries, "key-drop-entries"),
+            ("<c-w>l", C::PaneRight, "key-pane-right"),
+            ("<c-w>b", C::WindowFocus, "key-window-focus"),
+            ("<c-w>f", C::WindowPlace, "key-window-place"),
             ("<c-z>", C::Suspend, "key-suspend"),
         ] {
             m.add(keys, command, description);
