@@ -371,6 +371,8 @@ fn mentions_confine(text: &str) -> Vec<Range<usize>> {
 /// `confine` is the only one that is looked for on the disk.
 pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) {
     let mut config = Config::default();
+    // The first key of each binding of the user.
+    let mut bound = Vec::new();
     let mut r = Reader::new(text, file);
     let root = r.parse();
     // The errors so far are of syntax: they may have taken the limit along.
@@ -421,6 +423,11 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                         }
                     };
                     for (lhs, rhs) in r.expect_table(mode, table) {
+                        if let Ok(keys) = input::parse_keys(lhs.get_ref())
+                            && let Some(first) = keys.first()
+                        {
+                            bound.push((*first, lhs.get_ref().to_string(), lhs.span()));
+                        }
                         if let Some(text) = r.string(lhs, rhs)
                             && let Err(e) = map.bind_user(lhs.get_ref(), &text)
                         {
@@ -458,6 +465,11 @@ pub fn parse(text: &str, file: &Path, home: &Path) -> (Config, Vec<Diagnostic>) 
                     "claude",
                 ],
             ),
+        }
+    }
+    for (first, keys, span) in bound {
+        if first == config.claude_toggle {
+            r.error(span, Text::new("config-claude-taken").with("keys", keys));
         }
     }
     if let Some(first) = broken.first()
@@ -690,8 +702,27 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
             ];
             r.choice(&mut config.claude_window, key, value, &choices);
         }
-        _ => r.unknown(key, &["open", "multiplexer", "model", "window"]),
+        "toggle" => {
+            if let Some(text) = r.string(key, value) {
+                match toggle(&text) {
+                    Some(key) => config.claude_toggle = key,
+                    None => r.error(value.span(), "config-claude-toggle"),
+                }
+            }
+        }
+        _ => r.unknown(key, &["open", "multiplexer", "model", "window", "toggle"]),
     }
+}
+
+/// The key that shows Claude and hides it. It is taken from Claude Code and
+/// from the files, so it cannot be one that writes or that they need.
+fn toggle(text: &str) -> Option<input::Key> {
+    let keys = input::parse_keys(text).ok()?;
+    let [key] = keys[..] else { return None };
+    let is_function = matches!(key.code, input::KeyCode::F(_));
+    let needed = "cdhijmwz[".chars().map(input::Key::ctrl);
+    let is_free = (key.ctrl || key.alt || is_function) && !needed.into_iter().any(|k| k == key);
+    is_free.then_some(key)
 }
 
 fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &reader::Value) {

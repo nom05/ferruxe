@@ -48,7 +48,7 @@ pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, s
 use operate::{Change, Operation};
 pub use pane::{Detour, Goal, History, Pane, Pending};
 pub use source::Source;
-pub use window::Window;
+pub use window::{Hint, Sign, Window};
 
 /// Work for the rest of the program.
 #[derive(Debug, Clone, PartialEq)]

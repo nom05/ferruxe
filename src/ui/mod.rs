@@ -20,7 +20,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Widget};
 
 use crate::config::Icons;
-use crate::core::{Mode, Severity, State, layout};
+use crate::core::{Mode, Severity, Sign, State, layout};
 use crate::fs::Entry;
 use crate::i18n::Text;
 use crate::text;
@@ -228,7 +228,21 @@ fn tab_bar(buffer: &mut Buffer, area: Rect, cx: &Context) {
     if state.tabs.len() > 1 && text::width(&right) > width / 3 {
         right.clear();
     }
-    let room = width - text::width(&right).min(width) - 1;
+    let (style, mut sign) = sign(cx);
+    if !sign.is_empty() {
+        // The tab where one is has its place, and the key too.
+        let tab = text::width(&labels[state.tab]) + 2;
+        let show = format!(" {}", cx.get("window-show"));
+        if tab + text::width(&sign) + text::width(&show) + 2 + text::width(&right) > width {
+            right.clear();
+        }
+        if tab + text::width(&sign) + text::width(&show) + 2 <= width {
+            sign.push_str(&show);
+        }
+        sign = format!(" {sign} ");
+    }
+    let taken = text::width(&sign) + text::width(&right) + usize::from(!right.is_empty());
+    let room = width.saturating_sub(taken).saturating_sub(1);
     // Leave out tabs on the left until the current one fits.
     let until = |from: usize| -> usize {
         labels[from..=state.tab]
@@ -257,6 +271,23 @@ fn tab_bar(buffer: &mut Buffer, area: Rect, cx: &Context) {
     }
     let at = width - text::width(&right).min(width);
     buffer.set_string(area.x + at as u16, area.y, &right, cx.palette.secondary());
+    let at = width.saturating_sub(taken);
+    buffer.set_stringn(area.x + at as u16, area.y, &sign, width - at, style);
+}
+
+/// What is said of Claude while its window is hidden, but for the last word.
+fn sign(cx: &Context) -> (Style, String) {
+    let bold = cx.palette.frame(true).add_modifier(Modifier::BOLD);
+    let (style, what) = match cx.state.sign() {
+        None => return (bold, String::new()),
+        Some(Sign::There) => (bold, "Claude".into()),
+        Some(Sign::Working) => (bold, cx.get("window-working")),
+        Some(Sign::Waiting) => {
+            let color = cx.palette.theme.pending;
+            (cx.palette.badge(color), cx.get("window-waiting"))
+        }
+    };
+    (style, format!("{what}  {}", cx.state.label_of_toggle()))
 }
 
 /// Disk space, in powers of 1000 as disks are sold.
@@ -297,7 +328,8 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
     };
 
     let mut right = String::new();
-    if state.has_claude() {
+    // It is said above while it is hidden.
+    if state.has_claude() && state.sign().is_none() {
         right.push_str("Claude  ");
     }
     if pane.is_navigating() {

@@ -14,7 +14,7 @@ Un commit por paso. Primero se añade y al final se borra: así cada commit func
 3. [x] `vt100` en el estado y el dibujo de sus celdas. K-34, K-35.
 4. [x] El foco y las teclas, y pegar. K-28, K-29, K-30, K-31, K-32, K-33.
 5. [x] `:claude` abre el recuadro. Empezar y acabar. K-17, K-37, K-38, K-40.
-6. [ ] Esconder, los avisos, `window` y `toggle`. K-39, K-44.
+6. [x] Esconder, los avisos, `window` y `toggle`. K-39, K-44.
 7. [ ] Portapapeles, imágenes, `claude_window` y la `skill`. K-36, K-42, K-43.
 8. [ ] Borrar lo que sobra y comprobar que sigue lo que tiene que quedarse. K-23.
 9. [ ] Catálogos, manual, `DECISIONS.md` y notas de la versión. Medir K-41 y cerrar.

@@ -547,11 +547,15 @@ impl App {
         // Claude Code has written, and there is more to take.
         let (mut stale, mut more) = (false, false);
         let mut drawn = Instant::now();
+        let mut sign = None;
         loop {
+            // Hidden, what it writes is seen only in this.
+            dirty |= sign != self.state.sign();
             if dirty || (stale && drawn.elapsed() >= FRAME) {
                 self.term.draw(&self.state, &self.screen)?;
                 drawn = Instant::now();
                 (dirty, stale) = (false, false);
+                sign = self.state.sign();
             }
 
             let timeoutlen = Duration::from_millis(self.state.config.timeoutlen);

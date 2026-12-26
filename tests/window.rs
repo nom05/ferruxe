@@ -2,15 +2,17 @@
 
 mod common;
 
+use std::path::Path;
 use std::time::Duration;
 
 use common::{Harness, write};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferruxe::claude::open::Opened;
 use ferruxe::claude::{News, Order};
-use ferruxe::config::{Place, View};
+use ferruxe::config::{Place, View, parse};
 use ferruxe::core::layout::{self, Input, Layout, Rect};
 use ferruxe::core::{Effect, Message, Mode};
+use ferruxe::i18n::{Lang, Text};
 use ferruxe::input::parse_keys;
 use ferruxe::ops::{Conflict, Event, JobState, JobView, Progress, Stat};
 use ferruxe::ui::Depth;
@@ -928,4 +930,215 @@ fn k38_off_takes_the_window_away() {
         .iter()
         .filter(|e| matches!(e, Effect::Claude(Order::Stop)));
     assert_eq!(stops.count(), 1);
+}
+
+// --- What it says -----------------------------------------------------------
+
+/// The lower side of the frame of the window.
+fn below(h: &Harness) -> String {
+    let area = h.state.layout().window.unwrap().area;
+    let line = h.screen();
+    let line = line.lines().nth(usize::from(area.y + area.height - 1));
+    let cells = line.unwrap().trim_matches('"').chars();
+    let cells = cells.skip(area.x.into()).take(area.width.into());
+    cells
+        .collect::<String>()
+        .trim_matches(['╰', '╯', '─', ' '])
+        .into()
+}
+
+fn top(h: &Harness) -> String {
+    let screen = h.screen();
+    screen
+        .lines()
+        .next()
+        .unwrap()
+        .trim_matches(['"', ' '])
+        .into()
+}
+
+#[test]
+fn k44_the_frame_says_how_to_go() {
+    let mut h = sixty((160, 45), "");
+    assert_eq!(below(&h), "Ctrl-w h ficheros · Alt-c esconder");
+    h.keys("<c-w>h");
+    assert_eq!(below(&h), "Ctrl-w l entrar · Alt-c esconder");
+    h.keys("M");
+    assert_eq!(below(&h), "Ctrl-w b entrar · Alt-c esconder");
+    h.keys("<tab>");
+    assert_eq!(below(&h), "Ctrl-w l entrar · Alt-c esconder");
+    h.keys("<c-w>f<c-w>b");
+    let floating = "Alt-c esconder y volver a los ficheros · Ctrl-w f fijar";
+    assert_eq!(below(&h), floating);
+    news(&mut h, News::Ended { id: 1, well: false });
+    assert_eq!(below(&h), "cualquier tecla lo cierra");
+}
+
+#[test]
+fn k44_the_keys_are_those_of_the_user() {
+    let config = "[claude]\ntoggle = \"<f5>\"\n[keys.normal]\n\"<c-w>l\" = \"j\"\n\
+                  \"<c-w>b\" = \"<nop>\"\n\"gc\" = \"<c-w>l\"\n";
+    let mut h = sixty((160, 45), config);
+    assert_eq!(below(&h), "Ctrl-w h ficheros · F5 esconder");
+    h.keys("<c-w>h");
+    assert_eq!(below(&h), "g c entrar · F5 esconder");
+    h.keys("M");
+    assert_eq!(below(&h), "F5 esconder", "there is no key for it");
+    // The one of before is like any other.
+    h.keys("<f5>");
+    assert!(top(&h).contains("Claude  F5 mostrar"), "{}", top(&h));
+    h.keys("<f5><a-c>");
+    assert_eq!(typed(&mut h), "\x1bc");
+}
+
+#[test]
+fn k44_there_is_always_a_way_to_read() {
+    for lang in ["es", "en", "fr", "gl"] {
+        let words = |id| {
+            Lang::ALL
+                .into_iter()
+                .find(|l| l.code() == lang)
+                .unwrap()
+                .catalog()
+                .get(id)
+        };
+        let (hide, show) = (words("window-hide"), words("window-show"));
+        for (toggle, key) in [("<a-c>", "Alt-c"), ("<c-f12>", "Ctrl-F12")] {
+            let config = format!("[ui]\nlanguage = \"{lang}\"\n[claude]\ntoggle = \"{toggle}\"\n");
+            for size in [(40, 10), (60, 20), (90, 30), (160, 45), (300, 100)] {
+                let mut h = sixty(size, &config);
+                // A notice at the bottom does not cover it.
+                h.keys("<c-z>");
+                assert!(h.state.notice.is_some());
+                let wanted = format!("{key} {hide}");
+                assert!(
+                    below(&h).contains(&wanted),
+                    "{lang} {size:?}: {}",
+                    below(&h)
+                );
+                h.keys(toggle);
+                assert!(
+                    top(&h).contains(&format!("Claude  {key} {show}")),
+                    "{}",
+                    top(&h)
+                );
+                h.keys("tttttt");
+                assert!(top(&h).contains(&format!("Claude  {key}")), "{}", top(&h));
+                let mut waits = h;
+                works(&mut waits, 15);
+                waits.advance(Duration::from_secs(3));
+                let what = words("window-waiting");
+                let line = top(&waits);
+                assert!(
+                    line.contains(&format!("{what}  {key}")),
+                    "{lang} {size:?}: {line}"
+                );
+                assert!(line.contains('['), "where one is: {line}");
+            }
+        }
+    }
+}
+
+/// Writes every 100 ms, so many times.
+fn works(h: &mut Harness, times: usize) {
+    for _ in 0..times {
+        output(h, b"x");
+        h.advance(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn k39_hidden_it_goes_on_and_it_is_told() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<a-c>");
+    assert!(top(&h).contains("Claude  Alt-c mostrar"), "{}", top(&h));
+    assert_eq!(h.state.deadline(), None);
+    works(&mut h, 11);
+    assert!(top(&h).contains("Claude  Alt-c mostrar"), "{}", top(&h));
+    works(&mut h, 1);
+    assert!(top(&h).contains("Claude trabaja  Alt-c mostrar"));
+    // The last one was 100 ms ago.
+    let at = h.state.deadline().unwrap();
+    h.advance(Duration::from_millis(1899));
+    assert!(top(&h).contains("Claude trabaja"));
+    h.advance(Duration::from_millis(1));
+    assert_eq!(h.now, at);
+    assert!(top(&h).contains("● Claude te espera  Alt-c mostrar"));
+    let line = |h: &Harness| {
+        let terminal = h.terminal(Depth::None);
+        let cells = terminal.backend().buffer().content()[..160].to_vec();
+        cells.into_iter().find(|c| c.symbol() == "●")
+    };
+    assert!(line(&h).unwrap().modifier.contains(Modifier::REVERSED));
+    // A little thing does not take it away.
+    output(&mut h, b"x");
+    h.advance(Duration::from_secs(9));
+    assert!(top(&h).contains("● Claude te espera"));
+    let status = h.screen().lines().nth(43).unwrap().to_string();
+    assert!(!status.contains("Claude"), "{status}");
+    h.keys("<a-c>");
+    assert!(!top(&h).contains("Claude") && row(&h, 0).starts_with("xxxxxxxxxxxxx"));
+    h.keys("<a-c>");
+    assert!(top(&h).contains("Claude  Alt-c mostrar"));
+}
+
+#[test]
+fn k39_what_was_seen_or_typed_is_not_news() {
+    // It ended in front of the user.
+    let mut h = sixty((160, 45), "");
+    works(&mut h, 20);
+    h.advance(Duration::from_secs(3));
+    h.keys("<a-c>");
+    assert!(top(&h).contains("Claude  Alt-c"));
+    // Somebody writes for a while, and it comes back.
+    h.keys("<a-c>");
+    for _ in 0..30 {
+        h.keys("x");
+        output(&mut h, b"x");
+        h.advance(Duration::from_millis(100));
+    }
+    h.keys("<a-c>");
+    h.advance(Duration::from_secs(3));
+    assert!(top(&h).contains("Claude  Alt-c"), "{}", top(&h));
+    // It goes on with something that it was asked before hiding it.
+    h.keys("<a-c><cr>");
+    works(&mut h, 8);
+    h.keys("<a-c>");
+    works(&mut h, 8);
+    assert!(top(&h).contains("Claude trabaja"));
+    // An error is told too.
+    news(&mut h, News::Ended { id: 1, well: false });
+    assert!(top(&h).contains("● Claude te espera"));
+}
+
+#[test]
+fn k29_the_toggle_can_be_another_key() {
+    let said = |text: &Text| Lang::Es.catalog().text(text);
+    let read = |text: &str| parse(text, Path::new("c.toml"), Path::new("/h"));
+    for key in ["<f5>", "<s-f1>", "<a-x>", "<c-t>", "<c-a-w>", "<c-space>"] {
+        let (config, wrong) = read(&format!("[claude]\ntoggle = \"{key}\"\n"));
+        assert!(wrong.is_empty(), "{key}: {wrong:?}");
+        assert_eq!(config.claude_toggle.to_string(), key);
+    }
+    for key in [
+        "", "x", "<tab>", "<esc>", "<cr>", "<up>", "<s-tab>", "gc", "<a-c>x", "<c-c>", "<c-d>",
+        "<c-h>", "<c-i>", "<c-j>", "<c-m>", "<c-w>", "<c-z>", "<c-[>", "<nada>",
+    ] {
+        let (config, wrong) = read(&format!("[claude]\ntoggle = \"{key}\"\n"));
+        assert_eq!(wrong.len(), 1, "{key}");
+        assert!(said(&wrong[0].message).starts_with("toggle tiene que ser"));
+        assert_eq!(config.claude_toggle.to_string(), "<a-c>");
+    }
+    // Wherever it is written, the binding with the same key is told.
+    let keys = "[keys.normal]\n\"<f5>x\" = \"j\"\n\"<a-c>\" = \"k\"\n";
+    let toggle = "[claude]\ntoggle = \"<f5>\"\n";
+    for text in [format!("{keys}{toggle}"), format!("{toggle}{keys}")] {
+        let (_, wrong) = read(&text);
+        assert_eq!(wrong.len(), 1, "{wrong:?}");
+        assert!(said(&wrong[0].message).starts_with("<f5>x no se usará"));
+    }
+    assert_eq!(read(keys).1.len(), 1);
+    let mut h = files((160, 45), "[keys.normal]\n\"<a-c>\" = \"j\"\n");
+    h.keys("<a-c>");
+    assert_eq!(h.cursor(), "f01", "it wins");
 }

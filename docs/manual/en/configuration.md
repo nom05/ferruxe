@@ -211,6 +211,7 @@ icon = "/"
 | `multiplexer` | no value | `"zellij"`, `"tmux"` or `"screen"`: which one it opens in if you are inside several, and which one ferruxe opens if you are in none. Without it, the first in that order |
 | `model` | no value | The model it uses: `"haiku"`, `"sonnet"`, `"opus"` or any other that Claude Code understands. Without it, the one you have set there |
 | `window` | `"auto"` | Where the window of Claude goes: `"auto"`, on the right if there is room to spare; `"panel"`, on the right if it fits; `"float"`, floating over the panes |
+| `toggle` | `"<a-c>"` | The key that shows and hides that window, from the files and from Claude. A single one, with `Ctrl` or `Alt`, or a function key. It wins over the bindings of `[keys]` |
 
 `open` wins over `multiplexer`. It is a shell command. In it, `%s` is Claude Code with all its options, and it goes on
 its own, only once and without quotes:

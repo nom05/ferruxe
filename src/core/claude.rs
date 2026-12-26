@@ -81,7 +81,7 @@ enum Wish {
 #[derive(Debug, Default)]
 pub(super) struct Aside {
     /// Since some moment that does not matter.
-    now: Duration,
+    pub(super) now: Duration,
     client: Option<u64>,
     /// Goes up when what Claude sees is found to be other.
     revision: u64,
@@ -117,6 +117,7 @@ impl State {
     /// Says what time it is, and gives what was waiting for it.
     pub fn tick(&mut self, now: Duration) -> Vec<Effect> {
         self.aside.now = now;
+        self.tick_window();
         if self.aside.doing.as_ref().is_some_and(|d| now >= d.until) {
             self.give_up(say::SLOW);
         }
@@ -132,6 +133,7 @@ impl State {
         waits
             .chain(aside.doing.iter().map(|d| d.until))
             .chain(look.then_some(aside.stirred + CALM))
+            .chain(self.window_deadline())
             .min()
     }
 

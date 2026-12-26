@@ -525,3 +525,10 @@ Lo que la sección 15 de la especificación no dice.
   escribe ferruxe: podría caer en medio de otra cosa.
 - **Al salir**, ferruxe espera como mucho 2 s a que Claude Code se cierre, a la vez que a las
   operaciones.
+- **«Claude trabaja»** sale cuando su pantalla lleva más de 1 s cambiando, no antes: un
+  cambio suelto, como quitar el cursor al perder el foco, no es trabajo.
+- **Lo que se teclea en Claude** pone a cero esa cuenta. Si no, escribir un rato y esconder
+  el recuadro diría que Claude espera.
+- **Terminado con error y escondido**, arriba dice «Claude te espera»: nadie ha leído por qué.
+- **Un atajo que empieza por la tecla de `toggle`** no llega a usarse, y se avisa de todos,
+  también de los que tienen más teclas detrás.

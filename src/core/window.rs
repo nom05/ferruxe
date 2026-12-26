@@ -3,6 +3,7 @@
 //! and nothing else: what it writes comes in, and what is typed goes out.
 
 use std::num::NonZeroU16;
+use std::time::Duration;
 
 use crossterm::event::KeyEvent;
 
@@ -11,13 +12,35 @@ use super::{Effect, Mode, Severity, State, Typed};
 use crate::claude::Order;
 use crate::config::{Place, View};
 use crate::i18n::Text;
-use crate::input::{Key, KeyCode, terminal};
+use crate::input::{Key, KeyCode, parse_keys, terminal};
 use crate::ops::JobView;
 
 /// The longest text that may come for the clipboard, once decoded.
 const COPY_LIMIT: usize = 1024 * 1024;
 /// What it takes as it comes, and what goes before it.
 const LONGEST: usize = COPY_LIMIT.div_ceil(3) * 4 + 64;
+
+/// What changes for longer than this is work, and not an answer to something.
+const WORK: Duration = Duration::from_secs(1);
+/// Without anything new for this long, it has stopped.
+const PAUSE: Duration = Duration::from_secs(2);
+
+/// What is said of it while it is hidden.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    There,
+    Working,
+    Waiting,
+}
+
+/// Something that its frame says: the keys, and the text for what they do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hint {
+    pub keys: String,
+    pub does: &'static str,
+    /// The way out: if there is no room, it stays alone and with this text.
+    pub short: Option<&'static str>,
+}
 
 /// Claude Code in a terminal of our own.
 pub struct Window {
@@ -30,6 +53,10 @@ pub struct Window {
     pub ended: bool,
     /// `<c-w>` has been typed in it, and waits for another key.
     prefix: bool,
+    /// Since when it writes without a pause, and the last time.
+    streak: Option<(Duration, Duration)>,
+    /// It did a good while of work out of sight, and has stopped.
+    waiting: bool,
     /// What the program knows of the focus.
     told: Option<bool>,
     terminal: vt100::Parser<Asked>,
@@ -86,6 +113,8 @@ impl Window {
             focused: true,
             ended: false,
             prefix: false,
+            streak: None,
+            waiting: false,
             told: None,
             terminal: vt100::Parser::new_with_callbacks(rows, columns, 0, Asked::default()),
             guard: Guard::Out,
@@ -142,6 +171,24 @@ impl Window {
 }
 
 impl Window {
+    /// The terminal has new things in it.
+    fn stirred(&mut self, now: Duration) {
+        self.streak = Some(match self.streak {
+            Some((start, last)) if now < last + PAUSE => (start, now),
+            _ => (now, now),
+        });
+    }
+
+    /// Looks at how long it has been still.
+    fn tick(&mut self, now: Duration) {
+        if let Some((start, last)) = self.streak
+            && now >= last + PAUSE
+        {
+            self.streak = None;
+            self.waiting |= !self.visible && last > start + WORK;
+        }
+    }
+
     /// To be told of the focus, if it has asked and it is not what it knows.
     fn news_of_focus(&mut self) -> Option<Vec<u8>> {
         if !self.terminal.callbacks().focus {
@@ -199,8 +246,10 @@ impl State {
     }
 
     pub(super) fn window_output(&mut self, id: u64, bytes: &[u8]) {
+        let now = self.aside.now;
         if let Some(window) = self.window.as_mut().filter(|w| w.id == id) {
             window.feed(bytes);
+            window.stirred(now);
         }
     }
 
@@ -211,6 +260,9 @@ impl State {
         };
         window.ended = true;
         window.prefix = false;
+        window.streak = None;
+        // Nobody has read why.
+        window.waiting = !window.visible;
         self.forget_claude();
         if well {
             self.drop_window();
@@ -265,6 +317,10 @@ impl State {
         if let Some(window) = &self.window {
             let application = window.screen().application_cursor();
             self.type_bytes(terminal::bytes(event, application));
+            // What follows is what is typed, coming back.
+            if let Some(window) = &mut self.window {
+                window.streak = None;
+            }
         }
     }
 
@@ -374,6 +430,7 @@ impl State {
         };
         window.visible = true;
         window.focused = true;
+        window.waiting = false;
         true
     }
 
@@ -464,6 +521,73 @@ impl State {
         let shift = self.catalog().get("key-shift");
         let labels: Vec<String> = keys.iter().map(|key| key.label(&shift)).collect();
         labels.join(" ")
+    }
+
+    pub(super) fn tick_window(&mut self) {
+        let now = self.aside.now;
+        if let Some(window) = &mut self.window {
+            window.tick(now);
+        }
+    }
+
+    /// When what is said of it may change on its own.
+    pub(super) fn window_deadline(&self) -> Option<Duration> {
+        let window = self.window.as_ref().filter(|w| !w.visible)?;
+        window.streak.map(|(_, last)| last + PAUSE)
+    }
+
+    /// `None` if it can be seen, or is not there.
+    pub fn sign(&self) -> Option<Sign> {
+        let window = self.window.as_ref().filter(|w| !w.visible)?;
+        let works = |(start, last): (Duration, Duration)| last > start + WORK;
+        Some(if window.streak.is_some_and(works) {
+            Sign::Working
+        } else if window.waiting {
+            Sign::Waiting
+        } else {
+            Sign::There
+        })
+    }
+
+    /// The keys that the frame of the window says.
+    pub fn hints_of_window(&self) -> Vec<Hint> {
+        let Some(window) = &self.window else {
+            return Vec::new();
+        };
+        let hint = |keys: String, does, short| Hint { keys, does, short };
+        let toggle = |does, short| hint(self.label_of_toggle(), does, Some(short));
+        let ctrl_w = |c| self.label(&[Key::ctrl('w'), Key::char(c)]);
+        if window.ended && window.focused {
+            return vec![hint(
+                String::new(),
+                "window-any-key",
+                Some("window-any-key"),
+            )];
+        }
+        let mut hints = Vec::new();
+        if window.ended {
+            hints.push(toggle("window-close", "window-close"));
+        } else if self.floats() {
+            hints.push(toggle("window-hide-back", "window-hide"));
+            hints.push(hint(ctrl_w('f'), "window-fix", None));
+        } else {
+            if window.focused {
+                hints.push(hint(ctrl_w('h'), "window-files", None));
+            } else if let Some(keys) = self.way_in() {
+                hints.push(hint(keys, "window-enter", None));
+            }
+            hints.push(toggle("window-hide", "window-hide"));
+        }
+        hints
+    }
+
+    /// What this user presses to go to the fixed window.
+    fn way_in(&self) -> Option<String> {
+        let tab = self.current_tab();
+        let goes_right = tab.view == View::Miller || tab.active == 1;
+        let factory = if goes_right { "<c-w>l" } else { "<c-w>b" };
+        let (keys, _) = self.config.normal.leading_to(factory)?;
+        Some(self.label(&parse_keys(&keys).ok()?))
     }
 
     pub fn label_of_toggle(&self) -> String {

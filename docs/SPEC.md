@@ -411,6 +411,7 @@ run = "pdftotext -nopgbrk %c -"
 
 [claude]
 window = "auto"            # auto | panel | float: dónde va el recuadro de Claude (sección 16)
+toggle = "<a-c>"           # la tecla que lo enseña y lo esconde
 open = "kitty %s"          # sin valor de fábrica; para abrir Claude Code en otra ventana (sección 15)
 ```
 
