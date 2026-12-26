@@ -8,6 +8,7 @@ mod list;
 mod palette;
 mod popup;
 mod preview;
+mod window;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -119,7 +120,8 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     let tab = state.current_tab();
     let mut typing = None;
     for (i, r) in &layout.panes {
-        let at = list::pane(buffer, rect(*r), &tab.panes[*i], *i == tab.active, cx);
+        let active = *i == tab.active && !state.is_in_window();
+        let at = list::pane(buffer, rect(*r), &tab.panes[*i], active, cx);
         typing = typing.or(at);
     }
     if let Some(r) = layout.jobs {
@@ -127,6 +129,9 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     }
     if let Some(r) = layout.preview {
         preview::render(buffer, rect(r), cx);
+    }
+    if let (Some(place), Some(claude)) = (layout.window, &state.window) {
+        window::render(buffer, area, place, claude, cx);
     }
     status(buffer, Rect::new(0, area.height - 2, area.width, 1), cx);
     let cursor = message(buffer, Rect::new(0, area.height - 1, area.width, 1), cx);
@@ -271,6 +276,7 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
     let pane = state.pane();
     buffer.set_style(area, cx.palette.bar());
     let (mode, color) = match &state.mode {
+        _ if state.is_in_window() => ("mode-claude", theme.mode_search),
         Mode::Normal => ("mode-normal", theme.mode_normal),
         Mode::Visual => ("mode-visual", theme.mode_visual),
         Mode::Filter { .. } => ("mode-filter", theme.mode_search),

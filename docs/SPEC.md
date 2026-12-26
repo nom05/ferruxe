@@ -410,6 +410,7 @@ match = ["*.pdf", "application/pdf"]
 run = "pdftotext -nopgbrk %c -"
 
 [claude]
+window = "auto"            # auto | panel | float: dónde va el recuadro de Claude (sección 16)
 open = "kitty %s"          # sin valor de fábrica; para abrir Claude Code en otra ventana (sección 15)
 ```
 

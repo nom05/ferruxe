@@ -63,6 +63,17 @@ pub enum Column {
     Mtime,
 }
 
+/// Where the window of Claude goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Place {
+    /// At the right if there is room to spare.
+    #[default]
+    Auto,
+    /// At the right if it fits.
+    Panel,
+    Float,
+}
+
 /// One of the `[[open]]` or `[[preview]]` rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rule {
@@ -103,6 +114,7 @@ pub struct Config {
     pub claude_multiplexer: Option<Multiplexer>,
     /// Which one Claude Code uses, as its `--model` takes it.
     pub claude_model: Option<String>,
+    pub claude_window: Place,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -139,6 +151,7 @@ impl Default for Config {
             claude_open: None,
             claude_multiplexer: None,
             claude_model: None,
+            claude_window: Place::Auto,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -663,7 +676,15 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
                 }
             }
         }
-        _ => r.unknown(key, &["open", "multiplexer", "model"]),
+        "window" => {
+            let choices = [
+                ("auto", Place::Auto),
+                ("panel", Place::Panel),
+                ("float", Place::Float),
+            ];
+            r.choice(&mut config.claude_window, key, value, &choices);
+        }
+        _ => r.unknown(key, &["open", "multiplexer", "model", "window"]),
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::config::View;
+use crate::config::{Place, View};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rect {
@@ -18,8 +18,39 @@ pub struct Layout {
     pub preview: Option<Rect>,
     /// The operations panel.
     pub jobs: Option<Rect>,
-    /// Rows inside the frame of a list.
+    /// The window of Claude, that goes over the rest if it floats.
+    pub window: Option<Window>,
+    /// Rows inside a frame as high as the body.
     pub rows: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub area: Rect,
+    pub floats: bool,
+}
+
+impl Rect {
+    /// Rows inside its frame.
+    pub fn rows(&self) -> usize {
+        usize::from(self.height.saturating_sub(2))
+    }
+}
+
+impl Window {
+    /// Columns and rows inside its frame.
+    pub fn inner(&self) -> (u16, u16) {
+        let inside = |n: u16| n.saturating_sub(2);
+        (inside(self.area.width), inside(self.area.height))
+    }
+}
+
+impl Layout {
+    /// Rows of the list of a pane. One that is not shown has them all.
+    pub fn rows_of(&self, pane: usize) -> usize {
+        let shown = self.panes.iter().find(|(p, _)| *p == pane);
+        shown.map_or(self.rows, |(_, area)| area.rows())
+    }
 }
 
 pub const MIN_WIDTH: u16 = 40;
@@ -40,7 +71,18 @@ pub struct Input {
     pub split: i32,
     /// Jobs to show.
     pub jobs: usize,
+    /// Where the window of Claude is wanted, if it is shown.
+    pub window: Option<Place>,
 }
+
+/// What a fixed window must have inside: to be there by itself, and to be
+/// there because the user wants it.
+const ROOM: (u16, u16) = (40, 12);
+const TIGHT: (u16, u16) = (30, 8);
+/// The largest that floats, and the least that the panes must have for it to
+/// leave something around.
+const FLOATING: (u16, u16) = (100, 30);
+const AROUND: (u16, u16) = (68, 20);
 
 /// Most jobs that the panel shows at once.
 const MAX_JOBS: usize = 5;
@@ -54,6 +96,66 @@ fn shift(at: u16, split: i32, total: u16) -> u16 {
 }
 
 pub fn compute(input: &Input) -> Layout {
+    let Some(place) = input.window else {
+        return arrange(input, false);
+    };
+    let least = match place {
+        Place::Auto => ROOM,
+        Place::Panel => TIGHT,
+        Place::Float => (u16::MAX, u16::MAX),
+    };
+    let fixed = arrange(input, true);
+    let fits = |window: Window| {
+        let (width, height) = window.inner();
+        width >= least.0 && height >= least.1
+    };
+    if fixed.too_small || fixed.window.is_some_and(fits) {
+        return fixed;
+    }
+    Layout {
+        window: Some(floating(input.size)),
+        ..arrange(input, false)
+    }
+}
+
+/// In the middle of what is between the tabs and the status line.
+fn floating((width, height): (u16, u16)) -> Window {
+    let body = height - 3;
+    let (w, h) = if width < AROUND.0 || body < AROUND.1 {
+        (width, body)
+    } else {
+        (FLOATING.0.min(width - 8), FLOATING.1.min(body - 2))
+    };
+    Window {
+        area: Rect {
+            x: (width - w) / 2,
+            y: 1 + (body - h) / 2,
+            width: w,
+            height: h,
+        },
+        floats: true,
+    }
+}
+
+/// The upper part of a column, and the lower one for the window.
+fn halve(column: Rect) -> (Rect, Window) {
+    let height = column.height / 2;
+    let above = Rect {
+        height: column.height - height,
+        ..column
+    };
+    let area = Rect {
+        y: above.y + above.height,
+        height,
+        ..column
+    };
+    let floats = false;
+    (above, Window { area, floats })
+}
+
+/// Everything but a floating window. `fixed` is whether there is one at the
+/// right, however small it is.
+fn arrange(input: &Input, fixed: bool) -> Layout {
     let (width, height) = input.size;
     if width < MIN_WIDTH || height < MIN_HEIGHT {
         return Layout {
@@ -93,7 +195,8 @@ pub fn compute(input: &Input) -> Layout {
             let preview = input.preview && width >= PREVIEW_FROM;
             let [a, b, c] = input.ratio.map(u32::from);
             let parts = |n: u32, of: u32| (u32::from(width) * n / of.max(1)) as u16;
-            let left = match (width >= PARENT_FROM, preview) {
+            let right = preview || fixed;
+            let left = match (width >= PARENT_FROM, right) {
                 (true, true) => parts(a, a + b + c),
                 (true, false) => parts(a, a + b + c).min(width / 3),
                 _ => 0,
@@ -102,11 +205,21 @@ pub fn compute(input: &Input) -> Layout {
                 layout.parent = Some(column(0, left));
             }
             let rest = width - left;
-            if preview {
+            if right {
                 let list = (u32::from(rest) * b / (b + c).max(1)) as u16;
                 let list = shift(list, input.split, rest);
                 layout.panes.push((input.active, column(left, list)));
-                layout.preview = Some(column(left + list, rest - list));
+                let place = column(left + list, rest - list);
+                if preview && fixed {
+                    let (above, window) = halve(place);
+                    layout.preview = Some(above);
+                    layout.window = Some(window);
+                } else if fixed {
+                    let (area, floats) = (place, false);
+                    layout.window = Some(Window { area, floats });
+                } else {
+                    layout.preview = Some(place);
+                }
             } else {
                 layout.panes.push((input.active, column(left, rest)));
             }
@@ -118,11 +231,16 @@ pub fn compute(input: &Input) -> Layout {
                 return layout;
             }
             let first = shift(width / 2, input.split, width);
-            let halves = [column(0, first), column(first, width - first)];
+            let mut halves = [column(0, first), column(first, width - first)];
             if input.view == View::Single {
                 layout.panes.push((input.active, halves[0]));
                 layout.preview = Some(halves[1]);
                 return layout;
+            }
+            if fixed {
+                let (above, window) = halve(halves[1]);
+                halves[1] = above;
+                layout.window = Some(window);
             }
             layout.panes.push((input.active, halves[input.active]));
             if input.preview {
@@ -139,8 +257,13 @@ pub fn compute(input: &Input) -> Layout {
 /// How far the split can move from its place, so that it does not wind up
 /// beyond the edge.
 pub fn clamp_split(input: &Input) -> i32 {
+    // A window that stops fitting, or starts to, does not count: the edge is
+    // the one that there would be with it at the right.
+    let at = |split: i32| compute(&Input { split, ..*input }).window;
+    let fixed = |window: Option<Window>| window.is_some_and(|w| !w.floats);
+    let fixed = fixed(at(0)) || fixed(at(input.split));
     let edge = |split: i32| {
-        let layout = compute(&Input { split, ..*input });
+        let layout = arrange(&Input { split, ..*input }, fixed);
         layout.panes.first().map(|(_, r)| {
             let right = input.view != View::Miller && r.x > 0;
             i32::from(if right { r.x } else { r.x + r.width })

@@ -604,6 +604,7 @@ mode-insert = INSERTION
 mode-question = QUESTION
 mode-jobs = OPÉRATIONS
 mode-comparing = COMPARAISON
+mode-claude = CLAUDE
 comparing = comparaison des contenus… Esc interrompt
 loading = chargement…
 selected =

@@ -14,6 +14,7 @@ mod luggage;
 mod operate;
 mod pane;
 mod source;
+pub mod window;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
@@ -45,6 +46,7 @@ pub use operate::{CHOICES, COMPARE, Held, JobOrder, Question, Rename, UNNAMED, s
 use operate::{Change, Operation};
 pub use pane::{Detour, Goal, History, Pane, Pending};
 pub use source::Source;
+pub use window::Window;
 
 /// Work for the rest of the program.
 #[derive(Debug, Clone, PartialEq)]
@@ -406,6 +408,8 @@ pub struct State {
     /// The `[[preview]]` rules, shared with each request.
     viewers: Arc<[Rule]>,
     aside: claude::Aside,
+    /// Claude Code, if it is open here.
+    pub window: Option<Window>,
 }
 
 impl State {
@@ -461,6 +465,7 @@ impl State {
             strays: HashSet::new(),
             viewers: Arc::from([]),
             aside: claude::Aside::default(),
+            window: None,
         };
         state.configure(loaded);
         state
@@ -588,6 +593,11 @@ impl State {
         layout::compute(&self.layout_input())
     }
 
+    /// Rows of the list of the active pane.
+    fn rows(&self) -> usize {
+        self.layout().rows_of(self.current_tab().active)
+    }
+
     fn layout_input(&self) -> layout::Input {
         let tab = self.current_tab();
         layout::Input {
@@ -597,6 +607,7 @@ impl State {
             preview: tab.preview(),
             ratio: self.config.miller,
             jobs: self.jobs.len(),
+            window: self.place_of_window(),
             split: match tab.view {
                 View::Miller => tab.miller_split,
                 View::Dual | View::Single => tab.dual_split,
@@ -822,7 +833,7 @@ impl State {
         let pane = self.pane();
         let last = pane.len().saturating_sub(1);
         let n = count.unwrap_or(1);
-        let rows = self.layout().rows;
+        let rows = self.rows();
         let down = |by: usize| pane.cursor.saturating_add(by).min(last);
         Ok(match motion {
             Motion::Down => down(n),
@@ -1083,12 +1094,12 @@ impl State {
                 pane.top = pane.cursor;
             }
             Command::ScrollMiddle => {
-                let rows = self.layout().rows;
+                let rows = self.rows();
                 let pane = self.pane_mut();
                 pane.top = pane.cursor.saturating_sub(rows / 2);
             }
             Command::ScrollBottom => {
-                let rows = self.layout().rows;
+                let rows = self.rows();
                 let pane = self.pane_mut();
                 pane.top = (pane.cursor + 1).saturating_sub(rows);
             }
@@ -1736,9 +1747,9 @@ impl State {
         let scrolloff = self.config.scrolloff;
         let tab = self.tab;
         let mut watch = Vec::new();
-        for &(p, _) in &layout.panes {
+        for &(p, area) in &layout.panes {
             let pane = &mut self.tabs[tab].panes[p];
-            pane.scroll(layout.rows, scrolloff);
+            pane.scroll(area.rows(), scrolloff);
             if pane.listing.is_some() && pane.pending.is_none() && !self.shown.contains(&(tab, p)) {
                 // Nobody watched it while it was hidden.
                 self.refresh(tab, p);
@@ -1751,7 +1762,7 @@ impl State {
             let pane = &self.tabs[tab].panes[p];
             if pane.is_list() {
                 // Only those of the rows on the screen: there may be too many.
-                let rows = pane.top..pane.top + layout.rows;
+                let rows = pane.top..pane.top + area.rows();
                 let dirs = rows.map_while(|i| pane.entry(i)).map(|e| pane.dir_of(e));
                 watch.extend(dirs.map(Path::to_path_buf));
             } else {
@@ -1804,7 +1815,7 @@ impl State {
                     path: pane.current_path()?,
                     entry: pane.current()?.clone(),
                     width: area.width.saturating_sub(4),
-                    height: layout.rows,
+                    height: area.rows(),
                     show_hidden: pane.show_hidden,
                     viewers: self.viewers.clone(),
                     archives: self.config.archives,

@@ -29,6 +29,8 @@ pub enum Start {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Opened {
     Listening,
+    /// In a window of ferruxe. The number tells it from others of before.
+    Here(u64),
     /// At the side in one of these, or somewhere else.
     Launched(Option<Multiplexer>),
     /// There is no side yet: ferruxe would have to be in this one.

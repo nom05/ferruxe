@@ -9,7 +9,7 @@ mano, con el Claude Code de verdad.
 Un commit por paso. Primero se añade y al final se borra: así cada commit funciona.
 
 0. [x] Especificación: sección 16 y punto 9 en `docs/SPEC.md`, y lo que contradecían.
-1. [ ] La disposición: fijo, flotante, tamaños y filas de cada panel. K-25, K-26, K-27.
+1. [x] La disposición: fijo, flotante, tamaños y filas de cada panel. K-25, K-26, K-27.
 2. [ ] El pseudoterminal y los dos hilos, con un programa de mentira.
 3. [ ] `vt100` en el estado y el dibujo de sus celdas. K-34, K-35.
 4. [ ] El foco y las teclas, y pegar. K-28, K-29, K-30, K-31, K-32, K-33.
