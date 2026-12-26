@@ -2,19 +2,22 @@
 
 mod common;
 
+use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Harness, write};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ferruxe::claude::open::Opened;
 use ferruxe::claude::{News, Order};
-use ferruxe::config::{Place, View, parse};
+use ferruxe::config::{Images, Place, View, parse};
 use ferruxe::core::layout::{self, Input, Layout, Rect};
 use ferruxe::core::{Effect, Message, Mode};
 use ferruxe::i18n::{Lang, Text};
 use ferruxe::input::parse_keys;
 use ferruxe::ops::{Conflict, Event, JobState, JobView, Progress, Stat};
+use ferruxe::preview;
 use ferruxe::ui::Depth;
 use proptest::prelude::*;
 use ratatui::buffer::Cell;
@@ -1141,4 +1144,91 @@ fn k29_the_toggle_can_be_another_key() {
     let mut h = files((160, 45), "[keys.normal]\n\"<a-c>\" = \"j\"\n");
     h.keys("<a-c>");
     assert_eq!(h.cursor(), "f01", "it wins");
+}
+
+// --- What goes out of it ----------------------------------------------------
+
+fn copied(h: &mut Harness) -> Vec<Vec<u8>> {
+    let mut texts = Vec::new();
+    h.others.retain(|effect| match effect {
+        Effect::Clipboard(text) => {
+            texts.push(text.clone());
+            false
+        }
+        _ => true,
+    });
+    texts
+}
+
+#[test]
+fn k36_the_clipboard() {
+    let mut h = sixty((160, 45), "");
+    output(&mut h, b"\x1b]52;c;aG9sYSDx\x07");
+    assert_eq!(copied(&mut h), [b"hola \xf1"]);
+    // Cut anywhere, with the other end, and with what fills it.
+    output(&mut h, b"\x1b]52;c;aG9");
+    output(&mut h, b"sYQ==\x1b\\");
+    assert_eq!(copied(&mut h), [b"hola"]);
+    let wrong = ["?", "", "a", "aG9s YQ==", "aG9\u{f1}", "===="];
+    for text in wrong {
+        output(&mut h, format!("\x1b]52;c;{text}\x07").as_bytes());
+        assert!(copied(&mut h).is_empty(), "{text}");
+    }
+    assert_eq!(typed(&mut h), "", "nobody answers what is in it");
+    assert_eq!(row(&h, 0), "");
+    // A mebibyte, and one byte more.
+    for (count, fits) in [(1024 * 1024, true), (1024 * 1024 + 1, false)] {
+        let mut text = "eHh4".repeat(count / 3);
+        text.push_str(["", "eA==", "eHg="][count % 3]);
+        output(&mut h, format!("\x1b]52;c;{text}\x07").as_bytes());
+        let copied = copied(&mut h);
+        assert_eq!(copied.len(), usize::from(fits), "{count}");
+        assert!(copied.iter().all(|text| *text == vec![b'x'; count]));
+    }
+    for keys in ["<c-w>h", "<a-c>"] {
+        h.keys(keys);
+        output(&mut h, b"\x1b]52;c;aG9sYQ==\x07");
+        assert!(copied(&mut h).is_empty(), "{keys}");
+    }
+}
+
+#[test]
+fn k42_no_picture_shows_through_the_window() {
+    let config = "[claude]\nwindow = \"float\"\n";
+    let mut h = Harness::new((160, 45), config, |home| {
+        fs::create_dir(home.join("d")).unwrap();
+        let picture = image::RgbImage::from_fn(80, 40, |x, _| image::Rgb([x as u8, 0, 0]));
+        picture.save(home.join("d/foto.png")).unwrap();
+        home.join("d")
+    });
+    let env = |name: &str| (name == "TERM").then(|| "xterm-kitty".to_string());
+    let picker = preview::picker(Images::Auto, env, (10, 20));
+    let shown = h.state.preview.clone().unwrap();
+    let request = preview::Request {
+        path: shown.path,
+        entry: shown.entry,
+        width: 40,
+        height: 10,
+        show_hidden: false,
+        viewers: Arc::from([]),
+        archives: true,
+    };
+    let picture = preview::compute_with(&request, &mut None, picker.as_ref(), &|| false);
+    let effects = h.state.message(Message::Previewed(picture.unwrap()));
+    h.carry_out(effects);
+    let sends = |h: &Harness| {
+        let terminal = h.terminal(Depth::True);
+        let cells = terminal.backend().buffer().content().to_vec();
+        // It is sent once, and then only its place is marked.
+        let is_picture = |s: &str| s.contains("\x1b_G") || s.contains('\u{10eeee}');
+        cells.iter().any(|cell| is_picture(cell.symbol()))
+    };
+    assert!(sends(&h));
+    open(&mut h);
+    assert!(!sends(&h));
+    h.keys("<a-c>");
+    assert!(sends(&h));
+    // Fixed, it does not cover it.
+    h.keys("<a-c><c-w>f");
+    assert!(!floats(&h) && !h.state.is_covered());
 }

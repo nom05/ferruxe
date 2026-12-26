@@ -80,7 +80,10 @@ pub fn all() -> Vec<Value> {
             "What the user sees: tabs, view, mode, and both panes of the current tab, with the \
              directory, list or archive that each shows, the file under the cursor, the marked \
              files, the visual selection, the filter and the order. Also the jobs under way, the \
-             language of the user and a revision number for `wait`. It does not list the files of \
+             language of the user, a revision number for `wait`, and in `claude_window` where the \
+             user reads you: at the right of the files (`panel`), over them and hiding them \
+             (`float`) or in another window (`outside`), with the keys of this user to go to the \
+             files and to hide you. It does not list the files of \
              a pane: use `find` for that.",
             json!({}),
             &[],

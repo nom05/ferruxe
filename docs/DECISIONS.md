@@ -532,3 +532,9 @@ Lo que la sección 15 de la especificación no dice.
 - **Terminado con error y escondido**, arriba dice «Claude te espera»: nadie ha leído por qué.
 - **Un atajo que empieza por la tecla de `toggle`** no llega a usarse, y se avisa de todos,
   también de los que tienen más teclas detrás.
+- **El base64 del portapapeles** se descodifica con una función propia de veinte líneas, como
+  ya se codificaba: no compensa otra dependencia. Lo que no sea base64 se ignora entero.
+- **`claude_window` queda fuera de la revisión** de `state`: si contara, esconder el recuadro
+  despertaría a `wait` en mitad de un ejercicio.
+- **Las teclas de `claude_window`** van con el nombre que sale en el marco (`Alt-c`), y no
+  con la notación de Vim: son las que Claude le dice a la persona.

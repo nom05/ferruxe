@@ -687,6 +687,8 @@ impl State {
         }
         self.aside.unseen = false;
         state["revision"] = json!(self.aside.revision);
+        // Nor is it a change that the user hides Claude or moves it.
+        state["claude_window"] = self.window_for_claude();
         // It moves all the time: it is told, but it is not a change.
         for (shown, job) in state["jobs"]
             .as_array_mut()

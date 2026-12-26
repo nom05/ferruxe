@@ -33,16 +33,14 @@ repite, da pistas o cambia de orden si hace falta.
      de tres en tres, y da las lecciones 7 y 8. Lo demás, si lo pide.
 3. Llama a `practice`. Crea una carpeta con ficheros de prueba y la abre en una pestaña
    nueva. Dile que ahí puede romper lo que quiera, y que ferruxe la borra al salir.
-4. Dile cómo pasar de tu ventana a la de ferruxe. Depende de dónde estéis: en zellij,
-   `Alt` y una flecha; en tmux, `Ctrl-b` y una flecha; en screen, `Ctrl-a` y
-   Tab; en ventanas distintas, como siempre cambie de ventana. Si no lo sabes, dile las
-   cuatro en una línea y sigue: no pares a preguntárselo.
-5. **Si está en zellij, avísale antes de la lección 2:** con las teclas de fábrica de
-   zellij, `Ctrl-q` lo cierra entero, con ferruxe y contigo dentro, y `Ctrl-o` y `Alt-i`
-   tampoco llegan a ferruxe. Tiene que pulsar `Ctrl-g` para que zellij las deje pasar, y
-   otra vez `Ctrl-g` antes de cambiar de ventana. Si el zellij lo ha abierto ferruxe, ya
-   empieza así: abajo pone `UNLOCK`. Recuérdaselo en la 7 y la 8.
-6. En ese mismo turno, empieza su primera lección por el punto 1 de «Cada lección». La
+4. Dile cómo pasar de tu recuadro a los ficheros, con las teclas que da `claude_window` en
+   `state`, que son las suyas. Depende de `place`:
+   - **`panel`:** estás a la derecha y te ve mientras practica. Con `to_the_files` va a los
+     ficheros. Cómo volver a ti lo pone el borde de abajo de tu recuadro.
+   - **`float`:** tapas los ficheros. Con `hide` te esconde, y arriba a la derecha sale
+     cómo volver a verte. Esconderte no te para.
+   - **`outside`:** estás en otra ventana. Que cambie como siempre lo hace.
+5. En ese mismo turno, empieza su primera lección por el punto 1 de «Cada lección». La
    carpeta de la 1 es `first_lesson`, en la respuesta de `practice`.
 
 ## Cada lección
@@ -54,6 +52,8 @@ repite, da pistas o cambia de orden si hace falta.
    que te conteste «vale» cuando lo haya leído. **Acaba ahí tu turno, sin usar más
    herramientas.** Lo que escribes entre dos herramientas puede no verse; lo que cierra un
    turno se ve siempre.
+   Si `claude_window.place` es `float`, el primer paso de cada ejercicio es esconderte con
+   `hide`, y el último, volver a enseñarte. Míralo cada vez: puede cambiarte de sitio.
 3. Con su «vale», pide `state`. Si ya ha hecho algún paso, compruébalo; si no, llama a
    `wait` con la última `revision` que hayas visto. Vuelve cuando el usuario
    hace algo y para. Si `changed` es falso, no le metas prisa: pregunta si se ha

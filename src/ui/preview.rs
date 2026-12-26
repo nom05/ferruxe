@@ -37,6 +37,10 @@ pub fn render(buffer: &mut Buffer, area: Rect, cx: &Context) {
                 }
             }
         }
+        // A picture is not made of cells, and would show through the window.
+        Body::Image(_) if cx.state.is_covered() => {
+            card(buffer, inner, "kind-image", &preview.entry, cx);
+        }
         Body::Image(picture) => ratatui_image::Image::new(&picture.0).render(inner, buffer),
         Body::Card(kind) => card(buffer, inner, kind, &preview.entry, cx),
         Body::Failed(error) => {

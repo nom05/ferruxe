@@ -829,6 +829,57 @@ fn k31_telling_claude_is_not_the_last_command() {
 }
 
 #[test]
+fn k43_the_state_says_where_the_window_is() {
+    use ferruxe::claude::open::Opened;
+    let mut s = Side::with("[claude]\ntoggle = \"<f9>\"\nwindow = \"panel\"\n", |dir| {
+        write(&dir.join("uno"), "");
+        write(&dir.join("dos"), "");
+    });
+    assert_eq!(s.state()["claude_window"], json!({ "place": "outside" }));
+    let news = Message::Claude(News::Opened(Ok(Opened::Here(1))));
+    let effects = s.h.state.message(news);
+    s.h.carry_out(effects);
+    let window = |place, visible, leave| {
+        json!({
+            "place": place,
+            "visible": visible,
+            "keys": { "to_the_files": leave, "hide": "F9" },
+        })
+    };
+    let first = s.state();
+    assert_eq!(first["claude_window"], window("panel", true, "Ctrl-w h"));
+    // What is typed there is for Claude Code only.
+    s.h.keys("un secreto<cr>");
+    let state = s.state();
+    assert!(!state.to_string().contains("secreto"));
+    assert_eq!(state, first);
+    // Whoever waits for the files is not told of this.
+    let args = json!({ "revision": first["revision"], "seconds": 30 });
+    let (call, reply) = s.ask("wait", args);
+    assert!(reply.is_none());
+    for (keys, place, visible, leave) in [
+        ("<f9>", "panel", false, "Ctrl-w h"),
+        ("<f9><c-w>f", "float", true, "F9"),
+        ("<f9>", "float", false, "F9"),
+        ("<f9><c-w>f<c-w>h", "panel", true, "Ctrl-w h"),
+    ] {
+        s.h.keys(keys);
+        s.after(2000);
+        assert!(s.answer(&call).is_none(), "{keys}");
+        let state = s.state();
+        assert_eq!(
+            state["claude_window"],
+            window(place, visible, leave),
+            "{keys}"
+        );
+        assert_eq!(state["revision"], first["revision"], "{keys}");
+    }
+    s.h.keys("j");
+    s.after(2000);
+    assert!(s.answer(&call).is_some());
+}
+
+#[test]
 fn k11_a_key_wins_over_a_change_that_is_on_its_way() {
     for at in ["disk", "listing"] {
         let mut s = Side::twenty();

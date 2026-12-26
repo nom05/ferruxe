@@ -6,6 +6,7 @@ use std::num::NonZeroU16;
 use std::time::Duration;
 
 use crossterm::event::KeyEvent;
+use serde_json::{Value, json};
 
 use super::layout::Layout;
 use super::{Effect, Mode, Severity, State, Typed};
@@ -69,9 +70,15 @@ pub struct Window {
 struct Asked {
     /// To be told whether it has the focus.
     focus: bool,
+    /// To leave this in the clipboard, still in base64.
+    copy: Option<Vec<u8>>,
 }
 
 impl vt100::Callbacks for Asked {
+    fn copy_to_clipboard(&mut self, _: &mut vt100::Screen, _: &[u8], data: &[u8]) {
+        self.copy = Some(data.to_vec());
+    }
+
     fn unhandled_csi(
         &mut self,
         _: &mut vt100::Screen,
@@ -97,6 +104,32 @@ enum Guard {
     Text(usize),
     /// Inside of one that is too long.
     TooLong,
+}
+
+/// `None` if it is not base64, or if it is too long for the clipboard.
+fn decoded(text: &[u8]) -> Option<Vec<u8>> {
+    let end = text.iter().rposition(|b| *b != b'=').map_or(0, |at| at + 1);
+    let mut out = Vec::with_capacity(end / 4 * 3 + 2);
+    let (mut held, mut bits) = (0_u32, 0);
+    for &byte in &text[..end] {
+        let six = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = held << 6 | u32::from(six);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+            held &= (1 << bits) - 1;
+        }
+    }
+    // One letter alone is not a byte.
+    (bits < 6 && out.len() <= COPY_LIMIT).then_some(out)
 }
 
 fn nonzero(n: u16) -> NonZeroU16 {
@@ -250,6 +283,13 @@ impl State {
         if let Some(window) = self.window.as_mut().filter(|w| w.id == id) {
             window.feed(bytes);
             window.stirred(now);
+            let copy = window.terminal.callbacks_mut().copy.take();
+            // Out of sight it has no reason to touch it.
+            if let Some(text) = copy.filter(|_| window.focused).and_then(|c| decoded(&c))
+                && !text.is_empty()
+            {
+                self.effects.push(Effect::Clipboard(text));
+            }
         }
     }
 
@@ -579,6 +619,34 @@ impl State {
             hints.push(toggle("window-hide", "window-hide"));
         }
         hints
+    }
+
+    /// For Claude: where its window is, and how this user leaves it.
+    pub(super) fn window_for_claude(&self) -> Value {
+        let Some(window) = &self.window else {
+            return json!({ "place": "outside" });
+        };
+        let mut input = self.layout_input();
+        input.window = Some(self.wanted_place());
+        let floats = super::layout::compute(&input)
+            .window
+            .is_some_and(|w| w.floats);
+        let hide = self.label_of_toggle();
+        let leave = if floats {
+            hide.clone()
+        } else {
+            self.label(&[Key::ctrl('w'), Key::char('h')])
+        };
+        json!({
+            "place": if floats { "float" } else { "panel" },
+            "visible": window.visible,
+            "keys": { "to_the_files": leave, "hide": hide },
+        })
+    }
+
+    /// Whether what is below the window cannot be seen well.
+    pub fn is_covered(&self) -> bool {
+        self.is_window_visible() && self.floats()
     }
 
     /// What this user presses to go to the fixed window.
