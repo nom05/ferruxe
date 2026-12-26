@@ -46,11 +46,11 @@ Un solo paquete con biblioteca y binario. Módulos:
 | `ui` | Dibuja el estado | No modifica el estado |
 | `config` | TOML, temas, importador de vifmrc | Los errores llevan fichero y línea |
 | `i18n` | Catálogos y elección de idioma (sección 12) | Puro: recibe el entorno, no lo lee |
-| `claude` | Socket, `ferruxe mcp`, búsquedas y cursillo (sección 15) | En hilos de trabajo. `core` decide lo que cambia |
+| `claude` | Socket, `ferruxe mcp`, búsquedas y cursillo (sección 15), y el pseudoterminal del recuadro (sección 16) | En hilos de trabajo. `core` decide lo que cambia |
 
 El hilo principal repite: recibir evento (tecla, mensaje o reloj), actualizar `core`, lanzar efectos y dibujar solo si algo cambió. Los trabajadores se comunican por canales. Usa hilos normales, sin runtime asíncrono, salvo que justifiques lo contrario en `docs/DECISIONS.md`.
 
-Dependencias sugeridas: `ratatui`, `crossterm`, `rustix`, `notify`, `syntect`, `ratatui-image`, `nucleo`, `serde`, `serde_json`, `toml`. Para pruebas: `insta` y `tempfile`.
+Dependencias sugeridas: `ratatui`, `crossterm`, `rustix`, `notify`, `syntect`, `ratatui-image`, `nucleo`, `serde`, `serde_json`, `toml`, `vt100`. Para pruebas: `insta` y `tempfile`.
 
 **No uses `libxcp`:** su licencia es GPL-3.0 y condicionaría la del proyecto. La licencia del proyecto es **MIT**, elegida por el usuario. Mantén `publish = false`: no se publica en crates.io.
 
@@ -120,7 +120,9 @@ La lista incorpora los atajos personales del usuario. `[n]` indica que acepta co
 | `/` | Buscador difuso (sección 7) |
 | `:` | Línea de órdenes |
 | `Tab`, `Espacio` | Cambiar de panel |
-| `Ctrl-w h/l/w/x/o/v` | Ir a un panel, intercambiarlos, uno solo, dos |
+| `Ctrl-w h/l/w/x/o/v` | Ir a un panel, intercambiarlos, uno solo, dos. Con el recuadro de Claude a la vista, `Ctrl-w l` va a él si no hay otro panel más a la derecha, y en Miller siempre (sección 16) |
+| `Ctrl-w b` `Ctrl-w f` | Ir al recuadro de Claude; ponerlo fijo o flotante (sección 16) |
+| `Alt-c` | Enseñar o esconder el recuadro de Claude; `[claude] toggle` la cambia (sección 16) |
 | `Ctrl-u` | Intercambiar paneles (elección del usuario; sustituye a la media página de Vim) |
 | `[n]-` `[n]_` | Mover el separador 5·n columnas a la izquierda, a la derecha |
 | `T` `Q` `[n]H` `[n]L` | Pestaña nueva, cerrar, anterior, siguiente |
@@ -210,6 +212,8 @@ Reglas:
 - **Panel activo:** borde azul; el resto, gris. La información nunca depende solo del color: el modo se escribe siempre.
 - **Panel de operaciones:** se enfoca con `Ctrl-w j`. Allí `p` pausa o sigue, `dd` cancela, `J`/`K` reordenan la cola y `Enter` muestra errores y conflictos. Se oculta 3 s después de acabar todo, salvo que haya errores.
 - **Iconos** de Nerd Font, con `icons = "nerd" | "ascii" | "none"`.
+
+- **Recuadro de Claude** (sección 16): fijo en la mitad inferior de la derecha, o flotante sobre los paneles atenuados. Con él fijo en doble panel, el panel derecho tiene menos filas que el izquierdo. Si tiene el foco, su marco es el activo y la etiqueta del modo dice ` CLAUDE `.
 
 Tema por defecto, `papercolor-dark`:
 
@@ -406,8 +410,7 @@ match = ["*.pdf", "application/pdf"]
 run = "pdftotext -nopgbrk %c -"
 
 [claude]
-open = "kitty %s"          # sin valor de fábrica; dónde abrir Claude Code (sección 15)
-multiplexer = "tmux"       # sin valor de fábrica: zellij, tmux o screen, el primero que haya
+open = "kitty %s"          # sin valor de fábrica; para abrir Claude Code en otra ventana (sección 15)
 ```
 
 `shell` solo se activa en este fichero: con `false`, lo que se teclea nunca llega a un shell como código (sección 8). `confine` tampoco tiene `:set`, y se explica más abajo.
@@ -532,6 +535,7 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 6. **Repartirlo.** Binarios en GitHub y paquete para el AUR (sección 13). *Hecha cuando* pasan todas las P, salvo P-04, que espera al AUR.
 7. **Listas operables.** Los resultados del buscador, de `%u` y de `:compare` se abren en un panel donde funciona la gramática completa (sección 14). *Hecha cuando* pasan todas las V, siguen pasando las demás pruebas (salvo las que describen la ventana antigua de `Ctrl-q`, `%u` y `:compare`, que se reescriben) y `docs/BENCH.md` tiene V-24.
 8. **Claude al lado.** `:claude` abre Claude Code junto a ferruxe. Claude ve los paneles, lleva el cursor, marca ficheros, enseña listas y da un cursillo, pero no puede cambiar ningún fichero (sección 15). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-20.
+9. **Claude dentro de ferruxe.** `:claude` abre Claude Code en un recuadro propio, fijo o flotante, sin multiplexor (sección 16). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-41.
 
 Las fases 1 a 8 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
@@ -732,29 +736,21 @@ Ejemplo: escribes `:claude` y le pides «enséñame los vídeos de más de 1 GB 
 
 | Orden | Qué hace |
 | --- | --- |
-| `:claude` | Empieza a escuchar y abre Claude Code al lado |
+| `:claude` | Empieza a escuchar y abre Claude Code en un recuadro. Si ya está abierto, lo enseña y le da el foco |
 | `:claude curso` | Lo mismo, y empieza el cursillo. `course` también vale, en cualquier idioma |
 | `:claude on` | Solo escucha, para conectar un Claude Code que ya tengas abierto |
-| `:claude off` | Desconecta y deja de escuchar |
+| `:claude off` | Desconecta, deja de escuchar y cierra el recuadro con Claude Code |
 
 - **Apagado de fábrica.** Sin una de estas órdenes no hay socket ni se ejecuta nada. No se recuerda entre sesiones.
 - **La primera vez se pregunta.** El aviso dice que los nombres, tamaños y fechas que Claude consulte salen de la máquina hacia Anthropic, y que el contenido de los ficheros no. La respuesta afirmativa se guarda en `state.toml`.
 - Si `claude` no está instalado, se explica y no se abre nada.
-- Con Claude conectado, la barra de estado dice `Claude`, también sin color.
+- Con Claude conectado, la barra de estado dice `Claude`, también sin color, salvo si ya lo dice arriba el aviso del recuadro escondido (sección 16).
 
-**Dónde se abre.** ferruxe no depende de ningún multiplexor; usa lo que haya, por este orden:
+**Dónde se abre.** En un recuadro de ferruxe (sección 16) o, si está puesta `[claude] open`, donde ella diga. Es una orden de shell donde `%s` es lo que hay que ejecutar.
 
-1. `[claude] open`, si está en la configuración: una orden de shell donde `%s` es lo que hay que ejecutar.
-2. Dentro de zellij (`$ZELLIJ`): `zellij run --direction right --close-on-exit -- …`.
-3. Dentro de tmux (`$TMUX`): `tmux split-window -h …`.
-4. Dentro de GNU screen (`$STY`): una región a la derecha, con `screen -X split -v`, `focus right` y `screen`. No admite una orden tan larga: se le da un guion.
-5. Fuera de todos, ferruxe se muda a uno: cierra su ventana, abre zellij, tmux o screen, el primero que esté instalado, y sigue dentro con Claude Code al lado.
-6. `$TERMINAL` con `-e`, que entienden casi todas las terminales. Para las demás está `open`.
-7. Si no hay nada, ferruxe escucha y enseña la orden para copiarla.
+Con `[claude] model` se elige el modelo, que pasa tal cual a `--model`; sin ella, decide Claude Code. Las otras claves de `[claude]` son `window` y `toggle` (sección 16).
 
-Si uno está dentro del otro, no se puede saber cuál es el de dentro: gana el orden anterior. `[claude] multiplexer` (`zellij`, `tmux` o `screen`) elige otro. Si no se está dentro del elegido, se busca como si no se hubiera puesto; fuera de todos, es el que se abre. `open` gana a los dos. Con `[claude] model` se elige el modelo, que pasa tal cual a `--model`; sin ella, decide Claude Code. Son las tres únicas claves nuevas.
-
-**La mudanza.** El ferruxe nuevo sigue donde estaba el otro: pestañas, cursores, historial, registros, listas, filtros, marcados y lo que se puede deshacer. Lo recibe en un fichero temporal, `$XDG_STATE_HOME/ferruxe/claude/moving-<pid>.json`, que solo puede leer el usuario y que se borra al leerlo; a Claude no le llega. Con operaciones en marcha no se muda, y lo dice. Si el multiplexor falla, el ferruxe de antes sigue como estaba, avisa y prueba lo siguiente de la lista. Al salir de ferruxe se cierra también el multiplexor, y al cerrar la ventana no queda nada escondido. Con `--choose-file` no se muda.
+**La mudanza.** Hoy no la pide nadie: es para `:multiplexer`, de una fase posterior. ferruxe cierra su ventana, abre zellij o tmux y sigue dentro. El ferruxe nuevo sigue donde estaba el otro: pestañas, cursores, historial, registros, listas, filtros, marcados y lo que se puede deshacer. Lo recibe en un fichero temporal, `$XDG_STATE_HOME/ferruxe/claude/moving-<pid>.json`, que solo puede leer el usuario y que se borra al leerlo; a Claude no le llega. Con operaciones en marcha no se muda, y lo dice. Si el multiplexor falla, el ferruxe de antes sigue como estaba y avisa. Al salir de ferruxe se cierra también el multiplexor, y al cerrar la ventana no queda nada escondido. Con `--choose-file` no se muda.
 
 ### Con qué se lanza Claude Code
 
@@ -771,6 +767,7 @@ claude --tools Skill --allowedTools 'mcp__ferruxe__*'
 - Se lanza en un directorio propio y vacío, `$XDG_STATE_HOME/ferruxe/claude/work`, y **nunca en el del panel**: así no lee el `CLAUDE.md` ni la configuración de una carpeta ajena.
 - El `CLAUDE.md` personal y los *hooks* del usuario siguen activos: son suyos. El manual lo dice.
 - Las opciones viajan como argumentos separados. Donde haga falta un shell, se entrecomillan con las garantías de la sección 8.
+- El entorno es el de la sección 16, «Con qué se lanza».
 
 ### Las piezas
 
@@ -857,8 +854,7 @@ Al empezar, Claude pregunta qué manejas (nada, Vim o vifm) y salta lo que ya se
 
 - Que Claude proponga copiar, mover, renombrar o borrar, y tú lo confirmes en ferruxe.
 - Leer el contenido de los ficheros.
-- Dibujar una terminal dentro de ferruxe, máquinas remotas, varios clientes a la vez y otros programas distintos de Claude Code.
-- Cambiar los atajos que chocan con los de zellij. El manual explica cuáles son y cómo evitarlos.
+- Máquinas remotas, varios clientes a la vez y otros programas distintos de Claude Code.
 
 ### Criterios de aceptación
 
@@ -882,11 +878,242 @@ Las pruebas automáticas usan un cliente propio, sin red ni cuenta de Claude. Lo
 | K-14 | Prueba de propiedades: ninguna secuencia de llamadas, con argumentos válidos o no, cambia un fichero del usuario ni provoca un `panic`. `practice` solo escribe dentro de `$XDG_STATE_HOME/ferruxe/claude/`, y al salir se borran solo las carpetas creadas en esa sesión |
 | K-15 | Un título o un nombre con secuencias de terminal no llega sin sanear a la pantalla |
 | K-16 | La última orden aparece en `state` en la carpeta de prácticas y en ningún otro sitio. Nunca lo escrito en `:` o al renombrar |
-| K-17 | `:claude` elige bien entre `open`, `multiplexer`, zellij, tmux, screen, `$TERMINAL` y nada, con programas de mentira. Los argumentos llegan enteros con espacios y comillas en las rutas |
+| K-17 | `:claude` abre el recuadro o, con `[claude] open`, lo que diga. Los argumentos llegan enteros con espacios y comillas en las rutas. Con `multiplexer` en la configuración se avisa y lo demás vale |
 | K-18 | La primera vez se pregunta; con «no», no se abre nada y se vuelve a preguntar la próxima vez |
 | K-19 | Los ejercicios de cada lección, hechos con teclas simuladas en la carpeta de prácticas, dan el resultado que la `skill` espera |
 | K-20 | Medido: `state` contesta en menos de 20 ms con 10 000 entradas y 200 marcados. R-04, R-05 y R-06 siguen dentro de su meta con un cliente conectado que pregunta cada 100 ms |
-| K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo del principio funciona y las lecciones 1 y 3 se completan. Se prueba en zellij, en tmux y en screen |
+| K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo de la sección 15 funciona y las lecciones 1 y 3 se completan, con el recuadro fijo y flotante. También dentro de tmux |
 | K-22 | Con `confine`, `go`, `find` y `practice` hacia fuera dan un error y no cambian nada, y `show_list` abre solo lo de dentro y dice cuántas ha descartado |
-| K-23 | Fuera de todo multiplexor, `:claude` mueve ferruxe al elegido o al primero instalado, y allí siguen el sitio, las listas, los filtros, los marcados y `u`. Con operaciones en marcha no se muda; si el multiplexor falla, no se pierde nada. Se prueba con zellij, tmux y screen de verdad |
+| K-23 | La mudanza conserva el sitio, las listas, los filtros, los marcados y `u`. Con operaciones en marcha no se muda |
 | K-24 | `show_list` y `mark` contestan con las teclas que sirven para lo que acaban de enseñar, tal como las tiene ese usuario y según tenga papelera o no. `[claude] model` llega a Claude Code, y sin ella no se le pasa ninguno |
+
+K-25 a K-44 están en la sección 16.
+
+## 16. El recuadro de Claude
+
+Ejemplo: escribes `:claude curso`. Debajo de la vista previa aparece un recuadro con Claude Code y el cursor dentro. Lees la lección, pulsas `Ctrl-w h`, haces el ejercicio en los ficheros y ves al lado cómo Claude lo comprueba.
+
+ferruxe no es un emulador de terminal de uso general: en el recuadro solo se abre Claude Code.
+
+### Dónde aparece
+
+| Sitio | Cómo es |
+| --- | --- |
+| **Fijo**, en Miller | La mitad inferior de la columna derecha, con la vista previa encima. Si la vista previa está quitada (`w`), la columna entera |
+| **Fijo**, en doble panel | La mitad inferior de la mitad derecha, haya ahí un panel o una vista previa |
+| **Flotante** | Centrado sobre los paneles, que se atenúan. Las pestañas y las dos últimas líneas siguen a la vista |
+
+- «La mitad» es la mitad del alto. Si es impar, la fila de más es para lo de arriba.
+- **Tamaño del flotante:** 100×30 con el marco, o lo que quepa dejando 4 columnas y 1 fila libres a cada lado. Con menos de 68 columnas, o menos de 20 filas entre las pestañas y la barra de estado, ocupa todo ese espacio.
+- `[claude] window` elige el sitio: `"auto"` (de fábrica), `"panel"` o `"float"`.
+  - `auto`: fijo si por dentro quedan al menos 40×12 celdas. Si no, flotante.
+  - `panel`: fijo si quedan al menos 30×8. Si no, flotante.
+- `Ctrl-w f` cambia de fijo a flotante y al revés, hasta cerrar ferruxe. Se comporta como si se hubiera puesto `panel` o `float`. Si se pide fijo y no cabe, sigue flotante y se dice por qué.
+- En la vista de un solo panel no hay columna derecha: siempre es flotante.
+- El sitio se vuelve a calcular al cambiar el tamaño de la terminal, la vista, la vista previa, el reparto (`-` y `_`) o el panel de operaciones.
+- El recuadro es uno para todo ferruxe, no uno por pestaña.
+
+**Alturas distintas.** Hasta ahora las listas de una pantalla tenían todas las mismas filas (`Layout::rows`). Con el recuadro fijo en doble panel, el derecho tiene menos. El desplazamiento, `Ctrl-d`, `Ctrl-f`, `zt`, `zz` y `zb` usan las filas de su panel.
+
+### Quién recibe las teclas
+
+Hay un foco: los ficheros o Claude. Debe verse siempre, también sin color.
+
+- **Claude tiene el foco:** su marco es el activo, los de los paneles no, y la etiqueta de la barra de estado dice ` CLAUDE `.
+- **Los ficheros tienen el foco:** todo como siempre. El recuadro fijo tiene el marco inactivo.
+- El foco no es un modo. Claude puede actuar en los ficheros mientras escribes en su recuadro, con las reglas de «Que no te estorbe».
+
+**Desde los ficheros**, en modo Normal o Visual:
+
+| Tecla | Qué hace |
+| --- | --- |
+| `Alt-c` | Con el recuadro escondido, lo enseña y le da el foco. Con el recuadro a la vista, lo esconde |
+| `Ctrl-w l` | Al panel de la derecha, como siempre. Si no hay ninguno más a la derecha, a Claude. En Miller, con el recuadro fijo a la vista, siempre a Claude |
+| `Ctrl-w b` | A Claude desde cualquier panel, si el recuadro está a la vista. En Vim lleva a la ventana de abajo a la derecha, que es donde está |
+| `Ctrl-w f` | Fijo o flotante |
+
+Si Claude no está abierto, `Alt-c` dice que se abre con `:claude`. `:claude` con el recuadro ya abierto lo enseña y le da el foco.
+
+**Desde Claude**, todas las teclas son suyas, también `Esc`, `Ctrl-c` y `Tab`, salvo estas:
+
+| Tecla | Qué hace |
+| --- | --- |
+| `Alt-c` | Esconde el recuadro y vuelve a los ficheros |
+| `Ctrl-w h` | Al panel izquierdo; en Miller, a la lista |
+| `Ctrl-w k` | Al panel de encima; en Miller, a la lista |
+| `Ctrl-w w` y `Ctrl-w Ctrl-w` | Al último panel que tuvo el foco |
+| `Ctrl-w f` | Fijo o flotante, sin perder el foco |
+| `Ctrl-w .` | Envía `Ctrl-w` a Claude Code, que borra una palabra. Es lo que hace Vim en `:terminal` |
+| `Ctrl-z` | Nada, y lo dice. Claude Code se suspendería y el recuadro quedaría congelado |
+
+- `Ctrl-w` y otra tecla no hace nada ni llega a Claude. Pasado `timeoutlen` no se envía sola: espera a la segunda.
+- Salir de un recuadro flotante lo esconde: taparía los ficheros.
+- `[claude] toggle` cambia `Alt-c` por otra tecla: una sola, con `Ctrl` o `Alt`, o de función. No se admiten `Ctrl-c`, `Ctrl-d`, `Ctrl-h`, `Ctrl-i`, `Ctrl-j`, `Ctrl-m`, `Ctrl-w`, `Ctrl-z` ni `Ctrl-[`. Gana a los atajos de `[keys]`; si alguno usa la misma, se avisa al leer la configuración.
+
+**Las teclas, siempre a la vista.** El borde de abajo del recuadro dice cómo salir, a la derecha. Va en el marco y no en la última línea, para que ningún aviso lo tape.
+
+| Recuadro | Qué dice |
+| --- | --- |
+| Flotante | `Alt-c esconder y volver a los ficheros · Ctrl-w f fijar` |
+| Fijo, con el foco | `Ctrl-w h ficheros · Alt-c esconder` |
+| Fijo, sin el foco | `Ctrl-w l entrar · Alt-c esconder`. Desde el panel izquierdo del doble panel, `Ctrl-w b entrar`, porque `Ctrl-w l` lleva antes al derecho |
+| Terminado con error | `cualquier tecla lo cierra` |
+
+- Las teclas van resaltadas cuando el recuadro tiene el foco. Son las del usuario: si ha cambiado alguna, sale la suya.
+- Si no cabe entero, `Alt-c` se queda la última y con el texto corto, `Alt-c esconder`. En un recuadro con foco no se quita nunca.
+
+**Lo que evita sustos:**
+
+- **Una pregunta de ferruxe no le quita el foco a Claude.** Si aparece un conflicto o un error mientras escribes en el recuadro, la última línea dice que ferruxe pregunta algo y cómo ir. Nada de lo que escribas en Claude la contesta.
+- **Lo escrito en el recuadro no cuenta** para la regla de 1 s sin teclas, ni sale en `state`, ni pasa por el historial de `:`.
+- **Las teclas con las que vuelves sí cuentan:** después de `Ctrl-w h` o `Alt-c`, Claude espera 1 s antes de mover nada.
+- **Lo pegado** va a quien tenga el foco. A Claude le llega como texto pegado: un salto de línea no lo envía.
+
+### Escondido
+
+Claude sigue trabajando. Mientras esté abierto y escondido, ferruxe dice arriba, a la izquierda del espacio libre, cómo enseñarlo:
+
+| Texto | Cuándo |
+| --- | --- |
+| `Claude  Alt-c mostrar` | Siempre que no toque otro de los dos |
+| `Claude trabaja  Alt-c mostrar` | Mientras su pantalla no para de cambiar |
+| `● Claude te espera  Alt-c mostrar` | Cuando ha cambiado durante más de 1 s y lleva 2 s quieta. Resaltado, hasta que se enseña el recuadro |
+
+La tecla es la que tenga el usuario. Con este texto a la vista, la barra de estado no repite `Claude`.
+
+No se usan ni el título ni el timbre de Claude Code: su forma no está documentada y, en la prueba, el timbre no sonó al acabar.
+
+Si no cabe, se quita primero el espacio libre y después la palabra `mostrar`. La tecla no se quita nunca, y las pestañas le dejan sitio.
+
+### Empezar y acabar
+
+- `:claude`, `:claude curso` y la pregunta de la primera vez no cambian. Se añade una frase a la pregunta: «En Claude Code, una línea que empieza por `!` ejecuta una orden de shell, aunque ferruxe las tenga desactivadas».
+- Al abrirse, Claude tiene el foco. Si mientras se abría has pulsado alguna tecla en los ficheros, el recuadro aparece sin él.
+- **Si Claude Code termina bien** (`/exit`, o `Ctrl-d` dos veces), el recuadro desaparece y el foco vuelve a los ficheros. ferruxe deja de escuchar.
+- **Si termina con error**, el recuadro se queda con lo último que dijo y `Claude (terminado)` en el título. La primera tecla lo cierra y no hace nada más.
+- **`:claude off`** cierra el recuadro y a Claude Code. Hasta ahora la ventana era del usuario; ahora es de ferruxe.
+- **Al salir de ferruxe**, también con SIGTERM, Claude Code se cierra con él. No se pregunta: Claude Code guarda sus conversaciones.
+- **Cerrar** es cerrar el pseudoterminal, que le envía SIGHUP. Si a los 2 s sigue vivo, SIGKILL a su grupo. ferruxe no espera por ello para dibujar.
+- **`:claude on`** no abre ningún recuadro, como ahora.
+- **`[claude] open`** se conserva para quien quiera una ventana aparte. Con ella no hay recuadro, y `Alt-c` lo explica.
+
+### Con qué se lanza
+
+Las opciones son las de la sección 15 y el directorio también. Se ejecuta sin shell y con este entorno:
+
+| Variable | Valor | Por qué |
+| --- | --- | --- |
+| `TERM` | `xterm-256color` | Es lo que entiende el recuadro |
+| `COLORTERM` | `truecolor`, si la terminal de fuera lo admite; si no, se quita | Los colores se reducen como los de ferruxe |
+| `CLAUDE_CODE_NO_FLICKER` | `1` | Pantalla completa: Claude Code lleva su propio historial y se desplaza con `RePág` y `AvPág` |
+| `CLAUDE_CODE_DISABLE_MOUSE` | `1` | ferruxe no usa el ratón |
+| `TMUX`, `TMUX_PANE`, `STY`, `ZELLIJ*`, `TERM_PROGRAM*`, `KITTY_WINDOW_ID` | Se quitan | Claude Code creería que habla con esa terminal |
+
+El modo de pantalla completa es una versión de prueba de Claude Code. Si una versión futura lo quita, el modo clásico también cabe en el recuadro, pero sin historial: apúntalo en `DECISIONS.md`.
+
+### Las piezas
+
+```
+teclas → core (¿de quién es?) → pseudoterminal → Claude Code
+pantalla ← ui ← core (vt100) ← hilo lector ← pseudoterminal
+```
+
+- **`vt100` 0.18** convierte lo que escribe Claude Code en una rejilla de celdas. Es Rust puro y MIT. Comprueba la versión en crates.io antes de añadirla.
+- **Sin `tui-term`:** su versión 0.3.4 pide `vt100` 0.16. El dibujo se escribe en `src/ui/`: recorre las celdas y las copia al búfer de ratatui, con negrita, atenuado, cursiva, subrayado, inverso y caracteres anchos.
+- **Sin `portable-pty`:** `rustix` ya tiene activadas `pty`, `process` y `termios`. El hijo necesita `setsid` y el pseudoterminal como terminal de control.
+- **`core` sigue puro.** La salida llega como `News::Output` y las teclas salen como un `Effect`. El analizador de `vt100` vive en el estado: es memoria, no toca el sistema, y así las capturas de `insta` pueden dibujar el recuadro.
+- **Un hilo lee** y otro escribe, para que un Claude Code colgado no pare la interfaz. El lector guarda hasta 4 MiB sin atender; si se llega ahí, deja de leer hasta que se vacíe.
+- **Mientras ferruxe presta la terminal** (Neovim, `:!`), el lector sigue y al volver se dibuja lo que haya.
+- **Dibujar:** la salida de Claude no provoca más de 60 dibujos por segundo. Con el recuadro escondido no provoca ninguno, salvo que cambie el aviso de arriba.
+- **Teclas a bytes:** se traduce el evento original de `crossterm`, no `Key`, que pierde información. `Mayús-Intro` va como `ESC [ 13 ; 2 u` y `Alt-Intro` como `ESC` y retorno: las dos añaden una línea. Las flechas siguen el modo de cursor que haya pedido el programa.
+- **Tamaño:** al cambiar el interior, se avisa al analizador y al pseudoterminal a la vez. Escondido conserva el último.
+- **Foco:** Claude Code pide los avisos `ESC [ I` y `ESC [ O`, y sin foco quita su cursor. Envíalos al ganarlo, al perderlo y al esconderse.
+
+### Lo que sale del recuadro
+
+El recuadro muestra texto ajeno: nombres de ficheros que Claude repite y lo que Claude escribe.
+
+- Ninguna secuencia de Claude Code llega a la terminal de verdad. Solo se dibujan celdas, y su texto pasa por `text::sanitize`.
+- **Portapapeles:** se acepta que escriba en él (OSC 52, lo que usa `/copy`) solo si el recuadro tiene el foco y son 1 MiB como mucho. ferruxe descodifica y vuelve a codificar. Que lo lea se ignora siempre.
+- Se ignoran el título, el timbre, los enlaces, las consultas y el cambio de tamaño.
+
+### Imágenes
+
+Con kitty y otras, la imagen de la vista previa no son celdas y puede quedar por encima de lo demás. Con el recuadro flotante a la vista, la vista previa enseña la ficha del fichero en lugar de la imagen. Al esconderlo, vuelve. Con el recuadro fijo, la imagen se ajusta al hueco que queda.
+
+### Lo que sabe Claude
+
+`state` añade `claude_window`: `place` (`panel`, `float` u `outside`), `visible` y las teclas de ese usuario para volver a los ficheros y para esconderlo. No dice nada de lo que se teclea en el recuadro. Esconderlo o cambiarlo de sitio no despierta a `wait`.
+
+La `skill` del cursillo se cambia en «Al empezar»: el punto 4 usa esas teclas y el punto 5, el de zellij, se quita. Si está flotante, cada ejercicio empieza por esconderlo.
+
+### Lo que se borra
+
+- El paso de `:claude` que muda ferruxe: la llamada a `Scene::to_start` en `App::start_claude`. `:claude` ya no se muda nunca.
+- De `src/claude/open.rs`: `SCREEN`, `for_screen`, `to_start`, `Multiplexer::Screen`, el guion para abrir a mano y `$TERMINAL`. Se quedan `command`, `prepare`, `template` y lo que use `[claude] open`. En `wrap.rs` se quita solo lo de screen.
+- Las pruebas K-23 de `tests/claude_program.rs`, que empiezan por `:claude`, y la de `to_start` en `open.rs`.
+- `[claude] multiplexer`. Quien la tenga escrita recibe un aviso que dice que ya no hace falta, y lo demás de su configuración vale.
+- Los textos de lo borrado en los cuatro catálogos, y en el manual las partes de multiplexores de `claude.md`, `configuration.md` y `troubleshooting.md`. Se queda lo que sirva a quien use ferruxe dentro de zellij o tmux.
+- `scripts/sandbox.sh --claude` deja de pedir un multiplexor.
+- Busca lo que quede: `git grep -niE 'multiplexer|zellij|tmux|\bSTY\b'`. Lo de las imágenes y lo del apartado siguiente no se toca.
+
+### Lo que se queda aunque nadie lo use
+
+Una fase posterior añadirá la orden `:multiplexer`, que mete ferruxe en zellij o tmux para poder dejar la sesión y volver. Usará la mudanza de la fase 8. Hasta entonces nadie la llama, y es a propósito: **no la borres por estar sin uso**.
+
+- `src/claude/wrap.rs` y `src/core/luggage.rs`, con `FERRUXE_MOVED_FROM`.
+- `Order::Move`, `Opened::Outside`, `Quit::Moved`, `Term::hand_over`, `App::move_into`, `State::pack`, `State::moved` y `needs_to_move`.
+- `Multiplexer`, con zellij y tmux, y su detección (`around`).
+- Los textos `multiplexer-failed` y `claude-move-busy`.
+- Las pruebas K-23 de `tests/claude.rs` y de `wrap.rs`.
+
+Apúntalo en `DECISIONS.md`. Si clippy se queja de alguna, pon `#[expect(dead_code, reason = "...")]` solo en ella.
+
+### Orden de trabajo
+
+Primero se añade y al final se borra: así cada commit funciona.
+
+1. La disposición: fijo, flotante, tamaños y filas de cada panel. Solo cálculo y capturas, con un recuadro vacío.
+2. El pseudoterminal y los dos hilos, con un programa de mentira.
+3. `vt100` en el estado y el dibujo de sus celdas.
+4. El foco y las teclas: a quién van y su traducción a bytes. Pegar.
+5. `:claude` abre el recuadro. Empezar, acabar y `:claude off`.
+6. Esconder, los avisos, `window` y `toggle`.
+7. Portapapeles, imágenes, `claude_window` y la `skill`.
+8. Borrar lo de «Lo que se borra» y comprobar que sigue lo de «Lo que se queda aunque nadie lo use».
+9. Los catálogos, el manual, `DECISIONS.md` y las notas de la versión. Medir K-41.
+
+### Fuera de esta fase
+
+- Abrir en el recuadro otra cosa que no sea Claude Code, o más de uno a la vez.
+- El ratón, el tamaño del recuadro a mano y buscar en la conversación desde ferruxe.
+- Que Claude proponga cambios en ficheros y tú los confirmes.
+
+### Criterios de aceptación
+
+Las pruebas usan un programa de mentira que escribe secuencias conocidas y apunta los bytes que recibe. No necesitan red ni cuenta.
+
+| Id | Criterio |
+| --- | --- |
+| K-17 | `:claude` abre el recuadro o, con `[claude] open`, lo que diga. Los argumentos llegan enteros con espacios y comillas en las rutas. Con `multiplexer` en la configuración se avisa y lo demás vale |
+| K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo de la sección 15 funciona y las lecciones 1 y 3 se completan, con el recuadro fijo y flotante. También dentro de tmux |
+| K-25 | Capturas a 160×45, 90×30 y 60×20, en Miller, doble panel y un panel, fijo y flotante, con foco y sin él. A 160×45 en Miller, por dentro quedan 52×19 |
+| K-26 | `auto`, `panel` y `float` eligen lo que dice la tabla justo en 40×12, 30×8 y una celda menos. En ningún tamaño de 1×1 a 300×100 hay un `panic` ni recuadros que se pisen |
+| K-27 | En doble panel con el recuadro fijo, el cursor del panel derecho no se sale de la vista con `G`, `Ctrl-d` y `zb`, y el izquierdo usa toda su altura |
+| K-28 | Con el foco en Claude, `dd`, `Esc`, `Tab`, `:q` y `Ctrl-c` le llegan y en los ficheros no cambia nada. Con el foco en los ficheros, al programa no le llega ningún byte de teclado |
+| K-29 | Cada tecla de las dos tablas hace lo que dice, en Miller y en doble panel. `Ctrl-w .` entrega el byte `0x17` y `Ctrl-z` no entrega nada |
+| K-30 | Una pregunta de ferruxe que aparece con el foco en Claude no se contesta con `s`, `n`, `Intro` ni `Esc` tecleados en el recuadro, y se avisa |
+| K-31 | Escribir en el recuadro no hace que `go` conteste «ocupado». A menos de 1 s de volver a los ficheros, sí |
+| K-32 | Una tabla de teclas da los bytes esperados: letras con tilde, `Ctrl`, `Alt`, flechas en los dos modos, `F1` a `F12`, `Mayús-Tab`, `Mayús-Intro` |
+| K-33 | Un texto pegado de varias líneas llega entre marcas de pegado, y si trae la marca de cierre dentro, se le quita |
+| K-34 | Lo dibujado coincide con lo que escribe el programa: colores, atributos, caracteres anchos y combinados, pantalla alternativa y cambios de tamaño, también sin color verdadero |
+| K-35 | Prueba de propiedades: bytes al azar, cortados por cualquier sitio y con cambios de tamaño entre medias, no provocan un `panic`, no escriben fuera del recuadro y no llevan un `ESC` a la terminal |
+| K-36 | El portapapeles se escribe solo con el foco en Claude y hasta 1 MiB. Pedir su contenido no recibe respuesta |
+| K-37 | Al terminar bien, el recuadro desaparece. Al terminar con error, se queda lo último que dijo hasta la siguiente tecla, que no hace nada más |
+| K-38 | Con `:claude off`, al salir, con SIGTERM y si el programa ignora SIGHUP, a los 3 s no queda ningún proceso suyo |
+| K-39 | Escondido, el programa sigue recibiendo y escribiendo. El texto de arriba pasa por sus tres formas según los tiempos, y se borra al enseñarlo |
+| K-40 | Con Neovim abierto desde ferruxe, el programa escribe 1 MiB sin pararse, y al volver se ve su última pantalla. Si no para de escribir, la memoria no pasa del límite |
+| K-41 | Medido: R-04, R-05 y R-06 siguen dentro de su meta con el recuadro a la vista y un programa que escribe sin parar. Una tecla en el recuadro llega al programa en menos de 16 ms (p99). Anota cuánto crece el binario |
+| K-42 | Con una imagen en la vista previa y el recuadro flotante a la vista, no se envía ninguna imagen a la terminal. Al esconderlo, vuelve |
+| K-43 | `state` da el sitio y las teclas del usuario, también con `toggle` cambiada, y nada de lo escrito en el recuadro |
+| K-44 | Desde 40×10 celdas, con el foco en Claude se lee en el marco cómo salir, también con un aviso en la última línea. Escondido, se lee arriba cómo enseñarlo, también con muchas pestañas. Con `toggle` cambiada sale la nueva, en los cuatro idiomas |
