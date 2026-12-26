@@ -2,12 +2,15 @@
 """Mide R-04 (abrir 100 000 entradas), R-05 (teclas durante una copia),
 R-06 (arranque) y V-24 (lista de 10 000 rutas) en un pseudoterminal.
 
-Uso: scripts/bench-ui.py [--confine] [--claude] [--state] [--tmp] [ejecutable]
+Uso: scripts/bench-ui.py [--confine] [--claude] [--state] [--window] [--tmp] [ejecutable]
 Con --confine, todo se mide con `confine` en el directorio temporal, salvo la copia
 de 2 GB: su origen está en /dev/shm y el límite que tiene dentro los dos es `/` (T-14).
 Con --claude, además, un cliente conectado pide `state` cada 100 ms (K-20), y se mide
 cuánto tarda en contestar. R-06 no cambia: al arrancar no hay nadie conectado.
 Con --state, solo se mide eso último, en unos segundos.
+Con --window, el recuadro de Claude está a la vista, con un programa de mentira que
+escribe sin parar, y se mide también cuánto tarda en llegarle una tecla (K-41). La V-24
+no se repite.
 Con --tmp, todo va en /tmp, también lo que se copia, y `confine` no sale de ahí.
 Si no, trabaja en un directorio temporal dentro de target/, que borra al acabar. Para
 R-05 usa además otro en /dev/shm, con 2 GB.
@@ -33,9 +36,28 @@ FIRST = b"!!primera"
 CONFINE = "--confine" in sys.argv
 STATE = "--state" in sys.argv
 CLAUDE = STATE or "--claude" in sys.argv
+WINDOW = "--window" in sys.argv
 TMP = "--tmp" in sys.argv
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 ANSWERS = []
+
+# Hace de Claude Code: un proceso llena la pantalla de colores sin parar, si existe
+# `$HOME/llenar`, y el otro apunta cuándo le llega cada tecla. El reloj es el mismo que
+# el de este programa: CLOCK_MONOTONIC.
+FAKE = """#!/usr/bin/env python3
+import os, time, tty
+tty.setraw(0)
+if os.path.exists(os.environ["HOME"] + "/llenar") and os.fork() == 0:
+    n = 0
+    while True:
+        rows = (f"\\x1b[{r};1H\\x1b[38;5;{(n + r) % 256}m" + f"{n + r:08} " * 7 for r in range(1, 20))
+        os.write(1, "".join(rows).encode())
+        n += 1
+os.write(1, b"LISTO")
+with open(os.environ["HOME"] + "/llegadas", "w", buffering=1) as out:
+    while key := os.read(0, 1):
+        print(time.perf_counter(), key.hex(), file=out)
+"""
 
 
 def configure(home, base, text=""):
@@ -43,7 +65,16 @@ def configure(home, base, text=""):
     limit = f'[behavior]\nconfine = "{base}"\n' if CONFINE else ""
     with open(f"{home}/.config/ferruxe/config.toml", "w") as f:
         f.write(limit + text)
-    if CLAUDE:
+        if WINDOW:
+            # Con dos paneles no hay vista previa que enseñe la lista antes de tiempo.
+            f.write('[ui]\nview = "dual"\n[claude]\nwindow = "panel"\n')
+    if WINDOW:
+        os.makedirs(f"{home}/bin", exist_ok=True)
+        with open(f"{home}/bin/claude", "w") as f:
+            f.write(FAKE)
+        os.chmod(f"{home}/bin/claude", 0o755)
+        open(f"{home}/llenar", "w").close()
+    if CLAUDE or WINDOW:
         # Ya ha dicho que sí.
         os.makedirs(f"{home}/.local/state/ferruxe", exist_ok=True)
         with open(f"{home}/.local/state/ferruxe/state.toml", "w") as f:
@@ -95,18 +126,19 @@ class Program:
     def __init__(self, exe, args, cwd, home):
         env = {
             "HOME": home,
-            "PATH": "/usr/bin:/bin",
+            "PATH": f"{home}/bin:/usr/bin:/bin",
             "TERM": "xterm-256color",
             "COLORTERM": "truecolor",
             "XDG_RUNTIME_DIR": f"{home}/run",
         }
-        self.home, self.client = home, None
+        self.home, self.client, self.window = home, None, False
         self.start = time.perf_counter()
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(cwd)
             # Estrecha: sin preview que enseñe la lista antes de tiempo.
-            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 45, 60, 0, 0))
+            width = 160 if WINDOW else 60
+            fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 45, width, 0, 0))
             os.execve(exe, [exe, *args], env)
         self.seen = b""
 
@@ -126,6 +158,13 @@ class Program:
         os.write(self.fd, keys)
 
     def quiet(self):
+        if self.window:
+            # No calla nunca: se lee lo que haya durante un momento.
+            end = time.perf_counter() + 0.03
+            while time.perf_counter() < end:
+                if select.select([self.fd], [], [], 0.005)[0]:
+                    self.seen += os.read(self.fd, 65536)
+            return
         end = time.perf_counter() + 5
         while select.select([self.fd], [], [], 0.03)[0]:
             self.seen += os.read(self.fd, 65536)
@@ -133,7 +172,11 @@ class Program:
                 raise SystemExit("ferruxe no para de dibujar")
 
     def connect(self, every=0.1):
-        """Con --claude, deja un cliente preguntando."""
+        """Con --claude, deja un cliente preguntando; con --window, abre el recuadro."""
+        if WINDOW:
+            self.open_window()
+            self.send(b"\x17h")
+            self.until(b"NORMAL")
         if not CLAUDE:
             return
         self.send(b":claude on\r")
@@ -144,6 +187,20 @@ class Program:
                 raise SystemExit("ferruxe no escucha")
             self.quiet()
         self.client = Client(path, every)
+        self.quiet()
+
+    def open_window(self):
+        arrived = f"{self.home}/llegadas"
+        if os.path.exists(arrived):
+            os.remove(arrived)
+        self.send(b":claude\r")
+        self.until(b"CLAUDE")
+        end = time.perf_counter() + 5
+        while not os.path.exists(arrived):
+            if time.perf_counter() > end:
+                raise SystemExit("el programa del recuadro no arranca")
+            time.sleep(0.01)
+        self.window = True
         self.quiet()
 
     def close(self):
@@ -176,6 +233,8 @@ def main():
         if STATE:
             big_state(exe, base, home)
             return
+        if WINDOW:
+            typed(exe, base, home)
         for name in ("!!primera", "b", "c"):
             open(f"{small}/{name}", "w").close()
         open(f"{big}/{FIRST.decode()}", "w").close()
@@ -207,17 +266,45 @@ def main():
         keys = []
         for i in range(200):
             p.send(b"j" if i % 2 == 0 else b"k")
-            keys.append(first(p))
+            keys.append(p.until(b"fichero-0.txt" if i % 2 == 0 else FIRST) if WINDOW else first(p))
         p.close()
         report("Tecla j/k con 100 000 entradas", keys)
         shutil.rmtree(big)
-        long_list(exe, base)
+        if not WINDOW:
+            long_list(exe, base)
         during_copies(exe, base, home)
         if CLAUDE:
             report("state, en todo lo anterior", ANSWERS)
             big_state(exe, base, home)
     finally:
         shutil.rmtree(base)
+
+
+def typed(exe, base, home):
+    """K-41: desde que se pulsa una tecla hasta que la lee el programa del recuadro."""
+    for floods in (True, False):
+        if not floods:
+            os.remove(f"{home}/llenar")
+        p = Program(exe, ["."], base, home)
+        p.until(b"NORMAL")
+        p.open_window()
+        sent = []
+        for i in range(500):
+            p.quiet()
+            sent.append(time.perf_counter())
+            os.write(p.fd, b"%c" % (97 + i % 26))
+        end = time.perf_counter() + 5
+        lines = []
+        while len(lines) < len(sent) and time.perf_counter() < end:
+            p.quiet()
+            with open(f"{home}/llegadas") as f:
+                lines = f.read().splitlines()
+        p.close()
+        assert [bytes.fromhex(l.split()[1]) for l in lines] == [b"%c" % (97 + i % 26) for i in range(500)]
+        times = [float(l.split()[0]) - s for l, s in zip(lines, sent)]
+        what = "que no para" if floods else "en silencio"
+        report(f"K-41 tecla hasta el programa {what}", times)
+    open(f"{home}/llenar", "w").close()
 
 
 def big_state(exe, base, home):

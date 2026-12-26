@@ -101,9 +101,9 @@ impl Mailbox {
 /// its turn, and one of before does not undo what was asked for later.
 struct Desk {
     slot: Mutex<Option<(u64, Server)>>,
-    /// Claude Code in a terminal of ours, until the main loop takes it: the turn
-    /// that it was opened in, its number, and the terminal.
-    begun: Mutex<Option<(u64, u64, Pty)>>,
+    /// Claude Code in terminals of ours, until the main loop takes them: the turn
+    /// that each one was opened in, its number, and the terminal.
+    begun: Mutex<Vec<(u64, u64, Pty)>>,
 }
 
 impl Desk {
@@ -136,7 +136,7 @@ impl Desk {
         slot.as_ref().map(|(_, server)| Ok(server.path().into()))
     }
 
-    fn begun(&self) -> MutexGuard<'_, Option<(u64, u64, Pty)>> {
+    fn begun(&self) -> MutexGuard<'_, Vec<(u64, u64, Pty)>> {
         self.begun.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -484,9 +484,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
 
     let turn = app.turn.fetch_add(1, Ordering::Relaxed) + 1;
     // Whoever was about to open one sees the turn, or has left it here.
-    if let Some((.., pty)) = app.desk.begun().take() {
-        app.endings.push(pty.close());
-    }
+    let begun = std::mem::take(&mut *app.desk.begun());
+    let begun = begun.into_iter().map(|(.., pty)| pty.close());
+    app.endings.extend(begun);
     app.close_window();
     app.desk.close(turn);
     let App {
@@ -798,10 +798,13 @@ impl App {
 
     /// The window that somebody has opened, unless `:claude off` came first.
     fn take_window(&mut self, id: u64) -> bool {
-        let Some((turn, of, pty)) = self.desk.begun().take() else {
+        let mut begun = self.desk.begun();
+        let Some(at) = begun.iter().position(|(_, of, _)| *of == id) else {
             return false;
         };
-        let is_wanted = turn == self.turn.load(Ordering::Relaxed) && of == id;
+        let (turn, _, pty) = begun.swap_remove(at);
+        drop(begun);
+        let is_wanted = turn == self.turn.load(Ordering::Relaxed);
         if is_wanted && self.window.is_none() {
             self.window = Some((id, pty));
         } else {
@@ -871,7 +874,7 @@ impl App {
                 }
                 let wake = mailbox.clone();
                 match Pty::start(command, size, move || wake.nudge()) {
-                    Ok(pty) => *begun = Some((ours, id, pty)),
+                    Ok(pty) => begun.push((ours, id, pty)),
                     Err(e) => {
                         let text = Text::new("claude-not-started");
                         return say(Err(text.with("why", explain(&e))));

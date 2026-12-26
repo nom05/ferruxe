@@ -539,7 +539,7 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 8. **Claude al lado.** `:claude` abre Claude Code junto a ferruxe. Claude ve los paneles, lleva el cursor, marca ficheros, enseña listas y da un cursillo, pero no puede cambiar ningún fichero (sección 15). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-20.
 9. **Claude dentro de ferruxe.** `:claude` abre Claude Code en un recuadro propio, fijo o flotante, sin multiplexor (sección 16). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-41.
 
-Las fases 1 a 8 están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
+Las fases 1 a 8b están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
 ## 12. Idiomas, manual y README
 
@@ -769,7 +769,7 @@ claude --tools Skill --allowedTools 'mcp__ferruxe__*'
 - Se lanza en un directorio propio y vacío, `$XDG_STATE_HOME/ferruxe/claude/work`, y **nunca en el del panel**: así no lee el `CLAUDE.md` ni la configuración de una carpeta ajena.
 - El `CLAUDE.md` personal y los *hooks* del usuario siguen activos: son suyos. El manual lo dice.
 - Las opciones viajan como argumentos separados. Donde haga falta un shell, se entrecomillan con las garantías de la sección 8.
-- El entorno es el de la sección 16, «Con qué se lanza».
+- En el recuadro, el entorno es el de la sección 16, «Con qué se lanza». Con `[claude] open`, el de ferruxe: esa otra terminal pone el suyo.
 
 ### Las piezas
 

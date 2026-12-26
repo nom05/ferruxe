@@ -248,6 +248,7 @@ fn k18_the_first_time_it_asks() {
     fs::write(p.s.home.join("guion"), "read -r _").unwrap();
     for _ in 0..2 {
         p.says(":claude\r", "Anthropic");
+        p.s.shows("orden de shell");
         p.s.keys("n");
         p.says(":pwd\r", "/d");
         assert!(p.sockets().is_empty() && p.calls().is_empty());
@@ -329,6 +330,27 @@ fn k17_the_environment_is_that_of_the_window() {
         // Its first size is already the good one.
         assert_eq!(p.file("size"), "11 34\n");
         assert_eq!(p.file("ya"), "11 34\n");
+    }
+}
+
+#[test]
+fn k17_closing_and_opening_at_once() {
+    for _ in 0..5 {
+        let script = "echo $$ >> \"$HOME/pids\"; echo DENTRO; read -r _";
+        let mut p = Program::doing(script, &[]);
+        p.s.shows("DENTRO");
+        p.says("\x17h:claude off\r", "Claude desconectado");
+        fs::remove_file(p.s.home.join("pids")).unwrap();
+        // None of the first ones takes the last one away.
+        p.says(
+            ":claude\r:claude off\r:claude\r:claude off\r:claude\r",
+            "DENTRO",
+        );
+        std::thread::sleep(Duration::from_millis(300));
+        let pids = p.file("pids");
+        let alive = pids.lines().filter(|pid| is_alive(pid)).count();
+        assert_eq!((alive, p.sockets().len()), (1, 1), "{pids}");
+        p.says("\r", " NORMAL ");
     }
 }
 

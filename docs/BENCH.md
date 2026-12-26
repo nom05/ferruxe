@@ -3,6 +3,26 @@
 Máquina: 24 hilos, 30 GB de memoria, btrfs sobre volumen cifrado (`/dev/mapper`),
 Linux 7.2.11, Rust 1.97, compilación `release`.
 
+## Claude dentro de ferruxe (K-41, 2026-12-26, `scripts/bench-ui.py --window --confine --tmp`)
+
+A 160×45, con dos paneles y el recuadro fijo a la vista. Dentro, un programa de mentira
+repinta toda su pantalla en colores sin parar, que es mucho más de lo que hace Claude Code.
+La tecla se mide desde que se pulsa hasta que la lee ese programa. Mediana · p99:
+
+| Medida | Resultado | Meta |
+| --- | --- | --- |
+| K-41 tecla hasta el programa, que no para de escribir | 3,60 · 5,15 ms | 16 ms |
+| K-41 tecla hasta el programa, en silencio | 0,20 · 0,90 ms | 16 ms |
+| R-04 abrir 100 000 entradas | 76,87 · 93,79 ms | 100 ms |
+| R-05 copiando 200 000 de 4 KB | 3,43 · 5,74 ms | 16 ms |
+| R-05 copiando 2 GB | 3,73 · 5,85 ms | 16 ms |
+| R-06 arranque, lista visible | 5,50 · 7,34 ms | 50 ms |
+
+Todas dentro de su meta. La más justa es R-04: con el recuadro abierto y ese programa se
+queda a 6 ms. R-06 no puede cambiar por el recuadro, que al arrancar no existe.
+
+El binario pasa de 12 278 728 a 12 459 680 bytes: 181 KB más, un 1,5 %.
+
 ## Claude al lado (K-20, 2026-12-26, `scripts/bench-ui.py --confine --tmp`)
 
 Con Linux 7.3.9. Va en `/tmp`, que está en memoria, y con `confine` ahí: sirve para

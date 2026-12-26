@@ -17,7 +17,7 @@ Un commit por paso. Primero se añade y al final se borra: así cada commit func
 6. [x] Esconder, los avisos, `window` y `toggle`. K-39, K-44.
 7. [x] Portapapeles, imágenes, `claude_window` y la `skill`. K-36, K-42, K-43.
 8. [x] Borrar lo que sobra y comprobar que sigue lo que tiene que quedarse. K-23.
-9. [ ] Catálogos, manual, `DECISIONS.md` y notas de la versión. Medir K-41 y cerrar.
+9. [x] Catálogos, manual, `DECISIONS.md` y notas de la versión. Medir K-41 y cerrar.
 
 ## Cómo
 
@@ -29,6 +29,48 @@ Un commit por paso. Primero se añade y al final se borra: así cada commit func
   `core` el evento original de `crossterm`, y `core` decide de quién es.
 - Las pruebas del estado meten bytes a mano; las del programa entero usan un `claude` de
   mentira que escribe secuencias conocidas y apunta lo que recibe.
+
+## Qué prueba cubre cada criterio
+
+Las pruebas llevan el criterio en el nombre. `window` es `tests/window.rs`; `programa`,
+`tests/claude_program.rs`, que abre ferruxe entero en un pseudoterminal.
+
+| Criterio | Dónde |
+| --- | --- |
+| K-17 | programa: `k17_…` (cuatro), con espacios, comillas y `$` en las rutas; window: `k17_…` (tres); `open.rs`: `k17_the_place_of_the_command_must_be_clear` |
+| K-21 | A mano. Ver abajo |
+| K-23 | `tests/claude.rs`: `k23_…`; `wrap.rs`. Las del programa se borraron con la mudanza de `:claude` |
+| K-25 | window: `k25_screens`, `k25_k26_the_fixed_place_is_the_lower_half_of_the_right` |
+| K-26 | window: `k26_…` |
+| K-27 | window: `k27_each_pane_scrolls_by_its_own_rows` |
+| K-28 | window: `k28_…` |
+| K-29 | window: `k29_…` |
+| K-30 | window: `k30_…` |
+| K-31 | `tests/claude.rs`: `k31_…` |
+| K-32 | `src/input/terminal.rs`: `k32_the_bytes_of_the_keys`; window: `k32_…` |
+| K-33 | `src/input/terminal.rs`: `k33_…`; window: `k33_…` |
+| K-34 | window: `k34_…`; `tests/pty.rs`: `k34_…` |
+| K-35 | window: `k35_…`, con `proptest` |
+| K-36 | window: `k36_the_clipboard` |
+| K-37 | window: `k37_…`; programa: `k37_…`; `tests/pty.rs`: `k37_…` |
+| K-38 | programa: `k38_nobody_is_left`; `tests/pty.rs`: `k38_…`; window: `k38_…` |
+| K-39 | window: `k39_…` |
+| K-40 | programa: `k40_…`; `tests/pty.rs`: `k40_what_nobody_takes_has_a_limit`; window: `k40_…` |
+| K-41 | `scripts/bench-ui.py --window`, en `docs/BENCH.md` |
+| K-42 | window: `k42_…` |
+| K-43 | `tests/claude.rs`: `k43_…` |
+| K-44 | window: `k44_…` |
+
+## K-21: qué se ha probado y qué falta
+
+Con Claude Code 2.1.358 de verdad, sin cuenta y con un HOME nuevo, dentro de tmux 3.8a:
+
+- [x] Se abre en el recuadro a 160×45, se lee entero y responde a las flechas.
+- [x] `Ctrl-w h`, `Alt-c` y `Ctrl-w f` hacen lo suyo, y al flotar se recoloca.
+- [x] Al salir con `ZQ` no queda ningún proceso.
+- [ ] Con tu cuenta: que solo tenga `Skill` y las ocho herramientas, el ejemplo de la
+  sección 15 y las lecciones 1 y 3, con el recuadro fijo y flotante, y dentro de tmux. Con
+  `scripts/sandbox.sh --release --claude`.
 
 ## Qué se ha comprobado antes de escribir esto
 
