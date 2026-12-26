@@ -104,13 +104,6 @@ fn command(one: Multiplexer, name: &str, program: &[OsString]) -> Option<Vec<OsS
             out.extend(words("; set destroy-unattached on"));
             out
         }
-        Multiplexer::Screen => {
-            let mut out = words(&format!("screen -S {name} /bin/sh -c"));
-            out.push("screen -X autodetach off; exec \"$@\"".into());
-            out.push("ferruxe".into());
-            out.extend_from_slice(program);
-            out
-        }
     })
 }
 
@@ -202,8 +195,6 @@ mod tests {
         assert_eq!(tmux[..6], start);
         assert_eq!(tmux[6..9], ["/a b/ferruxe", "x\\;", "c\"d\\e\n"]);
         assert_eq!(tmux[9..], [";", "set", "destroy-unattached", "on"]);
-        let screen = words(Multiplexer::Screen);
-        assert_eq!(screen[screen.len() - 3..], program);
         let zellij = words(Multiplexer::Zellij);
         let layout = zellij[2].to_str().unwrap();
         assert!(

@@ -2,8 +2,7 @@
 # Abre ferruxe en una carpeta de prueba de /tmp, con su propio HOME: ni tu
 # configuración, ni tu sesión, ni tu papelera.
 #
-# Uso: scripts/sandbox.sh [--release] [--claude [zellij|tmux|screen]]
-#                         [argumentos de ferruxe]
+# Uso: scripts/sandbox.sh [--release] [--claude] [argumentos de ferruxe]
 # Sin argumentos abre `uno` y `dos`, y ferruxe no sale de la carpeta de prueba:
 # la pone como límite con `confine`. Las órdenes de shell sí pueden salir. Con
 # argumentos no hay límite, y fuera de esa carpeta los ficheros son los de verdad.
@@ -11,7 +10,7 @@
 # Con --claude, para probar `:claude` con tu sesión de Claude Code, se queda tu
 # HOME: sin él, Claude Code pediría iniciar sesión. La configuración, la sesión y
 # la papelera de ferruxe siguen en la carpeta de prueba, y el límite se pone
-# siempre, también con argumentos. Detrás se puede decir qué multiplexor se abre.
+# siempre, también con argumentos.
 #
 # Al salir pregunta si borra la carpeta.
 set -euo pipefail
@@ -20,20 +19,13 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 profile=debug
 build=()
 claude=
-multiplexer=
 while true; do
     case ${1:-} in
     --release)
         profile=release
         build=(--release)
         ;;
-    --claude)
-        claude=yes
-        if [[ ${2:-} =~ ^(zellij|tmux|screen)$ ]]; then
-            multiplexer="multiplexer = \"$2\""
-            shift
-        fi
-        ;;
+    --claude) claude=yes ;;
     *) break ;;
     esac
     shift
@@ -75,9 +67,6 @@ $limit
 
 [commands]
 logs = "!find . -name '*.log' %u"
-
-[claude]
-$multiplexer
 TOML
 
 cat <<TEXT

@@ -47,6 +47,19 @@ y, si es un error de sintaxis, la línea. Para empezar uno nuevo, créalo antes 
 
 La terminal envía lo mismo para Ctrl-i y para el tabulador. Usa `:forward`.
 
+## Algunas teclas no llegan dentro de zellij o tmux
+
+Se las quedan ellos. Con las de fábrica de zellij, **`<c-q>` lo cierra entero**, y `<c-o>`,
+`<a-i>`, `<a-o>`, `<c-n>`, `<c-p>` y `<c-h>` tampoco llegan: pulsa `Ctrl-g` para que las
+deje pasar todas, y otra vez `Ctrl-g` para usar las suyas. En tmux, `<c-b>` se pulsa dos
+veces.
+
+## El recuadro de Claude se cierra o se ve mal
+
+Si dice `Claude (terminado)`, lee lo último que escribió y pulsa una tecla. Para ver si el
+fallo es de Claude Code, ábrelo fuera de ferruxe con `claude`. Si solo falla en el recuadro,
+puedes abrirlo en otra ventana con [`open`](claude.md#dónde-se-abre).
+
 ## `yf` no llega al portapapeles
 
 ferruxe usa `wl-copy`, `xclip` o `xsel`, y además pide a la terminal que lo copie,

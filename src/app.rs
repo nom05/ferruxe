@@ -21,7 +21,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
-use crate::claude::open::{self as launch, Multiplexer, Opened, Scene, Start};
+use crate::claude::open::{self as launch, Multiplexer, Opened, Start};
 use crate::claude::pty::{Ending, Pty};
 use crate::claude::server::Server;
 use crate::claude::wrap;
@@ -101,8 +101,6 @@ impl Mailbox {
 /// its turn, and one of before does not undo what was asked for later.
 struct Desk {
     slot: Mutex<Option<(u64, Server)>>,
-    /// What opens Claude Code by hand, if it was written.
-    script: PathBuf,
     /// Claude Code in a terminal of ours, until the main loop takes it: the turn
     /// that it was opened in, its number, and the terminal.
     begun: Mutex<Option<(u64, u64, Pty)>>,
@@ -148,7 +146,6 @@ impl Desk {
         let is_old = slot.as_ref().is_some_and(|(of, _)| *of < turn);
         if is_old {
             *slot = None;
-            let _ = fs::remove_file(&self.script);
         }
         is_old
     }
@@ -461,7 +458,6 @@ pub fn run(options: Options) -> Result<u8, Text> {
         started: Instant::now(),
         desk: Arc::new(Desk {
             slot: Mutex::default(),
-            script: launch::script(&paths.claude_dir()),
             begun: Mutex::default(),
         }),
         turn: Arc::default(),
@@ -839,7 +835,8 @@ impl App {
         let id = self.windows;
         let size = self.state.room_for_window();
         let true_color = self.screen.depth == Depth::True;
-        let scene = Scene::from_env(&self.state.config);
+        let config = &self.state.config;
+        let (open, model) = (config.claude_open.clone(), config.claude_model.clone());
         let dir = self.state.pane().dir().to_path_buf();
         let (desk, turn) = (self.desk.clone(), self.turn.clone());
         let ours = turn.load(Ordering::Relaxed);
@@ -859,8 +856,8 @@ impl App {
             let Some(claude) = claude.filter(|_| start != Start::Listen) else {
                 return say(Ok(Opened::Listening));
             };
-            if scene.open.is_none() {
-                let model = scene.model.as_deref();
+            let model = model.as_deref();
+            let Some(open) = open else {
                 let command = launch::for_window(&base, model, &claude, &socket, start, true_color);
                 let command = match command {
                     Ok(command) => command,
@@ -882,22 +879,22 @@ impl App {
                 }
                 drop(begun);
                 return say(Ok(Opened::Here(id)));
-            }
-            let mut launcher = match launch::prepare(&base, &scene, &claude, &socket, start) {
-                Ok(Ok(launcher)) => launcher,
-                Ok(Err(script)) => return say(Ok(Opened::Script(script))),
+            };
+            let command = launch::prepare(&base, &open, model, &claude, &socket, start);
+            let mut command = match command {
+                Ok(command) => command,
                 Err(why) => return say(Err(why)),
             };
             let failed = |why: Text| {
                 let text = Text::new("claude-not-opened");
-                Err(text.with("name", launcher.name.clone()).with("why", why))
+                Err(text.with("name", "[claude] open").with("why", why))
             };
             let begun = Instant::now();
-            let mut child = match launcher.command.spawn() {
+            let mut child = match command.spawn() {
                 Ok(child) => child,
                 Err(e) => return say(failed(explain(&e))),
             };
-            say(Ok(Opened::Launched(scene.multiplexer())));
+            say(Ok(Opened::Launched));
             // A terminal lasts as long as Claude Code: how it ends then is of
             // no interest.
             if let Ok(status) = child.wait()

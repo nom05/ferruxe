@@ -2,8 +2,8 @@
 
 ## Qué es
 
-`:claude` abre [Claude Code](https://code.claude.com/docs) al lado de ferruxe, y desde
-ahí ve tu panel. Le pides «enséñame los vídeos de más de 1 GB que no toco desde enero», él los
+`:claude` abre [Claude Code](https://code.claude.com/docs) en un recuadro dentro de
+ferruxe, y desde ahí ve tu panel. Le pides «enséñame los vídeos de más de 1 GB que no toco desde enero», él los
 busca y te los abre como una [lista](lists.md). Tú miras, quitas uno con `zd` y borras
 tres con `3dd`.
 
@@ -16,14 +16,53 @@ Hace falta tener instalado Claude Code, con tu cuenta. ferruxe no lo incluye.
 
 | Orden | Qué hace |
 | --- | --- |
-| `:claude` | Abre Claude Code al lado |
+| `:claude` | Abre Claude Code en su recuadro. Si ya está abierto, lo enseña |
 | `:claude curso` | Lo mismo, y te da un cursillo de ferruxe. También `:claude course` |
 | `:claude on` | Solo escucha, para [conectar otro Claude Code](#conectar-un-claude-code-que-ya-tienes) |
-| `:claude off` | Desconecta a Claude y deja de escuchar |
+| `:claude off` | Cierra el recuadro y a Claude Code, y deja de escuchar |
 
-Sin una de estas órdenes no hay nada en marcha. Al salir de ferruxe se acaba, y la
-próxima vez hay que volver a pedirlo. Mientras está conectado, la barra de estado dice
-`Claude`.
+Sin una de estas órdenes no hay nada en marcha. Al salir de ferruxe se cierra también
+Claude Code, sin preguntar: él guarda tus conversaciones. La próxima vez hay que volver a
+pedirlo. Mientras está conectado, la barra de estado dice `Claude`.
+
+Si sales de Claude Code con `/exit`, el recuadro desaparece. Si se cierra por un error, se
+queda con lo último que dijo, y la primera tecla lo quita.
+
+## Las teclas
+
+Las teclas son de los ficheros o de Claude, y el marco activo dice de quién. Con el foco en
+Claude, la barra de estado dice `CLAUDE` y todo lo que pulsas es para él, también `<esc>`,
+`<tab>` y `<c-c>`. El borde de abajo del recuadro recuerda cómo salir.
+
+| Desde los ficheros | Qué hace |
+| --- | --- |
+| `<a-c>` | Enseña el recuadro y entra en él, o lo esconde |
+| `<c-w>l` | Al panel de la derecha y, si no hay más, a Claude |
+| `<c-w>b` | A Claude, desde cualquier panel |
+| `<c-w>f` | Lo pone fijo a la derecha o flotando |
+
+| Desde Claude | Qué hace |
+| --- | --- |
+| `<a-c>` | Lo esconde y vuelve a los ficheros |
+| `<c-w>h` | Al panel izquierdo; en la vista de tres columnas, a la lista |
+| `<c-w>k` | Al panel de encima; en la vista de tres columnas, a la lista |
+| `<c-w>w` | Al último panel en el que estabas |
+| `<c-w>f` | Lo pone fijo o flotando, sin salir de él |
+| `<c-w>.` | Le envía `Ctrl-w`, que borra una palabra |
+
+- `<a-c>` se cambia con `toggle` en la [configuración](configuration.md#claude).
+- `Mayús-Intro` y `Alt-Intro` añaden una línea, si tu terminal distingue la primera.
+- `RePág` y `AvPág` recorren la conversación.
+- `Ctrl-z` no se le envía: Claude Code se suspendería y el recuadro se quedaría parado.
+- Lo que pegas llega como texto. Un salto de línea no lo envía.
+- `/copy` copia en tu portapapeles, si las teclas son de Claude en ese momento.
+- Si ferruxe pregunta algo mientras escribes en Claude, la última línea te avisa. Nada de lo
+  que escribas allí lo contesta.
+
+### Escondido
+
+Claude sigue trabajando. Arriba, a la derecha, ferruxe dice cómo volver a verlo, si está
+trabajando y, resaltado, `● Claude te espera` cuando ha acabado.
 
 ## Qué sale de tu máquina
 
@@ -56,42 +95,24 @@ al salir. Si has guardado en ella algo tuyo, la deja y te lo dice.
 
 ## Dónde se abre
 
-Lo primero que encuentre de esta lista:
+En un recuadro de ferruxe, a la derecha de tus ficheros: debajo de la vista previa o, con dos
+paneles, en la mitad de abajo del derecho. Si no hay sitio, o si tienes un solo panel, flota
+encima de los ficheros, y al salir de él se esconde.
 
-1. Lo que diga `open` en la [configuración](configuration.md#claude).
-2. Un panel de zellij, si estás dentro.
-3. Un panel de tmux, si estás dentro.
-4. Una región de GNU screen, si estás dentro.
-5. Si no estás dentro de ninguno, ferruxe abre el primero que tengas instalado, por ese
-   mismo orden, y sigue dentro de él.
-6. Si no tienes ninguno, una ventana de la terminal que diga `$TERMINAL`.
-7. Si no hay nada de eso, te enseña una orden, ya copiada, para otra terminal.
-
-Si usas uno dentro de otro, o quieres que se abra uno en concreto, elige con `multiplexer`:
+`<c-w>f` lo cambia hasta que cierres ferruxe. Para que sea siempre así:
 
 ```toml
 [claude]
-multiplexer = "tmux"
+window = "float"
 ```
 
-Con `open` lo abres donde quieras. `%s` es lo que hay que ejecutar:
+Con `open` lo abres en otra ventana, y entonces no hay recuadro. `%s` es lo que hay que
+ejecutar:
 
 ```toml
 [claude]
 open = "foot %s"
 ```
-
-Cuando ferruxe se pasa a un multiplexor, la ventana parpadea y sigues donde estabas, con
-tus pestañas, listas, filtros y ficheros marcados, y `u` deshace lo de antes. Ten en cuenta
-que:
-
-- Al salir de ferruxe se cierra también ese multiplexor, y Claude Code con él.
-- Si hay operaciones en marcha, ferruxe te pide que esperes a que acaben.
-- Las imágenes de la vista previa pueden verse peor que fuera.
-- Un zellij abierto así empieza con sus teclas bloqueadas: pulsa `Ctrl-g` para usarlas.
-- Si prefieres una ventana aparte, ponla en `open`.
-
-En screen, al cerrar Claude Code queda la región vacía: `Ctrl-a X` la quita.
 
 ### El modelo
 
@@ -101,13 +122,6 @@ Se usa el que tengas en Claude Code. Para que aquí sea otro, sin cambiar el tuy
 [claude]
 model = "sonnet"
 ```
-
-### Las teclas de zellij
-
-zellij se queda con algunas teclas antes de que lleguen a ferruxe. Con las suyas de
-fábrica, **`<c-q>` cierra zellij entero**, y `<c-o>`, `<a-i>`, `<a-o>`, `<c-n>`, `<c-p>` y
-`<c-h>` tampoco llegan. Pulsa `Ctrl-g` para que zellij las deje pasar todas, y otra vez
-`Ctrl-g` cuando quieras usar las suyas, por ejemplo para cambiar de panel.
 
 ## Qué puede hacer ese Claude Code
 

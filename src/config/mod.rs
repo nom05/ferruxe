@@ -11,7 +11,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use crate::claude::open::{Multiplexer, template};
+use crate::claude::open::template;
 use crate::confine::Limit;
 use crate::i18n::{Lang, Text, failure};
 use crate::input::{self, Keymap};
@@ -110,8 +110,6 @@ pub struct Config {
     pub confine: Option<Limit>,
     /// Where to open Claude Code: a script that gets it as its arguments.
     pub claude_open: Option<String>,
-    /// Which one to use, if there are several.
-    pub claude_multiplexer: Option<Multiplexer>,
     /// Which one Claude Code uses, as its `--model` takes it.
     pub claude_model: Option<String>,
     pub claude_window: Place,
@@ -151,7 +149,6 @@ impl Default for Config {
             shell: false,
             confine: None,
             claude_open: None,
-            claude_multiplexer: None,
             claude_model: None,
             claude_window: Place::Auto,
             claude_toggle: input::Key {
@@ -682,10 +679,8 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
                 }
             }
         }
-        "multiplexer" => {
-            let choices = Multiplexer::ALL.map(|(name, one)| (name, Some(one)));
-            r.choice(&mut config.claude_multiplexer, key, value, &choices);
-        }
+        // It chose where to open Claude Code, that has its own window now.
+        "multiplexer" => r.error(key.span(), "config-claude-multiplexer"),
         "model" => {
             if let Some(name) = r.string(key, value) {
                 config.claude_model = is_model(&name).then_some(name);
@@ -710,7 +705,7 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
                 }
             }
         }
-        _ => r.unknown(key, &["open", "multiplexer", "model", "window", "toggle"]),
+        _ => r.unknown(key, &["open", "model", "window", "toggle"]),
     }
 }
 

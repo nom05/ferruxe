@@ -48,6 +48,18 @@ and, for a syntax error, the line. To begin a new one, create it empty first.
 
 The terminal sends the same for Ctrl-i and for Tab. Use `:forward`.
 
+## Some keys do not arrive inside zellij or tmux
+
+They keep them. With the default ones of zellij, **`<c-q>` closes the whole of it**, and
+`<c-o>`, `<a-i>`, `<a-o>`, `<c-n>`, `<c-p>` and `<c-h>` do not arrive either: press `Ctrl-g`
+to let them all through, and `Ctrl-g` again to use its own. In tmux, press `<c-b>` twice.
+
+## The window of Claude closes or looks wrong
+
+If it says `Claude (ended)`, read the last thing that it wrote and press a key. To see
+whether it is Claude Code that fails, open it outside ferruxe with `claude`. If it only
+fails in the window, you can open it in another one with [`open`](claude.md#where-it-opens).
+
 ## `yf` does not reach the clipboard
 
 ferruxe uses `wl-copy`, `xclip` or `xsel`, and also asks the terminal to copy it, so

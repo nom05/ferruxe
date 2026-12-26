@@ -4,7 +4,6 @@
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::files::Extent;
 use super::{Effect, Goal, Mode, Pane, Pending, Question, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
-use crate::claude::open::{Multiplexer, Opened, Start, by_hand};
+use crate::claude::open::{Multiplexer, Opened, Start};
 use crate::claude::request::Request;
 use crate::claude::{Call, News, Order, Reply, VERSION, describe, manual, say};
 use crate::config::View;
@@ -22,7 +21,6 @@ use crate::fs::Member;
 use crate::i18n::{Lang, Text};
 use crate::input::{Key, keys_to_string};
 use crate::ops::JobState;
-use crate::text::sanitize;
 
 /// Files that are named of the marked ones, and of the selected ones.
 const NAMED: usize = 200;
@@ -167,14 +165,8 @@ impl State {
             News::Ended { id, well } => self.window_ended(id, well),
             News::Opened(Ok(Opened::Listening)) => self.info("claude-on"),
             News::Opened(Ok(Opened::Here(id))) => self.open_window(id),
-            News::Opened(Ok(Opened::Launched(at))) => self.info(match at {
-                None => "claude-opened",
-                Some(Multiplexer::Zellij) => "claude-opened-zellij",
-                Some(Multiplexer::Tmux) => "claude-opened-tmux",
-                Some(Multiplexer::Screen) => "claude-opened-screen",
-            }),
+            News::Opened(Ok(Opened::Launched)) => self.info("claude-opened"),
             News::Opened(Ok(Opened::Outside(one, start))) => self.needs_to_move(one, start),
-            News::Opened(Ok(Opened::Script(path))) => self.show_script(&path),
             News::Opened(Err(why)) => self.error(why),
             News::Asked { call, tool, args } => match Request::parse(&tool, args) {
                 Ok(request) => self.asked(call, request),
@@ -255,22 +247,6 @@ impl State {
         self.window = None;
         self.opening = None;
         self.effects.push(Effect::Claude(Order::Stop));
-    }
-
-    /// There was nowhere to open it: how to do it by hand.
-    fn show_script(&mut self, path: &Path) {
-        let by_hand = by_hand(path);
-        let line = sanitize(&by_hand.to_string_lossy()).into_owned();
-        self.effects.push(Effect::Clipboard(by_hand.into_vec()));
-        self.info(Text::new("claude-by-hand").with("command", line.clone()));
-        if matches!(self.mode, Mode::Normal) {
-            self.mode = Mode::List {
-                title: self.catalog().get("claude-by-hand-title"),
-                lines: vec![line],
-                paths: vec![None],
-                cursor: 0,
-            };
-        }
     }
 
     fn reply(&mut self, call: Call, reply: Reply) {

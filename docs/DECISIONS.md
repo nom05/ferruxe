@@ -470,15 +470,9 @@ Lo que la sección 15 de la especificación no dice.
   como mensaje (en las ocho pruebas): el usuario no sabría qué pulsar. Lo que cierra un
   turno sí se ve.
 - **El sí a la pregunta** se guarda en el momento, aunque se salga con `ZQ`.
-- **`:claude off`** gana a un `:claude` que aún se esté abriendo. La ventana de Claude
-  Code no se cierra: es del usuario.
-- **Si no hay dónde abrirlo**, la orden es corta (`sh …/open-<pid>.sh`) porque la entera
-  no cabe en una línea. El fichero se borra con `:claude off` y al salir.
+- **`:claude off`** gana a un `:claude` que aún se esté abriendo.
 - **`[claude] open`** solo admite `%s` una vez, suelto y sin comillas: así las rutas
   llegan enteras sin que el shell las vuelva a leer.
-- **`multiplexer`** solo cuenta si se está dentro del elegido o si no se está en ninguno y
-  está instalado: la misma configuración sirve en varias máquinas. Si no, se busca zellij,
-  tmux y screen, por ese orden.
 - **Mudarse** es arrancar otro ferruxe dentro del multiplexor y esperar debajo a que acabe:
   así el de antes sigue entero si algo falla, y la terminal vuelve al shell al salir. Lo que
   había lo restaura el propio ferruxe, no Claude: es inmediato y los nombres no salen de la
@@ -490,11 +484,6 @@ Lo que la sección 15 de la especificación no dice.
 - **El zellij de la mudanza** empieza bloqueado, porque de fábrica `Ctrl-q` lo cerraría
   todo, y sin su bienvenida, que taparía ferruxe. Necesita `--layout-string` (0.44.1). Las
   opciones `--show-…` que no conozca no se le pasan.
-- **GNU screen** no admite por `-X` una orden tan larga («Remote command too long»): se le
-  da el guion de abrir a mano. Lee `$`, `^` y `\` en las palabras, y se escapan. No dice
-  si algo ha fallado, así que ferruxe tampoco puede avisar. Al acabar Claude Code queda la
-  región vacía: quitarla desde ferruxe podría quitar otra, porque `remove` actúa sobre la
-  que tenga el foco.
 - **zellij** se queda de fábrica con `Ctrl-q` (y se cierra), `Ctrl-o` y `Alt-i`. No se
   cambian los atajos: el manual y el cursillo explican `Ctrl-g`.
 
@@ -538,3 +527,13 @@ Lo que la sección 15 de la especificación no dice.
   despertaría a `wait` en mitad de un ejercicio.
 - **Las teclas de `claude_window`** van con el nombre que sale en el marco (`Alt-c`), y no
   con la notación de Vim: son las que Claude le dice a la persona.
+- **Código que nadie llama, a propósito.** Lo que mudaba ferruxe a zellij o tmux se queda
+  para la orden `:multiplexer` de una fase posterior: `claude/wrap.rs`, `core/luggage.rs`,
+  `FERRUXE_MOVED_FROM`, `Order::Move`, `Opened::Outside`, `Quit::Moved`, `Term::hand_over`,
+  `App::move_into`, `State::pack`, `State::moved`, `needs_to_move`, `Multiplexer` con
+  `around`, y los textos `multiplexer-failed` y `claude-move-busy`. No se borra por estar sin
+  uso. Lo que se decidió de la mudanza sigue en la fase 8.
+- **Con `[claude] open`**, si la ventana no se abre, ferruxe sigue escuchando como antes: ahí
+  se puede conectar a mano otro Claude Code.
+- **Si Claude Code quita la pantalla completa** (`CLAUDE_CODE_NO_FLICKER`), el modo clásico
+  también cabe en el recuadro, pero sin historial: `vt100` se usa sin él.

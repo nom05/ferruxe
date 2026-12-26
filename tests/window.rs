@@ -1232,3 +1232,15 @@ fn k42_no_picture_shows_through_the_window() {
     h.keys("<a-c><c-w>f");
     assert!(!floats(&h) && !h.state.is_covered());
 }
+
+#[test]
+fn k17_the_multiplexer_of_before_is_no_longer_needed() {
+    let text = "[claude]\nmultiplexer = \"tmux\"\nwindow = \"float\"\nmodel = \"haiku\"\n";
+    let (config, wrong) = parse(text, Path::new("c.toml"), Path::new("/h"));
+    assert_eq!((wrong.len(), wrong[0].line), (1, Some(2)));
+    let said = Lang::Es.catalog().text(&wrong[0].message);
+    assert!(said.starts_with("multiplexer ya no hace falta"), "{said}");
+    // The rest is worth what it says.
+    assert_eq!(config.claude_window, Place::Float);
+    assert_eq!(config.claude_model.as_deref(), Some("haiku"));
+}
