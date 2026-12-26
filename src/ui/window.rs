@@ -26,10 +26,15 @@ pub fn render(
     }
     Clear.render(at, buffer);
     buffer.set_style(at, cx.palette.base());
-    let inner = framed(buffer, at, "Claude", window.focused, cx);
+    let title = if window.ended {
+        cx.get("window-ended")
+    } else {
+        "Claude".into()
+    };
+    let inner = framed(buffer, at, &title, window.focused, cx);
     let screen = window.screen();
     cells(buffer, inner, screen, cx);
-    if !window.focused || screen.hide_cursor() || inner.is_empty() {
+    if !window.focused || window.ended || screen.hide_cursor() || inner.is_empty() {
         return None;
     }
     // After the last column it waits to go down.

@@ -517,3 +517,11 @@ Lo que la sección 15 de la especificación no dice.
 - **`Ctrl-w h` desde Claude** con un solo panel vuelve a ese panel, sea el que sea.
 - **Los avisos de ferruxe** se borran al teclear en Claude, menos los errores, que se quedan
   hasta que se vuelve a los ficheros.
+- **Al acabar Claude Code**, bien o mal, ferruxe deja de escuchar aunque antes se hubiera
+  escrito `:claude on`: quien se conectaba era él.
+- **Con el foco en los ficheros**, sus teclas no cierran un recuadro terminado con error: lo
+  hace `Alt-c`, o la primera tecla al entrar en él.
+- **`:claude curso` con Claude ya abierto** enseña el recuadro y dice qué escribirle. No lo
+  escribe ferruxe: podría caer en medio de otra cosa.
+- **Al salir**, ferruxe espera como mucho 2 s a que Claude Code se cierre, a la vez que a las
+  operaciones.

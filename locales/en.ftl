@@ -875,3 +875,6 @@ window-no-room = there is no room to keep it fixed: it floats until there is
 window-one-pane = with one pane there is nowhere to fix it: it goes on floating
 window-no-suspend = Ctrl-z would suspend Claude Code and freeze its window: it is not sent
 window-asks = ferruxe is asking something: { $key } to answer
+window-ended = Claude (ended)
+claude-not-started = could not open Claude Code: { $why }. ferruxe is still listening; :claude off stops it
+claude-course-inside = Claude is already open: type /ferruxe:cursillo to it

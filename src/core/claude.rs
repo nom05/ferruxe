@@ -143,6 +143,9 @@ impl State {
     // --- News ------------------------------------------------------------
 
     pub(super) fn claude_news(&mut self, news: News) {
+        if matches!(&news, News::Opened(how) if !matches!(how, Ok(Opened::Here(_)))) {
+            self.opening = None;
+        }
         match news {
             News::Connected(client) => {
                 self.aside.client = Some(client);
@@ -159,6 +162,7 @@ impl State {
             }
             News::Done { id, outcome } => self.errand_done(id, outcome),
             News::Output { id, bytes } => self.window_output(id, &bytes),
+            News::Ended { id, well } => self.window_ended(id, well),
             News::Opened(Ok(Opened::Listening)) => self.info("claude-on"),
             News::Opened(Ok(Opened::Here(id))) => self.open_window(id),
             News::Opened(Ok(Opened::Launched(at))) => self.info(match at {
@@ -191,10 +195,20 @@ impl State {
     // --- `:claude` -------------------------------------------------------
 
     pub(super) fn start_claude(&mut self, start: Start) {
-        if self.has_claude() {
+        let opens = start != Start::Listen;
+        if self.window.as_ref().is_some_and(|w| w.ended) {
+            self.window = None;
+        }
+        if opens && self.show_window() {
+            if start == Start::Course {
+                self.info("claude-course-inside");
+            }
+        } else if self.window.is_some() || self.has_claude() {
             self.info("claude-already");
+        } else if opens && self.opening.is_some() {
+            self.info("claude-opened");
         } else if self.aside.agreed {
-            if start != Start::Listen {
+            if opens {
                 self.opening = Some(self.pushed - self.typeahead.len().min(self.pushed));
             }
             self.effects.push(Effect::Claude(Order::Start(start)));
@@ -227,10 +241,17 @@ impl State {
         self.start_claude(start);
     }
 
-    pub(super) fn stop_claude(&mut self) {
+    /// Nobody is there any more.
+    pub(super) fn forget_claude(&mut self) {
         if let Some(client) = self.aside.client {
             self.claude_gone(client);
         }
+    }
+
+    pub(super) fn stop_claude(&mut self) {
+        self.forget_claude();
+        self.window = None;
+        self.opening = None;
         self.effects.push(Effect::Claude(Order::Stop));
     }
 

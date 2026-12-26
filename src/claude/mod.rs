@@ -84,6 +84,11 @@ pub enum News {
         id: u64,
         bytes: Vec<u8>,
     },
+    /// Claude Code has ended in that window, well or not.
+    Ended {
+        id: u64,
+        well: bool,
+    },
     /// What became of `:claude`. The error is for the user.
     Opened(Result<open::Opened, Text>),
 }

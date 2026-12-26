@@ -369,20 +369,21 @@ pub fn script(base: &Path) -> PathBuf {
     base.join(format!("open-{}.sh", std::process::id()))
 }
 
-/// Leaves everything ready to open Claude Code: either what to run, or the
-/// script to run by hand.
-pub fn prepare(
+fn at(path: &Path, e: &io::Error) -> Text {
+    Text::new("error-at")
+        .with("path", path.to_string_lossy())
+        .with("why", explain(e))
+}
+
+/// Leaves everything ready for Claude Code: the directory where it starts, and
+/// its words.
+fn ready(
     base: &Path,
-    scene: &Scene,
+    model: Option<&str>,
     claude: &Path,
     socket: &Path,
     start: Start,
-) -> Result<Result<Launcher, PathBuf>, Text> {
-    let at = |path: &Path, e: &io::Error| {
-        Text::new("error-at")
-            .with("path", path.to_string_lossy())
-            .with("why", explain(e))
-    };
+) -> Result<(PathBuf, Vec<OsString>), Text> {
     // Updated while it was running, it is not there any more.
     let ferruxe = std::env::current_exe().ok().filter(|path| path.exists());
     let ferruxe = ferruxe.ok_or("claude-updated")?;
@@ -394,8 +395,58 @@ pub fn prepare(
     // Never the one of the pane: it may have instructions of somebody else.
     let work = base.join("work");
     private(&work).map_err(|e| at(&work, &e))?;
-    let model = scene.model.as_deref();
     let words = command(claude, &ferruxe, socket, &plugin, model, start)?;
+    Ok((work, words))
+}
+
+/// What the terminals around ferruxe leave in the environment. Claude Code
+/// would believe that it talks to them.
+fn is_of_a_terminal(name: &OsStr) -> bool {
+    let name = name.as_bytes();
+    [&b"TMUX"[..], b"TMUX_PANE", b"STY", b"KITTY_WINDOW_ID"].contains(&name)
+        || name.starts_with(b"ZELLIJ")
+        || name.starts_with(b"TERM_PROGRAM")
+}
+
+/// Claude Code for a terminal of ferruxe. No shell reads its words.
+pub fn for_window(
+    base: &Path,
+    model: Option<&str>,
+    claude: &Path,
+    socket: &Path,
+    start: Start,
+    true_color: bool,
+) -> Result<Command, Text> {
+    let (work, words) = ready(base, model, claude, socket, start)?;
+    let mut command = Command::new(&words[0]);
+    command.args(&words[1..]).current_dir(&work);
+    for (name, _) in std::env::vars_os().filter(|(name, _)| is_of_a_terminal(name)) {
+        command.env_remove(name);
+    }
+    if true_color {
+        command.env("COLORTERM", "truecolor");
+    } else {
+        command.env_remove("COLORTERM");
+    }
+    command
+        .env("PWD", &work)
+        .env("TERM", "xterm-256color")
+        // The whole screen: it keeps what has been said and scrolls it.
+        .env("CLAUDE_CODE_NO_FLICKER", "1")
+        .env("CLAUDE_CODE_DISABLE_MOUSE", "1");
+    Ok(command)
+}
+
+/// Leaves everything ready to open Claude Code: either what to run, or the
+/// script to run by hand.
+pub fn prepare(
+    base: &Path,
+    scene: &Scene,
+    claude: &Path,
+    socket: &Path,
+    start: Start,
+) -> Result<Result<Launcher, PathBuf>, Text> {
+    let (work, words) = ready(base, scene.model.as_deref(), claude, socket, start)?;
     let words = in_dir(&work, words);
     let as_script = || {
         let mut text = OsString::from("#!/bin/sh\nexec ");

@@ -875,3 +875,6 @@ window-no-room = non hai sitio para deixala fixa: segue flotante ata que o haxa
 window-one-pane = cun só panel non hai onde fixala: segue flotante
 window-no-suspend = Ctrl-z suspendería a Claude Code e a caixa quedaría parada: non se lle envía
 window-asks = ferruxe pregunta algo: { $key } para contestar
+window-ended = Claude (rematado)
+claude-not-started = non se puido abrir Claude Code: { $why }. ferruxe segue escoitando; :claude off apágao
+claude-course-inside = Claude xa está aberto: escríbelle /ferruxe:cursillo

@@ -26,6 +26,8 @@ pub struct Window {
     pub visible: bool,
     /// The keys are for it and not for the files.
     pub focused: bool,
+    /// The program has ended with an error. What it said last is still here.
+    pub ended: bool,
     /// `<c-w>` has been typed in it, and waits for another key.
     prefix: bool,
     /// What the program knows of the focus.
@@ -82,6 +84,7 @@ impl Window {
             id,
             visible: true,
             focused: true,
+            ended: false,
             prefix: false,
             told: None,
             terminal: vt100::Parser::new_with_callbacks(rows, columns, 0, Asked::default()),
@@ -201,10 +204,42 @@ impl State {
         }
     }
 
+    /// If it ended well there is nothing else to see.
+    pub(super) fn window_ended(&mut self, id: u64, well: bool) {
+        let Some(window) = self.window.as_mut().filter(|w| w.id == id) else {
+            return;
+        };
+        window.ended = true;
+        window.prefix = false;
+        self.forget_claude();
+        if well {
+            self.drop_window();
+        }
+    }
+
+    fn drop_window(&mut self) {
+        if self.is_in_window() {
+            self.focus_files();
+        }
+        self.window = None;
+    }
+
+    /// Whoever was to open it could not even begin.
+    pub fn not_opening(&mut self) {
+        self.opening = None;
+    }
+
+    /// What a key for Claude Code may change on the screen on its own. The rest
+    /// is what the program writes.
+    pub fn look_of_window(&self) -> Option<(bool, bool, Option<Place>)> {
+        let window = self.window.as_ref().filter(|w| w.focused)?;
+        Some((self.notice.is_some(), window.prefix, self.placing))
+    }
+
     /// After every change: it knows its size and whether it has the focus.
     /// Hidden, it keeps the size that it had.
     pub(super) fn fit_window(&mut self, layout: &Layout) {
-        let Some(window) = &mut self.window else {
+        let Some(window) = self.window.as_mut().filter(|w| !w.ended) else {
             return;
         };
         if let Some(size) = layout.window.map(|place| place.inner())
@@ -237,6 +272,10 @@ impl State {
     /// few keys that lead out.
     pub(super) fn window_typed(&mut self, typed: Typed) {
         self.show_hints = false;
+        if self.window.as_ref().is_some_and(|w| w.ended) {
+            // This key closes it, and does nothing else.
+            return self.drop_window();
+        }
         // A mistake is told until one is back.
         if !matches!(self.notice, Some((Severity::Error, _))) {
             self.notice = None;
@@ -318,7 +357,11 @@ impl State {
     /// Shows it with the focus, or hides it.
     pub(super) fn toggle_window(&mut self) {
         if self.is_window_visible() {
-            self.hide_window();
+            if self.window.as_ref().is_some_and(|w| w.ended) {
+                self.drop_window();
+            } else {
+                self.hide_window();
+            }
         } else if !self.show_window() {
             self.no_window();
         }

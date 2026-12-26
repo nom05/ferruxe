@@ -822,3 +822,110 @@ fn k32_the_arrows_are_those_that_the_program_wants() {
     h.carry_out(effects);
     assert_eq!(typed(&mut h), "\x1b[2~");
 }
+
+// --- Beginning and ending ---------------------------------------------------
+
+fn starts(h: &mut Harness) -> usize {
+    let is_it = |e: &Effect| matches!(e, Effect::Claude(Order::Start(_)));
+    let count = h.others.iter().filter(|e| is_it(e)).count();
+    h.others.retain(|e| !is_it(e));
+    count
+}
+
+#[test]
+fn k17_opening_it_again_shows_it() {
+    let mut h = files((160, 45), "");
+    h.keys(":claude<cr>s");
+    assert_eq!(starts(&mut h), 1);
+    // Still on its way.
+    h.keys(":claude<cr>");
+    assert_eq!(starts(&mut h), 0);
+    news(&mut h, News::Opened(Err("claude-missing".into())));
+    h.keys(":claude<cr>");
+    assert_eq!(starts(&mut h), 1);
+    open(&mut h);
+    assert!(focused(&h) && visible(&h));
+    h.keys("<a-c>:claude<cr>");
+    assert!(focused(&h) && visible(&h));
+    h.keys("<c-w>h:claude curso<cr>");
+    assert!(focused(&h) && h.notice().contains("/ferruxe:cursillo"));
+    assert_eq!(starts(&mut h), 0);
+}
+
+#[test]
+fn k17_whoever_goes_on_with_the_files_keeps_the_focus() {
+    let mut h = files((160, 45), "");
+    h.keys(":claude<cr>s");
+    open(&mut h);
+    assert!(focused(&h));
+    news(&mut h, News::Ended { id: 1, well: true });
+    h.keys(":claude<cr>j");
+    open(&mut h);
+    assert!(!focused(&h) && visible(&h));
+    h.keys("j");
+    assert_eq!((typed(&mut h).as_str(), h.cursor().as_str()), ("", "f03"));
+}
+
+#[test]
+fn k37_ending_well_and_ending_badly() {
+    let mut h = sixty((160, 45), "");
+    news(&mut h, News::Ended { id: 9, well: true });
+    assert!(h.state.window.is_some(), "that was another one");
+    news(&mut h, News::Ended { id: 1, well: true });
+    assert!(h.state.window.is_none());
+    h.keys("j");
+    assert_eq!(h.cursor(), "f02");
+
+    let badly = |h: &mut Harness| {
+        open(h);
+        output(h, b"lo ultimo");
+        news(h, News::Ended { id: 1, well: false });
+        h.others.clear();
+        assert!(h.screen().contains("Claude (terminado)"));
+        assert_eq!(row(h, 0), "lo ultimo");
+    };
+    for key in ["j", "<c-w>", "<a-c>", "<esc>", "<c-z>"] {
+        badly(&mut h);
+        h.keys(key);
+        assert!(h.state.window.is_none(), "{key}");
+        assert_eq!((typed(&mut h).as_str(), h.cursor().as_str()), ("", "f02"));
+        assert!(!h.state.parser.is_pending());
+    }
+    // With the files, their keys are theirs.
+    open(&mut h);
+    h.keys("<c-w>h");
+    output(&mut h, b"lo ultimo");
+    news(&mut h, News::Ended { id: 1, well: false });
+    h.keys("j");
+    assert_eq!((visible(&h), h.cursor().as_str()), (true, "f03"));
+    h.keys("<a-c>");
+    assert!(h.state.window.is_none());
+    // Hidden, it waits to be seen.
+    open(&mut h);
+    h.keys("<a-c>");
+    news(&mut h, News::Ended { id: 1, well: false });
+    h.keys("<a-c>");
+    assert!(focused(&h));
+    h.keys("j");
+    assert!(h.state.window.is_none());
+    // `:claude` begins again.
+    badly(&mut h);
+    h.keys("j");
+    open(&mut h);
+    h.keys("<c-w>h");
+    news(&mut h, News::Ended { id: 1, well: false });
+    h.keys(":claude on<cr>s:claude<cr>");
+    assert_eq!(starts(&mut h), 2);
+}
+
+#[test]
+fn k38_off_takes_the_window_away() {
+    let mut h = sixty((160, 45), "");
+    h.keys("<c-w>h:claude off<cr>");
+    assert!(h.state.window.is_none());
+    let stops = h
+        .others
+        .iter()
+        .filter(|e| matches!(e, Effect::Claude(Order::Stop)));
+    assert_eq!(stops.count(), 1);
+}

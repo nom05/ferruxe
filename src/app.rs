@@ -22,6 +22,7 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
 use crate::claude::open::{self as launch, Multiplexer, Opened, Scene, Start};
+use crate::claude::pty::{Ending, Pty};
 use crate::claude::server::Server;
 use crate::claude::wrap;
 use crate::claude::{News, Order, practice, say};
@@ -50,6 +51,9 @@ const PATIENCE: Duration = Duration::from_millis(250);
 /// What a signal waits for the temporaries of cancelled copies to go.
 const CLEAN_UP: Duration = Duration::from_secs(2);
 /// What is kept of the output of a command.
+const FRAME: Duration = Duration::from_micros(16_667);
+/// What is taken at once of what Claude Code writes.
+const BITE: usize = 64 * 1024;
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
 /// Of a command that prints files: more than its list can have.
 const LIST_LIMIT: u64 = 16 * 1024 * 1024;
@@ -65,8 +69,13 @@ impl Mailbox {
     fn send(&self, message: Message) {
         if self.messages.send(message).is_ok() {
             // A full pipe already wakes the loop.
-            let _ = (&*self.wake).write(&[0]);
+            self.nudge();
         }
+    }
+
+    /// Makes the loop go round, without anything to say.
+    fn nudge(&self) {
+        let _ = (&*self.wake).write(&[0]);
     }
 
     fn spawn(&self, name: &str, work: impl FnOnce(&Mailbox) + Send + 'static) {
@@ -94,6 +103,9 @@ struct Desk {
     slot: Mutex<Option<(u64, Server)>>,
     /// What opens Claude Code by hand, if it was written.
     script: PathBuf,
+    /// Claude Code in a terminal of ours, until the main loop takes it: the turn
+    /// that it was opened in, its number, and the terminal.
+    begun: Mutex<Option<(u64, u64, Pty)>>,
 }
 
 impl Desk {
@@ -124,6 +136,10 @@ impl Desk {
             }
         }
         slot.as_ref().map(|(_, server)| Ok(server.path().into()))
+    }
+
+    fn begun(&self) -> MutexGuard<'_, Option<(u64, u64, Pty)>> {
+        self.begun.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Ends those of before a turn. Says whether there was one.
@@ -219,8 +235,6 @@ struct App {
     choose_file: Option<PathBuf>,
     /// The options of the command line, for another like this one.
     options: Vec<OsString>,
-    /// No multiplexer could be started, or none should be.
-    stays: bool,
     quit: Option<Quit>,
     /// Where copies of the files of archives and lists of names live.
     scratch: Scratch,
@@ -233,6 +247,12 @@ struct App {
     turn: Arc<AtomicU64>,
     /// The directory that the server says.
     told: PathBuf,
+    /// Claude Code in its window, with the number of this one.
+    window: Option<(u64, Pty)>,
+    /// How many there have been.
+    windows: u64,
+    /// Those that are closing: ferruxe does not end before them.
+    endings: Vec<Ending>,
 }
 
 /// A directory of our own in the temporary one, made when first needed and
@@ -435,8 +455,6 @@ pub fn run(options: Options) -> Result<u8, Text> {
         .filter_map(|(name, file)| Some([name.into(), in_cwd(file.as_ref()?).into()]))
         .flatten()
         .collect(),
-        // Whoever asked for a file waits for this one.
-        stays: options.choose_file.is_some() || wrap::has_moved(),
         quit: None,
         scratch: Scratch::new(),
         comparison: Arc::default(),
@@ -444,9 +462,13 @@ pub fn run(options: Options) -> Result<u8, Text> {
         desk: Arc::new(Desk {
             slot: Mutex::default(),
             script: launch::script(&paths.claude_dir()),
+            begun: Mutex::default(),
         }),
         turn: Arc::default(),
         told: PathBuf::new(),
+        window: None,
+        windows: 0,
+        endings: Vec::new(),
     };
     app.mailbox.spawn("users", |mailbox| {
         mailbox.send(Message::Users(Users::load()));
@@ -465,16 +487,25 @@ pub fn run(options: Options) -> Result<u8, Text> {
         .map_err(io_error)?;
 
     let turn = app.turn.fetch_add(1, Ordering::Relaxed) + 1;
+    // Whoever was about to open one sees the turn, or has left it here.
+    if let Some((.., pty)) = app.desk.begun().take() {
+        app.endings.push(pty.close());
+    }
+    app.close_window();
     app.desk.close(turn);
     let App {
         state,
         term,
         queue,
         scratch,
+        endings,
         ..
     } = app;
     drop(term);
     queue.stop(CLEAN_UP);
+    for ending in endings {
+        ending.wait();
+    }
     scratch.remove();
     for dir in state.practice_dirs() {
         if !practice::remove(dir) {
@@ -513,10 +544,14 @@ impl App {
         // after the start of a copy there is none left.
         let mut busy_since: Option<Instant> = None;
         let mut dirty = true;
+        // Claude Code has written, and there is more to take.
+        let (mut stale, mut more) = (false, false);
+        let mut drawn = Instant::now();
         loop {
-            if dirty {
+            if dirty || (stale && drawn.elapsed() >= FRAME) {
                 self.term.draw(&self.state, &self.screen)?;
-                dirty = false;
+                drawn = Instant::now();
+                (dirty, stale) = (false, false);
             }
 
             let timeoutlen = Duration::from_millis(self.state.config.timeoutlen);
@@ -531,6 +566,8 @@ impl App {
                     .filter(|_| self.state.is_waiting())
                     .map(|t| t + PATIENCE),
                 self.state.deadline().map(|t| self.started + t),
+                stale.then_some(drawn + FRAME),
+                more.then_some(drawn),
             ];
             let timeout = deadlines
                 .iter()
@@ -583,6 +620,11 @@ impl App {
                     let theme = self.state.config.theme.clone();
                     self.config.check(&self.mailbox, theme);
                 }
+                if let Message::Claude(News::Opened(Ok(Opened::Here(id)))) = &message
+                    && !self.take_window(*id)
+                {
+                    continue;
+                }
                 // Claude may ask often, and looking changes nothing here.
                 let only_looks = matches!(
                     &message,
@@ -593,15 +635,35 @@ impl App {
                 self.execute(effects);
                 dirty |= !only_looks;
             }
+            if let Some((id, pty)) = &self.window {
+                // Not all at once: the keys go in between.
+                let batch = pty.take(BITE);
+                let id = *id;
+                more = batch.more;
+                if !batch.bytes.is_empty() {
+                    let bytes = batch.bytes;
+                    let effects = self
+                        .state
+                        .message(Message::Claude(News::Output { id, bytes }));
+                    self.execute(effects);
+                    stale |= self.state.window.as_ref().is_some_and(|w| w.visible);
+                }
+                if let Some(status) = batch.ended {
+                    self.window_ended(id, status.success());
+                    dirty = true;
+                }
+            }
 
             loop {
+                let look = self.state.look_of_window();
                 let patient = busy_since.is_none_or(|t| t.elapsed() < PATIENCE);
                 let Some(effects) = self.state.step(patient) else {
                     break;
                 };
                 self.execute(effects);
                 busy_since = self.state.is_busy().then(Instant::now);
-                dirty = true;
+                // What is typed to Claude Code is drawn when it writes it.
+                dirty |= look.is_none() || look != self.state.look_of_window();
                 if let Some(quit) = self.quit {
                     return Ok(quit);
                 }
@@ -655,12 +717,22 @@ impl App {
             Order::Reply { call, reply } => {
                 self.with_server(|server| server.reply(&call, reply));
             }
-            Order::Type(_) | Order::Resize(_) => {}
+            Order::Type(bytes) => {
+                if let Some((_, pty)) = &self.window {
+                    pty.send(bytes);
+                }
+            }
+            Order::Resize(size) => {
+                if let Some((_, pty)) = &self.window {
+                    pty.resize(size);
+                }
+            }
             Order::Start(start) => self.start_claude(start),
             Order::Move(one, start) => self.move_into(one, start),
             Order::Stop => {
                 let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
                 let desk = self.desk.clone();
+                self.close_window();
                 self.mailbox.spawn("claude", move |mailbox| {
                     let text = if desk.close(turn) {
                         "claude-off"
@@ -715,7 +787,6 @@ impl App {
             Ok(Ok(())) => self.quit = Some(Quit::Moved),
             Ok(Err(why)) => {
                 self.notice(Severity::Error, why);
-                self.stays = true;
                 self.start_claude(start);
             }
             Err(e) => {
@@ -725,25 +796,55 @@ impl App {
         }
     }
 
-    fn start_claude(&self, start: Start) {
+    /// The window that somebody has opened, unless `:claude off` came first.
+    fn take_window(&mut self, id: u64) -> bool {
+        let Some((turn, of, pty)) = self.desk.begun().take() else {
+            return false;
+        };
+        let is_wanted = turn == self.turn.load(Ordering::Relaxed) && of == id;
+        if is_wanted && self.window.is_none() {
+            self.window = Some((id, pty));
+        } else {
+            self.endings.push(pty.close());
+        }
+        is_wanted
+    }
+
+    fn close_window(&mut self) {
+        if let Some((_, pty)) = self.window.take() {
+            self.endings.push(pty.close());
+        }
+    }
+
+    /// Claude Code has ended on its own: nobody else is to connect.
+    fn window_ended(&mut self, id: u64, well: bool) {
+        self.close_window();
+        let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
+        let desk = self.desk.clone();
+        self.mailbox.spawn("claude", move |_| {
+            desk.close(turn);
+        });
+        let news = News::Ended { id, well };
+        let effects = self.state.message(Message::Claude(news));
+        self.execute(effects);
+    }
+
+    fn start_claude(&mut self, start: Start) {
         let base = self.config.paths.claude_dir();
-        let stays = self.stays;
+        self.windows += 1;
+        let id = self.windows;
+        let size = self.state.room_for_window();
+        let true_color = self.screen.depth == Depth::True;
         let scene = Scene::from_env(&self.state.config);
         let dir = self.state.pane().dir().to_path_buf();
         let (desk, turn) = (self.desk.clone(), self.turn.clone());
         let ours = turn.load(Ordering::Relaxed);
-        self.mailbox.spawn("claude", move |mailbox| {
+        let started = self.mailbox.try_spawn("claude", move |mailbox| {
             let say = |opened| mailbox.send(Message::Claude(News::Opened(opened)));
             // Looked for first: without it there is nothing to listen for.
             let claude = launch::find_program("claude", &open::search_path());
             if claude.is_none() && start != Start::Listen {
                 return say(Err("claude-missing".into()));
-            }
-            if start != Start::Listen
-                && !stays
-                && let Some(one) = scene.to_start(&open::search_path())
-            {
-                return say(Ok(Opened::Outside(one, start)));
             }
             let socket = match desk.open(ours, &turn, || listen(dir, mailbox)) {
                 Some(Ok(socket)) => socket,
@@ -754,6 +855,30 @@ impl App {
             let Some(claude) = claude.filter(|_| start != Start::Listen) else {
                 return say(Ok(Opened::Listening));
             };
+            if scene.open.is_none() {
+                let model = scene.model.as_deref();
+                let command = launch::for_window(&base, model, &claude, &socket, start, true_color);
+                let command = match command {
+                    Ok(command) => command,
+                    Err(why) => return say(Err(why)),
+                };
+                // Held until it is there: whoever ends the turn either finds it
+                // or comes first.
+                let mut begun = desk.begun();
+                if turn.load(Ordering::Relaxed) != ours {
+                    return;
+                }
+                let wake = mailbox.clone();
+                match Pty::start(command, size, move || wake.nudge()) {
+                    Ok(pty) => *begun = Some((ours, id, pty)),
+                    Err(e) => {
+                        let text = Text::new("claude-not-started");
+                        return say(Err(text.with("why", explain(&e))));
+                    }
+                }
+                drop(begun);
+                return say(Ok(Opened::Here(id)));
+            }
             let mut launcher = match launch::prepare(&base, &scene, &claude, &socket, start) {
                 Ok(Ok(launcher)) => launcher,
                 Ok(Err(script)) => return say(Ok(Opened::Script(script))),
@@ -778,6 +903,9 @@ impl App {
                 say(failed(ending(status)));
             }
         });
+        if !started {
+            self.state.not_opening();
+        }
     }
 
     fn notice(&mut self, severity: Severity, text: impl Into<Text>) {

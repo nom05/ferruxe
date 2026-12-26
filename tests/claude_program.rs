@@ -16,32 +16,21 @@ use common::session::Session;
 use rustix::process::Signal;
 use serde_json::{Value, json};
 
-/// Leaves its name, its directory and its arguments, one per line, and then
-/// runs what comes after `--` or `-h`, as the real ones do.
+/// Leaves its name, its directory and its arguments, one per line, and its
+/// environment. Then it does what the test wants, or what it is told to run.
 const FAKE: &str = r#"#!/bin/sh
 { echo "== ${0##*/}"; pwd; for word in "$@"; do printf '%s\n' "$word"; done; } >> "$HOME/calls"
 case "${0##*/}" in
-    zellij) while [ "$1" != -- ]; do shift; done; shift; exec "$@" ;;
-    tmux)
-        [ ! -e "$HOME/roto" ] || exit 7
-        if [ "$1" = -L ]; then
-            # Without what comes after the last `;`.
-            shift 5; n=$(($# - 4)); i=0
-            for word in "$@"; do
-                i=$((i + 1)); [ $i -le $n ] || break
-                [ $i -gt 1 ] || set --
-                set -- "$@" "$word"
-            done
-            export TMUX=x,1,0
-        else
-            shift 2
-        fi
-        exec "$@" ;;
-    screen) [ "$2" != screen ] || { shift 4; exec "$@"; } ;;
-    foot) while [ "$1" != -e ]; do shift; done; shift; exec "$@" ;;
+    claude)
+        PATH=/usr/bin:/bin
+        env > "$HOME/env"
+        [ ! -e "$HOME/guion" ] || . "$HOME/guion" ;;
     mio) exec "$@" ;;
 esac
 "#;
+
+/// Where the socket is. Nothing may trip over such a name.
+const RUN: &str = "a 'run' \"d\\ $x";
 
 struct Program {
     s: Session,
@@ -50,16 +39,17 @@ struct Program {
 impl Program {
     /// `programs` are those installed, besides the shell and its tools.
     fn new(programs: &[&str], env: &[(&str, &str)], config: &str) -> Self {
+        let run = format!("@/{RUN}");
         let mut all = vec![
             // Nothing else: this machine may have the real ones.
             ("PATH", "@/un sitio"),
-            ("XDG_RUNTIME_DIR", "@/run"),
+            ("XDG_RUNTIME_DIR", &run),
         ];
         all.extend(env);
         let exe = Path::new(env!("CARGO_BIN_EXE_ferruxe"));
         let s = Session::with(exe, &["--config", "../conf/config.toml"], &all, |dir| {
             let home = dir.parent().unwrap();
-            for made in ["un sitio", "run", "conf"] {
+            for made in ["un sitio", RUN, "conf"] {
                 fs::create_dir(home.join(made)).unwrap();
             }
             for name in programs {
@@ -82,7 +72,7 @@ impl Program {
     }
 
     fn sockets(&self) -> Vec<PathBuf> {
-        let entries = fs::read_dir(self.s.home.join("run/ferruxe"));
+        let entries = fs::read_dir(self.s.home.join(RUN).join("ferruxe"));
         entries
             .into_iter()
             .flatten()
@@ -124,11 +114,11 @@ fn k01_without_asking_for_it_there_is_nothing() {
     let mut p = Program::new(&["claude", "zellij"], &[("ZELLIJ", "0")], "");
     p.s.keys("j:marks\rma");
     p.says(":claude off\r", "Claude no estaba conectado");
-    assert!(!p.s.home.join("run/ferruxe").exists());
+    assert!(!p.s.home.join(RUN).join("ferruxe").exists());
     assert!(!p.claude_dir().exists() && p.calls().is_empty());
     p.s.keys("ZZ");
     assert!(p.s.end().success());
-    assert!(!p.s.home.join("run/ferruxe").exists());
+    assert!(!p.s.home.join(RUN).join("ferruxe").exists());
     assert!(!p.s.state().contains("claude = true"), "{}", p.s.state());
 }
 
@@ -182,44 +172,22 @@ fn k02_the_socket_goes_with_the_program() {
 #[test]
 fn k17_claude_code_gets_its_options_wherever_it_opens() {
     let open = "[claude]\nopen = \"mio %s\"\n";
-    let all: &[(&str, &str)] = &[
-        ("ZELLIJ", "0"),
-        ("TMUX", "x,1,0"),
-        ("TERMINAL", "foot -a b"),
-    ];
-    let programs = ["claude", "zellij", "tmux", "foot", "mio"];
     let haiku = "[claude]\nmodel = \"haiku\"\n";
-    for (config, env, name, first, model_wanted) in [
-        (
-            "",
-            all,
-            "zellij",
-            "run --direction right --close-on-exit --name Claude --",
-            None,
-        ),
-        (haiku, &all[1..], "tmux", "split-window -h", Some("haiku")),
-        ("", &all[2..], "foot", "-a b -e", None),
-        (open, all, "mio", "", None),
-    ] {
-        // Out of all of them, it would move into one if it could.
-        let alone = ["claude", "foot"];
-        let there = if name == "foot" {
-            &alone[..]
-        } else {
-            &programs
-        };
-        let mut p = Program::new(there, env, config);
+    for (config, model_wanted) in [("", None), (haiku, Some("haiku")), (open, None)] {
+        // Being inside of one of these makes no difference.
+        let env = [("ZELLIJ", "0"), ("TMUX", "x,1,0"), ("TERMINAL", "mio")];
+        let mut p = Program::new(&["claude", "mio", "zellij", "tmux"], &env, config);
         p.says(":claude curso\r", "Anthropic");
-        p.says("s", "abriendo Claude Code");
+        p.s.keys("s");
         let words = p.words();
         let calls = p.calls();
-        let opener: Vec<&str> = calls
-            .lines()
-            .skip(2)
-            .take_while(|w| *w != "/bin/sh")
-            .collect();
-        assert!(calls.starts_with(&format!("== {name}\n")), "{calls}");
-        assert_eq!(opener.join(" "), first, "{calls}");
+        let first = if config == open {
+            "== mio\n"
+        } else {
+            "== claude\n"
+        };
+        assert!(calls.starts_with(first), "{calls}");
+        assert!(!calls.contains("zellij") && !calls.contains("tmux"));
 
         let base = p.claude_dir();
         let work = base.join("work");
@@ -239,7 +207,10 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
         let server = &servers["mcpServers"]["ferruxe"];
         assert_eq!(server["command"], env!("CARGO_BIN_EXE_ferruxe"));
-        let socket = p.sockets().remove(0);
+        let socket =
+            p.s.home
+                .join(RUN)
+                .join(format!("ferruxe/{}.sock", p.s.pid()));
         assert_eq!(server["args"], json!(["mcp", "--socket", socket]));
         assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
         let plugin = Path::new(after("--plugin-dir"));
@@ -250,70 +221,6 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         }
         assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
     }
-}
-
-#[test]
-fn k17_screen_gets_a_short_command() {
-    let inside = [("STY", "1.x"), ("TMUX", "x,1,0"), ("ZELLIJ", "0")];
-    let config = "[claude]\nmultiplexer = \"screen\"\n";
-    let programs = ["claude", "screen", "tmux", "zellij"];
-    for (env, config) in [(&inside[..1], ""), (&inside[..], config)] {
-        let mut p = Program::new(&programs, env, config);
-        p.says(":claude curso\r", "Anthropic");
-        p.says("s", "abriendo Claude Code");
-        let words = p.words();
-        assert_eq!(words[0], p.claude_dir().join("work").to_str().unwrap());
-        assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
-        let calls = p.calls();
-        let steps: Vec<Vec<&str>> = calls
-            .split("== screen\n")
-            .skip(1)
-            .map(|step| {
-                step.lines()
-                    .skip(1)
-                    .take_while(|l| !l.starts_with("=="))
-                    .collect()
-            })
-            .collect();
-        let script = p.claude_dir().join(format!("open-{}.sh", p.s.pid()));
-        let script = script.to_str().unwrap();
-        assert_eq!(steps[0], ["-X", "split", "-v"]);
-        assert_eq!(steps[1], ["-X", "focus", "right"]);
-        assert_eq!(
-            steps[2],
-            ["-X", "screen", "-t", "Claude", "/bin/sh", script]
-        );
-        assert!(!calls.contains("== tmux") && !calls.contains("== zellij"));
-        p.says(":claude off\r", "Claude desconectado");
-        assert!(!Path::new(script).exists());
-    }
-}
-
-#[test]
-fn k17_with_nowhere_to_open_it_the_command_is_shown() {
-    let mut p = Program::new(&["claude"], &[], "");
-    p.says(":claude\r", "Anthropic");
-    p.says("s", "En otra terminal");
-    p.s.shows("open-");
-    assert_eq!(p.sockets().len(), 1);
-    assert!(p.calls().is_empty());
-    let script = p.claude_dir().join(format!("open-{}.sh", p.s.pid()));
-    let run = std::process::Command::new("sh")
-        .arg(&script)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", &p.s.home)
-        .stdin(std::process::Stdio::null())
-        .status();
-    assert!(run.unwrap().success());
-    let words = p.words();
-    assert_eq!(words[0], p.claude_dir().join("work").to_str().unwrap());
-    assert_eq!(
-        words.last().unwrap(),
-        p.claude_dir().join("plugin").to_str().unwrap()
-    );
-    p.says("q:claude off\r", "Claude desconectado");
-    assert!(!script.exists());
 }
 
 #[test]
@@ -338,6 +245,7 @@ fn k17_what_cannot_be_opened_is_explained() {
 #[test]
 fn k18_the_first_time_it_asks() {
     let mut p = Program::new(&["claude", "zellij"], &[("ZELLIJ", "0")], "");
+    fs::write(p.s.home.join("guion"), "read -r _").unwrap();
     for _ in 0..2 {
         p.says(":claude\r", "Anthropic");
         p.s.keys("n");
@@ -346,87 +254,167 @@ fn k18_the_first_time_it_asks() {
         assert!(!p.s.state().contains("claude = true"));
     }
     p.says(":claude\r", "Anthropic");
-    p.says("s", "abriendo Claude Code");
+    p.s.keys("s");
     p.words();
     p.s.wait_for("the answer", |s| s.state().contains("claude = true"));
     // Not again.
-    p.says(":claude off\r", "Claude desconectado");
+    p.says("\x17h:claude off\r", "Claude desconectado");
     p.says(":claude on\r", "Claude puede conectarse");
 }
 
-/// Out of any multiplexer, ferruxe goes on in one with all that it had.
+// --- Section 16: the window ------------------------------------------------
+
+/// Fixed at the right, where the files can be seen.
+const PANEL: &str = "[claude]\nwindow = \"panel\"\n";
+
+impl Program {
+    /// With a Claude Code that does what `script` says, already open.
+    fn doing(script: &str, env: &[(&str, &str)]) -> Self {
+        let mut p = Self::new(&["claude"], env, PANEL);
+        fs::write(p.s.home.join("guion"), script).unwrap();
+        p.says(":claude\r", "Anthropic");
+        p.s.keys("s");
+        p
+    }
+
+    fn file(&self, name: &str) -> String {
+        fs::read_to_string(self.s.home.join(name)).unwrap_or_default()
+    }
+
+    fn leaves(&self, name: &str) -> String {
+        self.s.wait_for(name, |_| self.file(name).ends_with('\n'));
+        self.file(name)
+    }
+}
+
 #[test]
-fn k23_claude_brings_a_multiplexer_if_there_is_none() {
-    let mut p = Program::new(&["claude", "tmux"], &[("TERMINAL", "foot")], "");
-    p.s.keys(":mkdir dentro\r");
-    p.s.wait_for("the directory", |s| s.home.join("d/dentro").exists());
-    p.s.shows("dentro");
-    p.says("ggl:pwd\r", "ntro");
-    p.says(":claude curso\r", "Anthropic");
-    // There is something to undo.
-    p.says("s", "cambia de panel");
-    let words = p.words();
-    assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
-    let calls = p.calls();
-    let started: Vec<&str> = calls.lines().skip(2).take(6).collect();
-    let name = format!("ferruxe-{}", p.s.pid());
-    let exe = env!("CARGO_BIN_EXE_ferruxe");
-    assert_eq!(started, ["-L", &name, "new-session", "-n", "ferruxe", exe]);
-    // The configuration of the command line, wherever it is started from.
-    let config = p.s.home.join("conf/config.toml");
-    assert!(calls.contains(&format!("--config\n{}\n", config.display())));
-    assert!(calls.contains("split-window\n-h\n"), "{calls}");
-    // The same place, and what it left has been taken.
-    // Only the letters that change are drawn.
-    p.says(":pwd\r", "ntro");
-    p.s.keys("hu");
-    p.s.wait_for("undoing", |s| !s.home.join("d/dentro").exists());
-    let left = fs::read_dir(p.claude_dir()).unwrap();
-    let left: Vec<_> = left.map(|e| e.unwrap().file_name()).collect();
-    assert!(
-        left.iter()
-            .all(|n| !n.to_string_lossy().starts_with("moving")),
-        "{left:?}"
-    );
+fn k17_the_environment_is_that_of_the_window() {
+    let outside = [
+        ("TMUX", "x,1,0"),
+        ("TMUX_PANE", "%1"),
+        ("STY", "1.x"),
+        ("ZELLIJ", "0"),
+        ("ZELLIJ_SESSION_NAME", "x"),
+        ("TERM_PROGRAM", "WezTerm"),
+        ("TERM_PROGRAM_VERSION", "1"),
+        ("KITTY_WINDOW_ID", "1"),
+        ("LO_DEMAS", "sigue"),
+    ];
+    for color in ["truecolor", "no"] {
+        let mut env = outside.to_vec();
+        env.push(("COLORTERM", color));
+        let p = Program::doing(
+            "stty size > \"$HOME/size\"; sleep 0.2; stty size > \"$HOME/ya\"",
+            &env,
+        );
+        p.leaves("ya");
+        let env = p.file("env");
+        let has = |line: &str| env.lines().any(|l| l == line);
+        for line in [
+            "TERM=xterm-256color",
+            "CLAUDE_CODE_NO_FLICKER=1",
+            "CLAUDE_CODE_DISABLE_MOUSE=1",
+            "LO_DEMAS=sigue",
+        ] {
+            assert!(has(line), "{line}: {env}");
+        }
+        assert!(has(&format!(
+            "PWD={}",
+            p.claude_dir().join("work").display()
+        )));
+        assert_eq!(has("COLORTERM=truecolor"), color == "truecolor", "{env}");
+        for (name, _) in &outside[..8] {
+            assert!(!env.contains(&format!("{name}=")), "{name}: {env}");
+        }
+        // Its first size is already the good one.
+        assert_eq!(p.file("size"), "11 34\n");
+        assert_eq!(p.file("ya"), "11 34\n");
+    }
+}
+
+#[test]
+fn k37_it_goes_when_it_ends_well() {
+    let mut p = Program::doing("echo DENTRO; read -r x; echo \"$x\" > \"$HOME/dicho\"", &[]);
+    p.s.shows("DENTRO");
     assert_eq!(p.sockets().len(), 1);
+    p.says("hola\r", " NORMAL ");
+    assert_eq!(p.file("dicho"), "hola\n");
+    p.s.wait_for("the end of the server", |_| p.sockets().is_empty());
+    p.says(":pwd\r", "/d");
+    // It can be opened again.
+    p.says(":claude\r", "DENTRO");
+    p.says("\r", " NORMAL ");
     p.s.keys("ZZ");
     assert!(p.s.end().success());
-    assert!(p.sockets().is_empty());
-    assert!(p.s.state().contains("/d\""), "{}", p.s.state());
 }
 
 #[test]
-fn k23_if_the_multiplexer_fails_nothing_is_lost() {
-    let mut p = Program::new(&["claude", "tmux"], &[], "");
-    fs::write(p.s.home.join("roto"), "").unwrap();
-    let file = p.s.home.join("d/primero");
-    p.s.keys("dd");
-    p.s.wait_for("the trash", |_| !file.exists());
-    p.says(":claude\r", "Anthropic");
-    p.says("s", "tmux no ha podido abrirse");
-    // The next best thing.
-    p.s.shows("En otra terminal");
-    p.s.keys("qu");
-    p.s.wait_for("the file", |_| file.exists());
-    let calls = p.calls();
-    assert_eq!(calls.matches("== tmux").count(), 1, "{calls}");
-    // It does not insist.
-    p.says(":claude\r", "En otra terminal");
-    assert_eq!(p.calls(), calls);
+fn k37_an_error_can_be_read() {
+    let mut p = Program::doing("echo ADIOS; exit 3", &[]);
+    p.s.shows("ADIOS");
+    p.s.shows("(terminado)");
+    p.s.wait_for("the end of the server", |_| p.sockets().is_empty());
+    // This `Z` only closes it: with another before, `:` would not be one.
+    p.says("Z", " NORMAL ");
+    p.says(":pwd\r", "/d");
+    p.s.keys("ZZ");
+    assert!(p.s.end().success());
 }
 
-/// Whoever is choosing a file for another program, or has said where, stays.
+fn is_alive(pid: &str) -> bool {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let state = stat.rsplit_once(") ").map(|(_, rest)| rest.to_string());
+    state.is_some_and(|s| !s.starts_with('Z'))
+}
+
 #[test]
-fn k23_some_do_not_move() {
-    let config = "[claude]\nopen = \"mio %s\"\n";
-    let mut p = Program::new(&["claude", "tmux", "mio"], &[], config);
-    p.says(":claude\r", "Anthropic");
-    p.says("s", "abriendo Claude Code");
-    p.words();
-    assert!(!p.calls().contains("== tmux"));
-    // Only listening needs no side.
-    let mut p = Program::new(&["claude", "tmux"], &[], "");
-    p.says(":claude on\r", "Anthropic");
-    p.says("s", "Claude puede conectarse");
-    assert!(p.calls().is_empty());
+fn k38_nobody_is_left() {
+    let check = |deaf: bool, how: &str| {
+        let trap = if deaf { "trap '' HUP" } else { "" };
+        let script =
+            format!("{trap}\nsleep 60 &\necho $$ $! > \"$HOME/pids\"\nwhile :; do sleep 0.1; done");
+        let mut p = Program::doing(&script, &[]);
+        let pids = p.leaves("pids");
+        let pids: Vec<&str> = pids.split_whitespace().collect();
+        assert!(pids.iter().all(|pid| is_alive(pid)));
+        let begun = std::time::Instant::now();
+        match how {
+            "off" => p.says("\x17h:claude off\r", "Claude desconectado"),
+            // It has just been closed, and ferruxe does not leave it behind.
+            "both" => p.s.keys("\x17h:claude off\rZQ"),
+            "quit" => p.s.keys("\x17hZQ"),
+            _ => p.s.signal(Signal::TERM),
+        }
+        if how != "off" {
+            p.s.end();
+        }
+        while pids.iter().any(|pid| is_alive(pid)) {
+            assert!(begun.elapsed() < Duration::from_secs(3), "{deaf} {how}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    std::thread::scope(|s| {
+        for deaf in [false, true] {
+            for how in ["off", "both", "quit", "signal"] {
+                s.spawn(move || check(deaf, how));
+            }
+        }
+    });
+}
+
+#[test]
+fn k40_it_goes_on_while_the_terminal_is_lent() {
+    let script = "echo DENTRO
+        while [ ! -e \"$HOME/ya\" ]; do sleep 0.02; done
+        head -c 1048576 /dev/zero | tr '\\0' x
+        printf '\\033[2J\\033[HULTIMA'
+        echo hecho > \"$HOME/hecho\"
+        read -r _";
+    let mut p = Program::doing(script, &[]);
+    p.s.shows("DENTRO");
+    p.says("\x17h\r", "EDITANDO");
+    fs::write(p.s.home.join("ya"), "").unwrap();
+    p.leaves("hecho");
+    assert!(!p.s.output().contains("ULTIMA"));
+    p.says("\r", "ULTIMA");
 }
