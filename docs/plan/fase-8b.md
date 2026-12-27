@@ -18,6 +18,8 @@ Un commit por paso. Primero se añade y al final se borra: así cada commit func
 7. [x] Portapapeles, imágenes, `claude_window` y la `skill`. K-36, K-42, K-43.
 8. [x] Borrar lo que sobra y comprobar que sigue lo que tiene que quedarse. K-23.
 9. [x] Catálogos, manual, `DECISIONS.md` y notas de la versión. Medir K-41 y cerrar.
+10. [x] Añadido a petición del usuario al acabar: el selector de modelo y esfuerzo y el
+    saludo. K-45, K-46.
 
 ## Cómo
 
@@ -60,6 +62,8 @@ Las pruebas llevan el criterio en el nombre. `window` es `tests/window.rs`; `pro
 | K-42 | window: `k42_…` |
 | K-43 | `tests/claude.rs`: `k43_…` |
 | K-44 | window: `k44_…` |
+| K-45 | window: `k45_…`; `config`: `k45_the_effort_is_one_of_five`, `k45_what_is_picked_outlives_other_sessions`; programa: `k17_claude_code_gets_its_options_wherever_it_opens`, `k18_…` |
+| K-46 | window: `k46_…`; programa: `k17_claude_code_gets_its_options_wherever_it_opens` |
 
 ## K-21: qué se ha probado y qué falta
 
@@ -68,6 +72,8 @@ Con Claude Code 2.1.358 de verdad, sin cuenta y con un HOME nuevo, dentro de tmu
 - [x] Se abre en el recuadro a 160×45, se lee entero y responde a las flechas.
 - [x] `Ctrl-w h`, `Alt-c` y `Ctrl-w f` hacen lo suyo, y al flotar se recoloca.
 - [x] Al salir con `ZQ` no queda ningún proceso.
+- [x] El modelo y el esfuerzo elegidos salen en su cabecera, con el saludo debajo, y su
+  `settings.json` no cambia. En un HOME nuevo, la primera vez lo tapa un aviso suyo.
 - [ ] Con tu cuenta: que solo tenga `Skill` y las ocho herramientas, el ejemplo de la
   sección 15 y las lecciones 1 y 3, con el recuadro fijo y flotante, y dentro de tmux. Con
   `scripts/sandbox.sh --release --claude`.

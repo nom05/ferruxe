@@ -458,9 +458,9 @@ Lo que la sección 15 de la especificación no dice.
   minúsculas vale también para mayúsculas.
 - **La carpeta de prácticas** se conserva, con un aviso, si tiene algo que no es de
   ferruxe.
-- **El modelo** lo decide Claude Code, y `[claude] model` lo cambia solo aquí. No se pone
-  uno de fábrica: sería cambiarle el modelo al usuario sin avisar. El nombre no se valida
-  contra una lista, que envejecería; solo que no pueda pasar por una opción.
+- **El modelo** de `[claude] model` vale solo aquí. El nombre no se valida contra una lista,
+  que envejecería; solo que no pueda pasar por una opción. Desde el final de la fase 8b, sin
+  esa clave se pregunta.
 - **Las teclas van en las respuestas** de `show_list` y `mark`, sacadas de la tabla del
   usuario. Haiku 5.5 las decía de memoria: que `dd` marca, o que `p` confirma un borrado.
   También tomaba «aquí» por la carpeta donde arranca Claude Code, y las instrucciones lo
@@ -527,6 +527,19 @@ Lo que la sección 15 de la especificación no dice.
   despertaría a `wait` en mitad de un ejercicio.
 - **Las teclas de `claude_window`** van con el nombre que sale en el marco (`Alt-c`), y no
   con la notación de Vim: son las que Claude le dice a la persona.
+- **El selector de modelo es de ferruxe** y no el `/model` de Claude Code, que se puede abrir
+  al arrancar y admite descripciones propias (`modelPicker`). Pero al aceptar con `Intro`
+  guarda el modelo en `~/.claude/settings.json` para todas las sesiones nuevas (comprobado
+  con 2.1.358), y no puede salir a la vez que empieza el cursillo.
+- **Los nombres `haiku`, `sonnet` y `opus`** son alias: Claude Code pone la última versión de
+  cada uno. Fable no sale: es para trabajos largos y según el plan se cobra aparte. Quien lo
+  quiera tiene `model = "fable"`.
+- **Para qué sirve cada modelo** sale de la descripción de Anthropic, no de haberlos medido
+  usando ferruxe.
+- **Lo elegido se guarda al momento**, como el permiso, y no al salir: dos sesiones abiertas
+  no se pisan, y gana lo último que se eligió. Se guarda también si se sale con `ZQ`.
+- **El saludo va en `companyAnnouncements`** y no en un *hook*, que saldría con «SessionStart
+  says:» delante. No va en las líneas del logo, porque Claude Code no lo permite.
 - **Código que nadie llama, a propósito.** Lo que mudaba ferruxe a zellij o tmux se queda
   para la orden `:multiplexer` de una fase posterior: `claude/wrap.rs`, `core/luggage.rs`,
   `FERRUXE_MOVED_FROM`, `Order::Move`, `Opened::Outside`, `Quit::Moved`, `Term::hand_over`,

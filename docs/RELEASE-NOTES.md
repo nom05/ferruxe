@@ -13,8 +13,9 @@ waiting for you. `:claude course` teaches you ferruxe in eight short lessons. It
 look and point: they cannot create, change, move, delete or open your files, nor read them.
 The names, sizes and dates that it looks at go to Anthropic, and ferruxe asks you before the
 first time. Nothing runs until you type the command, and it ends with ferruxe. In
-`[claude]`, `window` and `toggle` change the place and the key, `model` picks the model, and
-`open` opens it in another window instead. It needs Claude Code, that is not included.
+`[claude]`, `window` and `toggle` change the place and the key, and `open` opens it in
+another window instead. ferruxe asks which model to use and how much effort each time, only
+for that session, unless `model` and `effort` say it. It needs Claude Code, that is not included.
 
 **Lists you can work on.** `Ctrl-q` in the finder, `%u` and `:compare` now open a
 pane with files from any directories, instead of a window. Everything works there:

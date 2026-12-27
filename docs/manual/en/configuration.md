@@ -208,7 +208,8 @@ icon = "/"
 | Key of `[claude]` | Default | What it is |
 | --- | --- | --- |
 | `open` | no value | What opens [Claude Code](claude.md#where-it-opens) in another window. Without it, it opens in a window of ferruxe |
-| `model` | no value | The model it uses: `"haiku"`, `"sonnet"`, `"opus"` or any other that Claude Code understands. Without it, the one you have set there |
+| `model` | no value | The model it uses: `"haiku"`, `"sonnet"`, `"opus"` or any other that Claude Code understands. Without it, ferruxe [asks](claude.md#the-model) |
+| `effort` | no value | How hard it thinks: `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`. Without it, you choose it with the model; if there is a `model`, Claude Code decides |
 | `window` | `"auto"` | Where the window of Claude goes: `"auto"`, on the right if there is room to spare; `"panel"`, on the right if it fits; `"float"`, floating over the panes |
 | `toggle` | `"<a-c>"` | The key that shows and hides that window, from the files and from Claude. A single one, with `Ctrl` or `Alt`, or a function key. It wins over the bindings of `[keys]` |
 

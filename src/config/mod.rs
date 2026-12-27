@@ -11,6 +11,7 @@ use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use crate::claude::mind::Effort;
 use crate::claude::open::template;
 use crate::confine::Limit;
 use crate::i18n::{Lang, Text, failure};
@@ -112,6 +113,8 @@ pub struct Config {
     pub claude_open: Option<String>,
     /// Which one Claude Code uses, as its `--model` takes it.
     pub claude_model: Option<String>,
+    /// How hard it thinks, as its `--effort` takes it.
+    pub claude_effort: Option<Effort>,
     pub claude_window: Place,
     /// Shows the window of Claude and hides it, whoever has the focus.
     pub claude_toggle: input::Key,
@@ -150,6 +153,7 @@ impl Default for Config {
             confine: None,
             claude_open: None,
             claude_model: None,
+            claude_effort: None,
             claude_window: Place::Auto,
             claude_toggle: input::Key {
                 alt: true,
@@ -689,6 +693,10 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
                 }
             }
         }
+        "effort" => {
+            let choices = Effort::ALL.map(|effort| (effort.name(), Some(effort)));
+            r.choice(&mut config.claude_effort, key, value, &choices);
+        }
         "window" => {
             let choices = [
                 ("auto", Place::Auto),
@@ -705,7 +713,7 @@ fn read_claude(config: &mut Config, r: &mut Reader, key: &reader::Key, value: &r
                 }
             }
         }
-        _ => r.unknown(key, &["open", "model", "window", "toggle"]),
+        _ => r.unknown(key, &["open", "model", "effort", "window", "toggle"]),
     }
 }
 
@@ -823,6 +831,18 @@ mod tests {
             format!("{}:{line}: {why}", d.file.display())
         };
         (config, errors.iter().map(shown).collect())
+    }
+
+    #[test]
+    fn k45_the_effort_is_one_of_five() {
+        for effort in Effort::ALL {
+            let (config, errors) = read(&format!("[claude]\neffort = \"{}\"", effort.name()));
+            assert_eq!((config.claude_effort, errors.len()), (Some(effort), 0));
+        }
+        for wrong in ["\"mucho\"", "\"\"", "3"] {
+            let (config, errors) = read(&format!("[claude]\neffort = {wrong}"));
+            assert_eq!((config.claude_effort, errors.len()), (None, 1), "{wrong}");
+        }
     }
 
     #[test]

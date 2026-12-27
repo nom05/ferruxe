@@ -208,7 +208,8 @@ icon = "/"
 | Clave de `[claude]` | De fábrica | Qué es |
 | --- | --- | --- |
 | `open` | sin valor | Con qué se abre [Claude Code](claude.md#dónde-se-abre) en otra ventana. Sin ella, en un recuadro de ferruxe |
-| `model` | sin valor | El modelo que usa: `"haiku"`, `"sonnet"`, `"opus"` o cualquier otro que entienda Claude Code. Sin ella, el que tengas puesto en él |
+| `model` | sin valor | El modelo que usa: `"haiku"`, `"sonnet"`, `"opus"` o cualquier otro que entienda Claude Code. Sin ella, ferruxe [pregunta](claude.md#el-modelo) |
+| `effort` | sin valor | Cuánto piensa: `"low"`, `"medium"`, `"high"`, `"xhigh"` o `"max"`. Sin ella, se elige junto con el modelo; si hay `model`, decide Claude Code |
 | `window` | `"auto"` | Dónde va el recuadro de Claude: `"auto"`, a la derecha si hay sitio de sobra; `"panel"`, a la derecha si cabe; `"float"`, flotando encima de los paneles |
 | `toggle` | `"<a-c>"` | La tecla que enseña y esconde ese recuadro, desde los ficheros y desde Claude. Una sola, con `Ctrl` o `Alt`, o de función. Gana a los atajos de `[keys]` |
 

@@ -23,6 +23,8 @@ use std::sync::Arc;
 
 use crossterm::event::KeyEvent;
 
+use crate::claude::mind::Pick;
+use crate::claude::open::Start;
 use crate::config::state::{self, PaneState, TabState};
 use crate::config::{Config, Diagnostic, Loaded, Place, Rule, Theme, Trouble, View};
 use crate::confine::{Limit, Refused};
@@ -290,6 +292,13 @@ pub struct SortMenu {
     pub keys: &'static [SortKey],
 }
 
+/// What is asked before opening Claude Code.
+#[derive(Debug, Clone)]
+pub struct MindMenu {
+    pub start: Start,
+    pub pick: Pick,
+}
+
 #[derive(Debug, Clone)]
 pub enum Mode {
     Normal,
@@ -298,6 +307,8 @@ pub enum Mode {
         line: LineEdit,
     },
     Menu(SortMenu),
+    /// Which model Claude Code is going to use.
+    Mind(MindMenu),
     Rename(Rename),
     MakeDir {
         line: LineEdit,
@@ -519,6 +530,7 @@ impl State {
         }
         self.commands.clone_from(&saved.commands);
         self.aside.agreed = saved.claude;
+        self.aside.pick = Pick::read(&saved.claude_model, &saved.claude_effort);
         for (name, held) in &saved.registers {
             let held = held.iter().filter(|h| h.path.is_absolute());
             self.registers.insert(
@@ -561,9 +573,13 @@ impl State {
         let left = self.tabs.iter().filter(stays).count();
         let active = self.tabs[..self.tab].iter().filter(stays).count();
         let active = active.min(left.saturating_sub(1));
+        let picked =
+            |name: fn(Pick) -> &'static str| self.aside.pick.map(name).unwrap_or_default().into();
         state::State {
             active_tab: active,
             claude: self.aside.agreed,
+            claude_model: picked(|p| p.model.name()),
+            claude_effort: picked(|p| p.effort.name()),
             marks: self
                 .marks
                 .iter()
@@ -795,6 +811,7 @@ impl State {
             }
             Mode::Filter { .. } => self.filter_key(key),
             Mode::Menu(_) => self.menu_key(key),
+            Mode::Mind(_) => self.mind_key(key),
             Mode::Rename(_) => self.rename_key(key),
             Mode::MakeDir { .. } => self.make_dir_key(key),
             Mode::Confirm(_) => self.confirm_key(key),

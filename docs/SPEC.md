@@ -750,7 +750,30 @@ Ejemplo: escribes `:claude` y le pides «enséñame los vídeos de más de 1 GB 
 
 **Dónde se abre.** En un recuadro de ferruxe (sección 16) o, si está puesta `[claude] open`, donde ella diga. Es una orden de shell donde `%s` es lo que hay que ejecutar.
 
-Con `[claude] model` se elige el modelo, que pasa tal cual a `--model`; sin ella, decide Claude Code. Las otras claves de `[claude]` son `window` y `toggle` (sección 16).
+Las otras claves de `[claude]` son `model`, `effort` (justo debajo), `window` y `toggle` (sección 16).
+
+**Qué modelo.** Cada vez que se va a abrir Claude Code, también con `:claude curso` y con `[claude] open`, ferruxe pregunta antes con cuál, en una ventana suya:
+
+```
+╭ Claude para ferruxe ──────────────────────────────────╮
+│  Haiku     rápido y ligero: dudas y búsquedas simples │
+│▌ Sonnet    equilibrado: el cursillo y el día a día    │
+│  Opus      búsquedas y preguntas complicadas          │
+│  El que ya uses en Claude Code                        │
+│                                                       │
+│  Esfuerzo  ‹ medio ›                                  │
+│ j/k modelo · h/l esfuerzo · Enter                     │
+╰───────────────────────────────────────────────────────╯
+```
+
+- `j`, `k` y las flechas eligen el modelo; `h`, `l` y las flechas, el esfuerzo: bajo, medio, alto, muy alto o máximo. `g` va al primero y `G` al último. `Enter` abre; `Esc`, `q` y `Ctrl-c` lo dejan sin abrir nada.
+- Pasa la elección con `--model` y `--effort`, que valen solo para esa sesión. No se usa el selector de Claude Code (`/model`), porque al aceptar cambia el modelo de todas las sesiones nuevas del usuario.
+- «El que ya uses en Claude Code» no pasa ninguna de las dos opciones.
+- La primera vez propone Sonnet con esfuerzo medio. Después, lo último que se eligió, que se guarda en `state.toml` al momento.
+- **Lo que diga la configuración no se pregunta.** Con `[claude] model`, que pasa tal cual a `--model`, no sale la ventana. Con `[claude] effort` y sin `model`, se pregunta solo el modelo.
+- Si Claude ya está abierto, o con `:claude on`, no se pregunta.
+
+**El saludo.** Debajo de su cabecera, Claude Code muestra «Claude Code te ayudará con el uso de ferruxe» y cómo empezar el cursillo, desde él y desde ferruxe, en el idioma de ferruxe. Con `:claude curso` sale solo la primera línea. Va en `companyAnnouncements`; si Claude Code tiene avisos propios que dar, puede dejarlo fuera esa vez.
 
 **La mudanza.** Hoy no la pide nadie: es para `:multiplexer`, de una fase posterior. ferruxe cierra su ventana, abre zellij o tmux y sigue dentro. El ferruxe nuevo sigue donde estaba el otro: pestañas, cursores, historial, registros, listas, filtros, marcados y lo que se puede deshacer. Lo recibe en un fichero temporal, `$XDG_STATE_HOME/ferruxe/claude/moving-<pid>.json`, que solo puede leer el usuario y que se borra al leerlo; a Claude no le llega. Con operaciones en marcha no se muda, y lo dice. Si el multiplexor falla, el ferruxe de antes sigue como estaba y avisa. Al salir de ferruxe se cierra también el multiplexor, y al cerrar la ventana no queda nada escondido. Con `--choose-file` no se muda.
 
@@ -758,7 +781,8 @@ Con `[claude] model` se elige el modelo, que pasa tal cual a `--model`; sin ella
 
 ```
 claude --tools Skill --allowedTools 'mcp__ferruxe__*'
-       --settings '{"enableArtifact":false}' --no-chrome
+       --settings '{"enableArtifact":false,"companyAnnouncements":["<saludo>"]}'
+       --no-chrome [--model <modelo>] [--effort <esfuerzo>]
        --strict-mcp-config --mcp-config '<ferruxe mcp --socket RUTA>'
        --plugin-dir <directorio del cursillo>
 ```
@@ -887,7 +911,7 @@ Las pruebas automáticas usan un cliente propio, sin red ni cuenta de Claude. Lo
 | K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo de la sección 15 funciona y las lecciones 1 y 3 se completan, con el recuadro fijo y flotante. También dentro de tmux |
 | K-22 | Con `confine`, `go`, `find` y `practice` hacia fuera dan un error y no cambian nada, y `show_list` abre solo lo de dentro y dice cuántas ha descartado |
 | K-23 | La mudanza conserva el sitio, las listas, los filtros, los marcados y `u`. Con operaciones en marcha no se muda |
-| K-24 | `show_list` y `mark` contestan con las teclas que sirven para lo que acaban de enseñar, tal como las tiene ese usuario y según tenga papelera o no. `[claude] model` llega a Claude Code, y sin ella no se le pasa ninguno |
+| K-24 | `show_list` y `mark` contestan con las teclas que sirven para lo que acaban de enseñar, tal como las tiene ese usuario y según tenga papelera o no. `[claude] model` llega a Claude Code tal cual |
 
 K-25 a K-44 están en la sección 16.
 
@@ -1084,6 +1108,7 @@ Primero se añade y al final se borra: así cada commit funciona.
 7. Portapapeles, imágenes, `claude_window` y la `skill`.
 8. Borrar lo de «Lo que se borra» y comprobar que sigue lo de «Lo que se queda aunque nadie lo use».
 9. Los catálogos, el manual, `DECISIONS.md` y las notas de la versión. Medir K-41.
+10. El selector de modelo y esfuerzo y el saludo (sección 15).
 
 ### Fuera de esta fase
 
@@ -1119,3 +1144,5 @@ Las pruebas usan un programa de mentira que escribe secuencias conocidas y apunt
 | K-42 | Con una imagen en la vista previa y el recuadro flotante a la vista, no se envía ninguna imagen a la terminal. Al esconderlo, vuelve |
 | K-43 | `state` da el sitio y las teclas del usuario, también con `toggle` cambiada, y nada de lo escrito en el recuadro |
 | K-44 | Desde 40×10 celdas, con el foco en Claude se lee en el marco cómo salir, también con un aviso en la última línea. Escondido, se lee arriba cómo enseñarlo, también con muchas pestañas. Con `toggle` cambiada sale la nueva, en los cuatro idiomas |
+| K-45 | Cada vez que se abre Claude Code se pregunta el modelo y el esfuerzo, y llegan como `--model` y `--effort`; con «el que ya uses», ninguno de los dos. Lo elegido se propone la próxima vez, también en otra sesión. Con `[claude] model` no se pregunta, y con `effort` no se pregunta el esfuerzo. Salir de la ventana no abre nada. Se lee desde 40×10 en los cuatro idiomas |
+| K-46 | Claude Code recibe el saludo en el idioma de ferruxe, con las dos formas de empezar el cursillo, y sin ellas si se ha abierto con `:claude curso` |

@@ -173,12 +173,18 @@ fn k02_the_socket_goes_with_the_program() {
 fn k17_claude_code_gets_its_options_wherever_it_opens() {
     let open = "[claude]\nopen = \"mio %s\"\n";
     let haiku = "[claude]\nmodel = \"haiku\"\n";
-    for (config, model_wanted) in [("", None), (haiku, Some("haiku")), (open, None)] {
+    // Without a model in the configuration, ferruxe asks.
+    for (config, keys, mind) in [
+        ("", "s\r", [Some("sonnet"), Some("medium")]),
+        ("", "sG\r", [None, None]),
+        (haiku, "s", [Some("haiku"), None]),
+        (open, "sjl\r", [Some("opus"), Some("high")]),
+    ] {
         // Being inside of one of these makes no difference.
         let env = [("ZELLIJ", "0"), ("TMUX", "x,1,0"), ("TERMINAL", "mio")];
         let mut p = Program::new(&["claude", "mio", "zellij", "tmux"], &env, config);
         p.says(":claude curso\r", "Anthropic");
-        p.s.keys("s");
+        p.s.keys(keys);
         let words = p.words();
         let calls = p.calls();
         let first = if config == open {
@@ -198,11 +204,16 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
             &words[at.unwrap_or_else(|| panic!("{option}: {words:?}")) + 1]
         };
         assert_eq!(after("--tools"), "Skill");
-        // Whichever Claude Code has, unless the configuration says.
-        let model = words.iter().position(|w| w == "--model");
-        assert_eq!(model.map(|at| words[at + 1].as_str()), model_wanted);
+        let given = ["--model", "--effort"].map(|option| {
+            let at = words.iter().position(|w| w == option);
+            at.map(|at| words[at + 1].as_str())
+        });
+        assert_eq!(given, mind, "{config} {keys}");
         assert_eq!(after("--allowedTools"), "mcp__ferruxe__*");
-        assert_eq!(after("--settings"), r#"{"enableArtifact":false}"#);
+        let settings: Value = serde_json::from_str(after("--settings")).unwrap();
+        let welcome = "Claude Code te ayudará con el uso de ferruxe";
+        let wanted = json!({ "enableArtifact": false, "companyAnnouncements": [welcome] });
+        assert_eq!(settings, wanted);
         assert!(words.iter().any(|w| w == "--strict-mcp-config"));
         let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
         let server = &servers["mcpServers"]["ferruxe"];
@@ -228,7 +239,7 @@ fn k17_what_cannot_be_opened_is_explained() {
     // It is not installed.
     let mut p = Program::new(&["zellij"], &[("ZELLIJ", "0")], "");
     p.says(":claude\r", "Anthropic");
-    p.says("s", "instala Claude Code");
+    p.says("s\r", "instala Claude Code");
     assert!(p.sockets().is_empty() && p.calls().is_empty());
     // There is nowhere to listen.
     let mut p = Program::new(&["claude"], &[("XDG_RUNTIME_DIR", "")], "");
@@ -238,7 +249,7 @@ fn k17_what_cannot_be_opened_is_explained() {
     let config = "[claude]\nopen = \"exit 3; %s\"\n";
     let mut p = Program::new(&["claude"], &[], config);
     p.says(":claude\r", "Anthropic");
-    p.says("s", "no se pudo abrir");
+    p.says("s\r", "no se pudo abrir");
     assert_eq!(p.sockets().len(), 1, "it can still be connected by hand");
 }
 
@@ -255,9 +266,14 @@ fn k18_the_first_time_it_asks() {
         assert!(!p.s.state().contains("claude = true"));
     }
     p.says(":claude\r", "Anthropic");
-    p.s.keys("s");
+    p.s.keys("s\r");
     p.words();
     p.s.wait_for("the answer", |s| s.state().contains("claude = true"));
+    // What was picked is there at once too, and none of the two is lost.
+    p.s.wait_for("the model", |s| {
+        s.state().contains("claude_model = \"sonnet\"")
+    });
+    assert!(p.s.state().contains("claude = true"));
     // Not again.
     p.says("\x17h:claude off\r", "Claude desconectado");
     p.says(":claude on\r", "Claude puede conectarse");
@@ -274,7 +290,7 @@ impl Program {
         let mut p = Self::new(&["claude"], env, PANEL);
         fs::write(p.s.home.join("guion"), script).unwrap();
         p.says(":claude\r", "Anthropic");
-        p.s.keys("s");
+        p.s.keys("s\r");
         p
     }
 
@@ -343,7 +359,7 @@ fn k17_closing_and_opening_at_once() {
         fs::remove_file(p.s.home.join("pids")).unwrap();
         // None of the first ones takes the last one away.
         p.says(
-            ":claude\r:claude off\r:claude\r:claude off\r:claude\r",
+            ":claude\r\r:claude off\r:claude\r\r:claude off\r:claude\r\r",
             "DENTRO",
         );
         std::thread::sleep(Duration::from_millis(300));
@@ -364,7 +380,7 @@ fn k37_it_goes_when_it_ends_well() {
     p.s.wait_for("the end of the server", |_| p.sockets().is_empty());
     p.says(":pwd\r", "/d");
     // It can be opened again.
-    p.says(":claude\r", "DENTRO");
+    p.says(":claude\r\r", "DENTRO");
     p.says("\r", " NORMAL ");
     p.s.keys("ZZ");
     assert!(p.s.end().success());

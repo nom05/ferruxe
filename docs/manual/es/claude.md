@@ -88,7 +88,8 @@ carpeta.
 ## El cursillo
 
 `:claude curso` te enseña ferruxe en ocho lecciones cortas: Claude explica, tú pulsas las
-teclas y él mira si ha salido bien. Pregunta qué manejas y se salta lo que ya sepas.
+teclas y él mira si ha salido bien. Pregunta qué manejas y se salta lo que ya sepas. Con
+Claude ya abierto, escríbele `/ferruxe:cursillo`: él mismo te lo recuerda al empezar.
 
 Se practica en una carpeta nueva, en `~/.local/state/ferruxe/claude/`, que ferruxe borra
 al salir. Si has guardado en ella algo tuyo, la deja y te lo dice.
@@ -116,11 +117,26 @@ open = "foot %s"
 
 ### El modelo
 
-Se usa el que tengas en Claude Code. Para que aquí sea otro, sin cambiar el tuyo:
+Antes de abrir Claude Code, ferruxe te pregunta con qué modelo y con cuánto esfuerzo:
+
+| Modelo | Para qué |
+| --- | --- |
+| Haiku | Rápido y ligero: dudas y búsquedas simples |
+| Sonnet | Equilibrado: el cursillo y el día a día |
+| Opus | Búsquedas y preguntas complicadas |
+| El que ya uses | El modelo y el esfuerzo que tengas puestos en Claude Code |
+
+`j` y `k` eligen el modelo, `h` y `l` el esfuerzo, `<cr>` abre y `<esc>` lo deja. Con más
+esfuerzo piensa más, tarda más y gasta más. ferruxe recuerda lo último que elegiste, así que
+casi siempre basta con `<cr>`. Vale solo para ese Claude Code: no cambia el que uses en otros
+sitios.
+
+Para que no pregunte, ponlo en la configuración. Ahí vale cualquier modelo de Claude Code:
 
 ```toml
 [claude]
 model = "sonnet"
+effort = "medium"
 ```
 
 ## Qué puede hacer ese Claude Code

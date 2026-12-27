@@ -9,7 +9,8 @@ use std::time::Duration;
 
 use common::{Harness, write};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ferruxe::claude::open::Opened;
+use ferruxe::claude::mind::{Effort, Model};
+use ferruxe::claude::open::{Opened, Start};
 use ferruxe::claude::{News, Order};
 use ferruxe::config::{Images, Place, View, parse};
 use ferruxe::core::layout::{self, Input, Layout, Rect};
@@ -71,7 +72,7 @@ fn open(h: &mut Harness) {
 
 /// The user goes on with the files while it opens.
 fn open_apart(h: &mut Harness) {
-    h.keys(":claude<cr>s<esc>");
+    h.keys(":claude<cr>s<cr><esc>");
     open(h);
 }
 
@@ -828,6 +829,197 @@ fn k32_the_arrows_are_those_that_the_program_wants() {
     assert_eq!(typed(&mut h), "\x1b[2~");
 }
 
+// --- Which model ------------------------------------------------------------
+
+/// The model and the effort that Claude Code would be opened with.
+fn mind(h: &Harness) -> (Option<String>, Option<&'static str>) {
+    let wanted = h.state.wanted(Start::Open);
+    (wanted.model, wanted.effort.map(Effort::name))
+}
+
+fn is_asked(h: &Harness) -> bool {
+    matches!(h.state.mode, Mode::Mind(_))
+}
+
+/// What is left to remember since the last time.
+fn remembered(h: &mut Harness) -> Vec<(&'static str, &'static str)> {
+    let mut picks = Vec::new();
+    h.others.retain(|effect| match effect {
+        Effect::Claude(Order::Remember(pick)) => {
+            picks.push((pick.model.name(), pick.effort.name()));
+            false
+        }
+        _ => true,
+    });
+    picks
+}
+
+#[test]
+fn k45_it_asks_which_model_before_opening() {
+    let mut h = files((160, 45), "");
+    h.keys(":claude<cr>s");
+    assert!(is_asked(&h) && starts(&mut h) == 0);
+    h.keys("<cr>");
+    assert!(!is_asked(&h) && starts(&mut h) == 1);
+    assert_eq!(mind(&h), (Some("sonnet".into()), Some("medium")));
+    assert_eq!(remembered(&mut h), [("sonnet", "medium")]);
+
+    // Each time that it is opened, from what was picked last.
+    for (keys, model, effort) in [
+        ("jl<cr>", "opus", "high"),
+        ("gg<left><left><left><cr>", "haiku", "low"),
+        ("<down><cr>", "sonnet", "low"),
+        ("Gkllllll<cr>", "opus", "max"),
+        ("kkkkhh<cr>", "haiku", "high"),
+    ] {
+        news(&mut h, News::Opened(Err("claude-missing".into())));
+        h.keys(":claude<cr>");
+        assert!(is_asked(&h) && starts(&mut h) == 0, "{keys}");
+        h.keys(keys);
+        assert_eq!(starts(&mut h), 1, "{keys}");
+        assert_eq!(mind(&h), (Some(model.into()), Some(effort)), "{keys}");
+        assert_eq!(remembered(&mut h), [(model, effort)], "{keys}");
+    }
+    // The same again: there is nothing new to remember.
+    news(&mut h, News::Opened(Err("claude-missing".into())));
+    h.keys(":claude curso<cr><cr>");
+    assert_eq!((starts(&mut h), remembered(&mut h).len()), (1, 0));
+    // Open, it is only shown.
+    open(&mut h);
+    h.keys("<a-c>:claude<cr>");
+    assert!(focused(&h) && !is_asked(&h));
+}
+
+#[test]
+fn k45_leaving_it_opens_nothing() {
+    let mut h = files((160, 45), "");
+    h.keys(":claude<cr>s<cr>");
+    news(&mut h, News::Opened(Err("claude-missing".into())));
+    assert_eq!((starts(&mut h), remembered(&mut h).len()), (1, 1));
+    for keys in ["<esc>", "q", "<c-c>"] {
+        h.keys(":claude<cr>jl").keys(keys);
+        assert!(!is_asked(&h), "{keys}");
+        assert_eq!((starts(&mut h), remembered(&mut h).len()), (0, 0), "{keys}");
+        assert_eq!(mind(&h), (Some("sonnet".into()), Some("medium")), "{keys}");
+    }
+    h.keys("j");
+    assert_eq!(h.cursor(), "f02");
+}
+
+#[test]
+fn k45_the_one_that_claude_code_has() {
+    let mut h = files((160, 45), "");
+    h.keys(":claude<cr>sG");
+    let screen = h.screen();
+    assert!(
+        screen.contains("el que ya uses") && !screen.contains('‹') && !screen.contains("h/l"),
+        "{screen}"
+    );
+    // Its effort is its own too.
+    h.keys("lll<cr>");
+    assert_eq!(starts(&mut h), 1);
+    assert_eq!(mind(&h), (None, None));
+    assert_eq!(remembered(&mut h), [("own", "medium")]);
+}
+
+#[test]
+fn k45_what_the_configuration_says_is_not_asked() {
+    for (config, model, effort) in [
+        ("model = \"fable\"", "fable", None),
+        ("model = \"opus\"\neffort = \"max\"", "opus", Some("max")),
+    ] {
+        let mut h = files((160, 45), &format!("[claude]\n{config}\n"));
+        h.keys(":claude<cr>s");
+        assert!(!is_asked(&h) && starts(&mut h) == 1, "{config}");
+        assert_eq!(mind(&h), (Some(model.into()), effort), "{config}");
+    }
+    let mut h = files((160, 45), "[claude]\neffort = \"low\"\n");
+    h.keys(":claude<cr>sjll");
+    let screen = h.screen();
+    assert!(
+        screen.contains("bajo") && !screen.contains("h/l"),
+        "{screen}"
+    );
+    h.keys("<cr>");
+    assert_eq!(mind(&h), (Some("opus".into()), Some("low")));
+    // Also with that of Claude Code.
+    news(&mut h, News::Opened(Err("claude-missing".into())));
+    h.keys(":claude<cr>G<cr>");
+    assert_eq!(mind(&h), (None, Some("low")));
+    // Only listening, there is nobody to choose for.
+    let mut h = files((160, 45), "");
+    h.keys(":claude on<cr>s");
+    assert!(!is_asked(&h) && starts(&mut h) == 1);
+}
+
+#[test]
+fn k45_it_is_remembered_in_the_next_session() {
+    let mut h = files((160, 45), "");
+    h.keys(":claude<cr>sjl<cr>");
+    let saved = h.state.snapshot();
+    assert_eq!(
+        (&*saved.claude_model, &*saved.claude_effort),
+        ("opus", "high")
+    );
+    let mut h = files((160, 45), "");
+    let dir = h.home.join("d");
+    let effects = h.state.start(&[], &saved, &dir);
+    h.carry_out(effects);
+    h.keys(":claude<cr>");
+    let Mode::Mind(menu) = &h.state.mode else {
+        panic!("{}", h.screen())
+    };
+    assert_eq!(
+        (menu.pick.model, menu.pick.effort),
+        (Model::Opus, Effort::High)
+    );
+}
+
+#[test]
+fn k45_it_can_be_read_in_any_screen() {
+    for lang in Lang::ALL {
+        for size in [(40, 10), (60, 20), (160, 45)] {
+            let mut h = files(size, &format!("[ui]\nlanguage = \"{}\"\n", lang.code()));
+            h.keys(":claude<cr>y");
+            let screen = h.screen();
+            let words = |id| lang.catalog().get(id);
+            let mut shown = vec!["Haiku".to_string(), "Sonnet".into(), "Opus".into()];
+            shown.extend(
+                [
+                    "claude-pick-title",
+                    "claude-effort-medium",
+                    "claude-pick-help",
+                ]
+                .map(words),
+            );
+            if size.0 > 40 {
+                shown.extend(Model::ALL.map(|m| words(m.label())));
+            }
+            for text in shown {
+                assert!(
+                    screen.contains(&text),
+                    "{} {size:?} «{text}»\n{screen}",
+                    lang.code()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn k46_claude_code_says_what_it_is_there_for() {
+    for lang in Lang::ALL {
+        let h = files((80, 24), &format!("[ui]\nlanguage = \"{}\"\n", lang.code()));
+        let welcome = h.state.wanted(Start::Open).welcome;
+        let lines: Vec<&str> = welcome.lines().collect();
+        assert_eq!(lines.len(), 2, "{welcome}");
+        assert!(lines[0].contains("Claude Code") && lines[0].contains("ferruxe"));
+        assert!(lines[1].contains("/ferruxe:cursillo") && lines[1].contains(":claude c"));
+        // Whoever has just asked for the course knows where it is.
+        assert_eq!(h.state.wanted(Start::Course).welcome, lines[0]);
+    }
+}
+
 // --- Beginning and ending ---------------------------------------------------
 
 fn starts(h: &mut Harness) -> usize {
@@ -840,13 +1032,13 @@ fn starts(h: &mut Harness) -> usize {
 #[test]
 fn k17_opening_it_again_shows_it() {
     let mut h = files((160, 45), "");
-    h.keys(":claude<cr>s");
+    h.keys(":claude<cr>s<cr>");
     assert_eq!(starts(&mut h), 1);
     // Still on its way.
     h.keys(":claude<cr>");
     assert_eq!(starts(&mut h), 0);
     news(&mut h, News::Opened(Err("claude-missing".into())));
-    h.keys(":claude<cr>");
+    h.keys(":claude<cr><cr>");
     assert_eq!(starts(&mut h), 1);
     open(&mut h);
     assert!(focused(&h) && visible(&h));
@@ -860,11 +1052,11 @@ fn k17_opening_it_again_shows_it() {
 #[test]
 fn k17_whoever_goes_on_with_the_files_keeps_the_focus() {
     let mut h = files((160, 45), "");
-    h.keys(":claude<cr>s");
+    h.keys(":claude<cr>s<cr>");
     open(&mut h);
     assert!(focused(&h));
     news(&mut h, News::Ended { id: 1, well: true });
-    h.keys(":claude<cr>j");
+    h.keys(":claude<cr><cr>j");
     open(&mut h);
     assert!(!focused(&h) && visible(&h));
     h.keys("j");
@@ -919,7 +1111,7 @@ fn k37_ending_well_and_ending_badly() {
     open(&mut h);
     h.keys("<c-w>h");
     news(&mut h, News::Ended { id: 1, well: false });
-    h.keys(":claude on<cr>s:claude<cr>");
+    h.keys(":claude on<cr>s:claude<cr><cr>");
     assert_eq!(starts(&mut h), 2);
 }
 

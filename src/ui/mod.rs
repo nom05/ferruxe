@@ -143,6 +143,7 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     }
     match &state.mode {
         Mode::Menu(menu) => popup::sort(buffer, area, menu, cx),
+        Mode::Mind(menu) => popup::mind(buffer, area, menu.pick, cx),
         Mode::List {
             title,
             lines,
@@ -316,7 +317,7 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
         Mode::Normal => ("mode-normal", theme.mode_normal),
         Mode::Visual => ("mode-visual", theme.mode_visual),
         Mode::Filter { .. } => ("mode-filter", theme.mode_search),
-        Mode::Menu(_) | Mode::List { .. } | Mode::Programs { .. } => {
+        Mode::Menu(_) | Mode::Mind(_) | Mode::List { .. } | Mode::Programs { .. } => {
             ("mode-menu", theme.mode_search)
         }
         Mode::Command(_) => ("mode-command", theme.mode_search),

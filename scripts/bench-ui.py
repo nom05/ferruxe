@@ -193,7 +193,8 @@ class Program:
         arrived = f"{self.home}/llegadas"
         if os.path.exists(arrived):
             os.remove(arrived)
-        self.send(b":claude\r")
+        # El segundo acepta el modelo que propone.
+        self.send(b":claude\r\r")
         self.until(b"CLAUDE")
         end = time.perf_counter() + 5
         while not os.path.exists(arrived):

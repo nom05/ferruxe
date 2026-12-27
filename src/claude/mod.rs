@@ -7,6 +7,7 @@ pub mod errand;
 pub mod find;
 pub mod manual;
 pub mod mcp;
+pub mod mind;
 pub mod open;
 pub mod practice;
 pub mod pty;
@@ -113,6 +114,8 @@ pub enum Order {
     Stop,
     /// The user agrees, and is not asked again.
     Agree,
+    /// What the user has picked, for the next time.
+    Remember(mind::Pick),
 }
 
 fn kind_name(kind: Kind) -> &'static str {

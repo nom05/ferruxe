@@ -7,8 +7,11 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+
+use crate::claude::mind::Pick;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -16,6 +19,11 @@ pub struct State {
     pub active_tab: usize,
     /// The user knows what Claude sees and agrees.
     pub claude: bool,
+    /// The model and the effort that were last picked for it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub claude_model: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub claude_effort: String,
     pub marks: BTreeMap<char, Mark>,
     pub registers: BTreeMap<char, Vec<Held>>,
     pub tabs: Vec<TabState>,
@@ -136,6 +144,10 @@ pub fn load(file: &Path) -> io::Result<State> {
     }
 }
 
+/// Held from reading the file until it is written: several threads of this
+/// program change it, each one its part.
+static CHANGING: Mutex<()> = Mutex::new(());
+
 /// Writes a temporary file and renames it, so that a reader or another
 /// instance only ever sees a whole file. Marks that another instance saved
 /// are kept unless this session set the same letter.
@@ -144,10 +156,16 @@ pub fn save(file: &Path, state: &State) -> io::Result<()> {
         .parent()
         .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
     fs::create_dir_all(dir)?;
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut merged = state.clone();
     match load(file) {
         Ok(old) => {
             merged.claude |= old.claude;
+            // Written when it is picked: the last one is there already.
+            if !old.claude_model.is_empty() {
+                merged.claude_model = old.claude_model;
+                merged.claude_effort = old.claude_effort;
+            }
             if merged.commands.is_empty() {
                 merged.commands = old.commands;
             }
@@ -165,8 +183,21 @@ pub fn save(file: &Path, state: &State) -> io::Result<()> {
 /// Remembers at once that the user agrees with what Claude sees. The rest
 /// waits for the end of the session.
 pub fn agree(file: &Path) -> io::Result<()> {
+    change(file, |state| state.claude = true)
+}
+
+/// Remembers at once what was picked for Claude Code.
+pub fn remember(file: &Path, pick: Pick) -> io::Result<()> {
+    change(file, |state| {
+        state.claude_model = pick.model.name().into();
+        state.claude_effort = pick.effort.name().into();
+    })
+}
+
+fn change(file: &Path, what: impl FnOnce(&mut State)) -> io::Result<()> {
+    let _changing = CHANGING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut state = load(file)?;
-    state.claude = true;
+    what(&mut state);
     write(file, &state)
 }
 
@@ -247,5 +278,42 @@ mod tests {
         save(&file, &State::default()).unwrap();
         assert!(load(&file).is_ok());
         assert!(tmp.path().join("state.toml.bad").exists());
+    }
+
+    #[test]
+    fn k45_what_is_picked_outlives_other_sessions() {
+        use crate::claude::mind::{Effort, Model};
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("state.toml");
+        let pick = |model, effort| Pick { model, effort };
+        let read = || {
+            let state = load(&file).unwrap();
+            Pick::read(&state.claude_model, &state.claude_effort)
+        };
+        // Nothing picked, nothing written.
+        save(&file, &State::default()).unwrap();
+        assert!(!fs::read_to_string(&file).unwrap().contains("claude_"));
+        assert_eq!(read(), None);
+        // At the same time, each one its part.
+        std::thread::scope(|s| {
+            s.spawn(|| agree(&file).unwrap());
+            s.spawn(|| remember(&file, pick(Model::Opus, Effort::Low)).unwrap());
+        });
+        assert!(load(&file).unwrap().claude);
+        assert_eq!(read(), Some(pick(Model::Opus, Effort::Low)));
+        // A session that began before does not bring back what it had.
+        let old = State {
+            claude_model: "haiku".into(),
+            claude_effort: "max".into(),
+            ..State::default()
+        };
+        save(&file, &old).unwrap();
+        assert_eq!(read(), Some(pick(Model::Opus, Effort::Low)));
+        // Of another version, or by hand.
+        assert_eq!(Pick::read("fable", "low"), None);
+        assert_eq!(
+            Pick::read("own", "x"),
+            Some(pick(Model::Own, Effort::Medium))
+        );
     }
 }

@@ -88,7 +88,8 @@ directory either.
 ## The course
 
 `:claude course` teaches you ferruxe in eight short lessons: Claude explains, you press the
-keys and it checks how it went. It asks what you already know and skips that.
+keys and it checks how it went. It asks what you already know and skips that. With Claude
+already open, write `/ferruxe:cursillo` to it: it reminds you when it starts.
 
 You practise in a new directory, in `~/.local/state/ferruxe/claude/`, that ferruxe removes
 on exit. If you have saved something of yours in it, it stays and ferruxe tells you.
@@ -116,11 +117,26 @@ open = "foot %s"
 
 ### The model
 
-The one you have in Claude Code is used. To have another here, without changing yours:
+Before opening Claude Code, ferruxe asks you which model to use and how much effort:
+
+| Model | What for |
+| --- | --- |
+| Haiku | Fast and light: questions and simple searches |
+| Sonnet | Balanced: the course and everyday use |
+| Opus | Complicated searches and questions |
+| The one you already use | The model and the effort that you have set in Claude Code |
+
+`j` and `k` choose the model, `h` and `l` the effort, `<cr>` opens it and `<esc>` leaves it.
+With more effort it thinks more, takes longer and uses more. ferruxe remembers what you chose
+last, so `<cr>` is nearly always enough. It only counts for that Claude Code: the one you use
+elsewhere does not change.
+
+To not be asked, set it in the configuration. Any model of Claude Code will do there:
 
 ```toml
 [claude]
 model = "sonnet"
+effort = "medium"
 ```
 
 ## What that Claude Code can do

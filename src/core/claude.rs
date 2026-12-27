@@ -10,16 +10,17 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::files::Extent;
-use super::{Effect, Goal, Mode, Pane, Pending, Question, Source, State, Tab};
+use super::{Effect, Goal, MindMenu, Mode, Pane, Pending, Question, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
-use crate::claude::open::{Multiplexer, Opened, Start};
+use crate::claude::mind::{Model, Pick};
+use crate::claude::open::{Multiplexer, Opened, Start, Wanted};
 use crate::claude::request::Request;
 use crate::claude::{Call, News, Order, Reply, VERSION, describe, manual, say};
 use crate::config::View;
 use crate::config::state::encode;
 use crate::fs::Member;
 use crate::i18n::{Lang, Text};
-use crate::input::{Key, keys_to_string};
+use crate::input::{Key, KeyCode, keys_to_string};
 use crate::ops::JobState;
 
 /// Files that are named of the marked ones, and of the selected ones.
@@ -104,6 +105,8 @@ pub(super) struct Aside {
     marked: HashSet<PathBuf>,
     /// The user knows what Claude sees and agrees.
     pub(super) agreed: bool,
+    /// What was last picked to open it with.
+    pub(super) pick: Option<Pick>,
 }
 
 impl State {
@@ -189,6 +192,21 @@ impl State {
     // --- `:claude` -------------------------------------------------------
 
     pub(super) fn start_claude(&mut self, start: Start) {
+        if self.is_claude_there(start) {
+            return;
+        }
+        if !self.aside.agreed {
+            self.mode = Mode::Confirm(Question::Claude(start));
+        } else if start != Start::Listen && self.config.claude_model.is_none() {
+            let pick = self.aside.pick.unwrap_or_default();
+            self.mode = Mode::Mind(MindMenu { start, pick });
+        } else {
+            self.launch_claude(start);
+        }
+    }
+
+    /// There is nothing to start, and the user knows why.
+    fn is_claude_there(&mut self, start: Start) -> bool {
         let opens = start != Start::Listen;
         if self.window.as_ref().is_some_and(|w| w.ended) {
             self.window = None;
@@ -201,13 +219,69 @@ impl State {
             self.info("claude-already");
         } else if opens && self.opening.is_some() {
             self.info("claude-opened");
-        } else if self.aside.agreed {
-            if opens {
-                self.opening = Some(self.pushed - self.typeahead.len().min(self.pushed));
-            }
-            self.effects.push(Effect::Claude(Order::Start(start)));
         } else {
-            self.mode = Mode::Confirm(Question::Claude(start));
+            return false;
+        }
+        true
+    }
+
+    fn launch_claude(&mut self, start: Start) {
+        if start != Start::Listen {
+            self.opening = Some(self.pushed - self.typeahead.len().min(self.pushed));
+        }
+        self.effects.push(Effect::Claude(Order::Start(start)));
+    }
+
+    pub(super) fn mind_key(&mut self, key: Key) {
+        let asks_effort = self.config.claude_effort.is_none();
+        let Mode::Mind(MindMenu { start, pick }) = &mut self.mode else {
+            return;
+        };
+        // The effort of the one that Claude Code has is its own too.
+        let moves_effort = asks_effort && pick.model != Model::Own;
+        match key.code {
+            KeyCode::Char('c') if key.ctrl => self.mode = Mode::Normal,
+            KeyCode::Char('j') | KeyCode::Down => pick.move_model(1),
+            KeyCode::Char('k') | KeyCode::Up => pick.move_model(-1),
+            KeyCode::Char('g') | KeyCode::Home => pick.model = Model::ALL[0],
+            KeyCode::Char('G') | KeyCode::End => pick.model = Model::Own,
+            KeyCode::Char('h') | KeyCode::Left if moves_effort => pick.move_effort(-1),
+            KeyCode::Char('l') | KeyCode::Right if moves_effort => pick.move_effort(1),
+            KeyCode::Enter => {
+                let (start, pick) = (*start, *pick);
+                self.mode = Mode::Normal;
+                if self.aside.pick != Some(pick) {
+                    self.aside.pick = Some(pick);
+                    self.effects.push(Effect::Claude(Order::Remember(pick)));
+                }
+                // Another one may have connected meanwhile.
+                if !self.is_claude_there(start) {
+                    self.launch_claude(start);
+                }
+            }
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            _ => {}
+        }
+    }
+
+    /// How Claude Code is to be opened. What the configuration says is not
+    /// asked, and comes first.
+    pub fn wanted(&self, start: Start) -> Wanted {
+        let pick = self.aside.pick.filter(|p| p.model != Model::Own);
+        let (model, effort) = match &self.config.claude_model {
+            Some(model) => (Some(model.clone()), None),
+            None => (pick.map(|p| p.model.name().into()), pick.map(|p| p.effort)),
+        };
+        let mut welcome = self.catalog().get("claude-welcome");
+        if start != Start::Course {
+            welcome.push('\n');
+            welcome.push_str(&self.catalog().get("claude-welcome-course"));
+        }
+        Wanted {
+            start,
+            model,
+            effort: self.config.claude_effort.or(effort),
+            welcome,
         }
     }
 
@@ -225,7 +299,12 @@ impl State {
 
     /// This is where another ferruxe has moved to open Claude Code.
     pub fn moved(&mut self, start: Start) -> Vec<Effect> {
-        self.start_claude(start);
+        if self.aside.agreed {
+            // It was picked there.
+            self.launch_claude(start);
+        } else {
+            self.start_claude(start);
+        }
         std::mem::take(&mut self.effects)
     }
 
@@ -877,7 +956,7 @@ fn mode_name(mode: &Mode) -> &'static str {
         Mode::Normal => "normal",
         Mode::Visual => "visual",
         Mode::Filter { .. } => "filter",
-        Mode::Menu(_) | Mode::Programs { .. } => "menu",
+        Mode::Menu(_) | Mode::Mind(_) | Mode::Programs { .. } => "menu",
         Mode::Rename(_) => "rename",
         Mode::MakeDir { .. } => "mkdir",
         Mode::Confirm(_) => "question",

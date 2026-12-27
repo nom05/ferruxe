@@ -1,9 +1,10 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Clear, Widget};
 
 use super::{Context, framed};
+use crate::claude::mind::{Model, Pick};
 use crate::core::SortMenu;
 use crate::i18n::Text;
 use crate::text;
@@ -103,12 +104,7 @@ pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
             );
             buffer.set_string(inner.x, y, "▌", cx.palette.frame(true));
         }
-        buffer.set_string(
-            inner.x + 2,
-            y,
-            cx.get(key.label()),
-            ratatui::style::Style::new(),
-        );
+        buffer.set_string(inner.x + 2, y, cx.get(key.label()), Style::new());
     }
     buffer.set_string(
         inner.x + 1,
@@ -116,4 +112,75 @@ pub fn sort(buffer: &mut Buffer, area: Rect, menu: &SortMenu, cx: &Context) {
         cx.get("sort-help"),
         cx.palette.secondary(),
     );
+}
+
+/// Which model Claude Code is going to use, and how hard it is to think.
+pub fn mind(buffer: &mut Buffer, area: Rect, pick: Pick, cx: &Context) {
+    let rows = Model::ALL.map(|model| {
+        let what = cx.get(model.label());
+        match model {
+            // It takes the place of the name too.
+            Model::Own => (what, String::new()),
+            _ => (capital(model.name()), what),
+        }
+    });
+    let fixed = cx.state.config.claude_effort;
+    let effort = match fixed {
+        Some(effort) => cx.get(effort.label()),
+        None if pick.model == Model::Own => cx.get("claude-effort-own"),
+        None => format!("‹ {} ›", cx.get(pick.effort.label())),
+    };
+    let effort = (cx.get("claude-pick-effort"), effort);
+    // What does nothing is not offered.
+    let help = cx.get(if fixed.is_some() || pick.model == Model::Own {
+        "claude-pick-help-model"
+    } else {
+        "claude-pick-help"
+    });
+
+    let first = |(name, what): &(String, String)| match what.as_str() {
+        "" => 0,
+        _ => text::width(name),
+    };
+    let column = rows.iter().chain([&effort]).map(first).max().unwrap_or(0) + 2;
+    let whole = |(name, what): &(String, String)| match what.as_str() {
+        "" => text::width(name),
+        _ => column + text::width(what),
+    };
+    let widest = rows.iter().chain([&effort]).map(whole).max().unwrap_or(0);
+    let widest = widest.max(text::width(&help)) + 5;
+    let size = (widest as u16, rows.len() as u16 + 5);
+    let inner = centered(buffer, area, size, &cx.get("claude-pick-title"), cx);
+
+    let room = usize::from(inner.width.saturating_sub(3));
+    let mut line = |y: u16, (name, what): &(String, String), quiet: Style| {
+        if y >= inner.bottom() {
+            return;
+        }
+        let name = text::truncate_end(name, room);
+        buffer.set_string(inner.x + 2, y, &name, Style::new());
+        let what = text::truncate_end(what, room.saturating_sub(column));
+        buffer.set_string(inner.x + 2 + column as u16, y, &what, quiet);
+    };
+    for (y, row) in (inner.y..).zip(&rows) {
+        line(y, row, cx.palette.secondary());
+    }
+    let y = inner.y + rows.len() as u16;
+    line(y + 1, &effort, Style::new());
+    let at = Model::ALL.iter().position(|m| *m == pick.model);
+    let y = inner.y + at.unwrap_or(0) as u16;
+    if y < inner.bottom() {
+        let row = Rect::new(inner.x, y, inner.width, 1);
+        buffer.set_style(row, cx.palette.cursor(true));
+        buffer.set_string(inner.x, y, "▌", cx.palette.frame(true));
+    }
+    let help = text::truncate_end(&help, usize::from(inner.width.saturating_sub(2)));
+    let y = inner.bottom().saturating_sub(1);
+    buffer.set_string(inner.x + 1, y, &help, cx.palette.secondary());
+}
+
+fn capital(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|c| c.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
 }

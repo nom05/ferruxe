@@ -742,15 +742,8 @@ impl App {
                     mailbox.send(Message::Notice(Severity::Info, text.into()));
                 });
             }
-            Order::Agree => {
-                let file = self.config.paths.state.clone();
-                self.mailbox.spawn("state", move |mailbox| {
-                    if let Err(e) = saved::agree(&file) {
-                        let text = Text::new("app-state-unsaved").with("why", explain(&e));
-                        mailbox.send(Message::Notice(Severity::Error, text));
-                    }
-                });
-            }
+            Order::Agree => self.save_at_once(saved::agree),
+            Order::Remember(pick) => self.save_at_once(move |file| saved::remember(file, pick)),
             Order::Run(errand) => {
                 let id = errand.id;
                 // Somebody waits for an answer, whatever happens.
@@ -767,6 +760,17 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Saves something that does not wait for the end of the session.
+    fn save_at_once(&self, save: impl FnOnce(&Path) -> io::Result<()> + Send + 'static) {
+        let file = self.config.paths.state.clone();
+        self.mailbox.spawn("state", move |mailbox| {
+            if let Err(e) = save(&file) {
+                let text = Text::new("app-state-unsaved").with("why", explain(&e));
+                mailbox.send(Message::Notice(Severity::Error, text));
+            }
+        });
     }
 
     /// Another ferruxe goes on with all this in a multiplexer, and this one
@@ -839,7 +843,8 @@ impl App {
         let size = self.state.room_for_window();
         let true_color = self.screen.depth == Depth::True;
         let config = &self.state.config;
-        let (open, model) = (config.claude_open.clone(), config.claude_model.clone());
+        let open = config.claude_open.clone();
+        let wanted = self.state.wanted(start);
         let dir = self.state.pane().dir().to_path_buf();
         let (desk, turn) = (self.desk.clone(), self.turn.clone());
         let ours = turn.load(Ordering::Relaxed);
@@ -859,9 +864,8 @@ impl App {
             let Some(claude) = claude.filter(|_| start != Start::Listen) else {
                 return say(Ok(Opened::Listening));
             };
-            let model = model.as_deref();
             let Some(open) = open else {
-                let command = launch::for_window(&base, model, &claude, &socket, start, true_color);
+                let command = launch::for_window(&base, &wanted, &claude, &socket, true_color);
                 let command = match command {
                     Ok(command) => command,
                     Err(why) => return say(Err(why)),
@@ -883,7 +887,7 @@ impl App {
                 drop(begun);
                 return say(Ok(Opened::Here(id)));
             };
-            let command = launch::prepare(&base, &open, model, &claude, &socket, start);
+            let command = launch::prepare(&base, &open, &wanted, &claude, &socket);
             let mut command = match command {
                 Ok(command) => command,
                 Err(why) => return say(Err(why)),

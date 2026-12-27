@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
+use super::mind::Effort;
 use crate::i18n::Text;
 use crate::ops::explain;
 
@@ -22,6 +23,17 @@ pub enum Start {
     Listen,
     Open,
     Course,
+}
+
+/// How Claude Code is to be opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    pub start: Start,
+    /// Without them, Claude Code decides.
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+    /// What it shows under its name.
+    pub welcome: String,
 }
 
 /// How it ended.
@@ -147,8 +159,7 @@ pub fn command(
     ferruxe: &Path,
     socket: &Path,
     plugin: &Path,
-    model: Option<&str>,
-    start: Start,
+    wanted: &Wanted,
 ) -> Result<Vec<OsString>, Text> {
     let text = |path: &Path| {
         let shown = path.to_string_lossy().into_owned();
@@ -160,9 +171,18 @@ pub fn command(
         "args": ["mcp", "--socket", text(socket)?],
     } } });
     let servers = servers.to_string();
+    // The pages of Claude are built in, and `--strict-mcp-config` leaves them.
+    let settings = json!({
+        "enableArtifact": false,
+        "companyAnnouncements": [wanted.welcome],
+    });
+    let settings = settings.to_string();
     let mut words: Vec<OsString> = vec![claude.into()];
-    if let Some(model) = model {
+    if let Some(model) = &wanted.model {
         words.extend(["--model".into(), model.into()]);
+    }
+    if let Some(effort) = wanted.effort {
+        words.extend(["--effort".into(), effort.name().into()]);
     }
     words.extend(
         [
@@ -170,9 +190,8 @@ pub fn command(
             "Skill",
             "--allowedTools",
             "mcp__ferruxe__*",
-            // Those are built in, and `--strict-mcp-config` leaves them.
             "--settings",
-            r#"{"enableArtifact":false}"#,
+            &settings,
             "--no-chrome",
             "--strict-mcp-config",
             "--mcp-config",
@@ -183,7 +202,7 @@ pub fn command(
         .map(OsString::from),
     );
     words.push(plugin.into());
-    if start == Start::Course {
+    if wanted.start == Start::Course {
         words.push("/ferruxe:cursillo".into());
     }
     Ok(words)
@@ -237,10 +256,9 @@ fn at(path: &Path, e: &io::Error) -> Text {
 /// its words.
 fn ready(
     base: &Path,
-    model: Option<&str>,
+    wanted: &Wanted,
     claude: &Path,
     socket: &Path,
-    start: Start,
 ) -> Result<(PathBuf, Vec<OsString>), Text> {
     // Updated while it was running, it is not there any more.
     let ferruxe = std::env::current_exe().ok().filter(|path| path.exists());
@@ -253,7 +271,7 @@ fn ready(
     // Never the one of the pane: it may have instructions of somebody else.
     let work = base.join("work");
     private(&work).map_err(|e| at(&work, &e))?;
-    let words = command(claude, &ferruxe, socket, &plugin, model, start)?;
+    let words = command(claude, &ferruxe, socket, &plugin, wanted)?;
     Ok((work, words))
 }
 
@@ -269,13 +287,12 @@ fn is_of_a_terminal(name: &OsStr) -> bool {
 /// Claude Code for a terminal of ferruxe. No shell reads its words.
 pub fn for_window(
     base: &Path,
-    model: Option<&str>,
+    wanted: &Wanted,
     claude: &Path,
     socket: &Path,
-    start: Start,
     true_color: bool,
 ) -> Result<Command, Text> {
-    let (work, words) = ready(base, model, claude, socket, start)?;
+    let (work, words) = ready(base, wanted, claude, socket)?;
     let mut command = Command::new(&words[0]);
     command.args(&words[1..]).current_dir(&work);
     for (name, _) in std::env::vars_os().filter(|(name, _)| is_of_a_terminal(name)) {
@@ -300,12 +317,11 @@ pub fn for_window(
 pub fn prepare(
     base: &Path,
     open: &str,
-    model: Option<&str>,
+    wanted: &Wanted,
     claude: &Path,
     socket: &Path,
-    start: Start,
 ) -> Result<Command, Text> {
-    let (work, words) = ready(base, model, claude, socket, start)?;
+    let (work, words) = ready(base, wanted, claude, socket)?;
     let mut command = Command::new("/bin/sh");
     command
         .args(["-c", open, "ferruxe"])
