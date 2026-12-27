@@ -22,7 +22,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
-use crate::claude::open::{self as launch, Opened, Start};
+use crate::claude::open::{self as launch, Opened, Start, Talk, Wanted};
 use crate::claude::pty::{Ending, Pty};
 use crate::claude::server::Server;
 use crate::claude::{News, Order, practice, say};
@@ -258,6 +258,11 @@ struct App {
     told: PathBuf,
     /// Claude Code in its window, with the number of this one.
     window: Option<(u64, Pty)>,
+    /// The conversation in it, and whether something has been said.
+    talk: Option<String>,
+    spoken: bool,
+    /// The conversation of another ferruxe, to go on with.
+    resuming: Option<String>,
     /// How many there have been.
     windows: u64,
     /// What is being written to the state, and must be before the end.
@@ -475,6 +480,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
         turn: Arc::default(),
         told: PathBuf::new(),
         window: None,
+        talk: None,
+        spoken: false,
+        resuming: None,
         windows: 0,
         saving: Vec::new(),
         endings: Vec::new(),
@@ -488,14 +496,14 @@ pub fn run(options: Options) -> Result<u8, Text> {
     }
     app.execute(effects);
     if let Some(claude) = claude {
-        let effects = app.state.go_on_with_claude(&claude);
-        app.execute(effects);
+        app.go_on_with_claude(&claude);
     }
     if let Some(home) = &mut home {
         home.settle();
         let way = travel::way_back(home.one, &home.session);
         let text = Text::new("multiplexer-arrived").with("name", home.one.name());
-        app.notice(Severity::Info, text.with("command", way));
+        // Claude may have something to say too.
+        app.state.insist(Severity::Info, &text.with("command", way));
     }
     let quit = app
         .main_loop(&tty, &reader, &messages, &terminate)
@@ -752,6 +760,7 @@ impl App {
                 self.with_server(|server| server.reply(&call, reply));
             }
             Order::Type(bytes) => {
+                self.spoken |= bytes.contains(&b'\r');
                 if let Some((_, pty)) = &self.window {
                     pty.send(bytes);
                 }
@@ -813,7 +822,7 @@ impl App {
         let luggage = self.state.pack();
         let claude = match &self.state.window {
             Some(window) if !window.ended => Some(Claude::AtTheSide {
-                conversation: None,
+                conversation: self.talk.as_ref().filter(|_| self.spoken).cloned(),
                 visible: window.visible,
             }),
             _ => self.with_server(|_| ()).then_some(Claude::Listening),
@@ -845,8 +854,7 @@ impl App {
             Err(e) => Text::new("app-terminal").with("why", explain(&e)),
         };
         if let Some(claude) = claude {
-            let effects = self.state.go_on_with_claude(&claude);
-            self.execute(effects);
+            self.go_on_with_claude(&claude);
         }
         self.notice(Severity::Error, why);
     }
@@ -887,15 +895,39 @@ impl App {
         self.execute(effects);
     }
 
+    fn go_on_with_claude(&mut self, claude: &Claude) {
+        if let Claude::AtTheSide { conversation, .. } = claude {
+            self.resuming.clone_from(conversation);
+        }
+        let effects = self.state.go_on_with_claude(claude);
+        self.execute(effects);
+    }
+
+    /// The conversation that is about to open.
+    fn next_talk(&mut self, start: Start) -> Option<Talk> {
+        if start == Start::Listen {
+            return None;
+        }
+        // Without a number it opens too, but it cannot move.
+        let talk = self.resuming.take().map(Talk::Resume);
+        let talk = talk.or_else(|| Talk::new().ok());
+        self.talk = talk.as_ref().map(|talk| talk.id().to_owned());
+        // Claude Code only keeps those where something has been said.
+        self.spoken = start == Start::Course || matches!(talk, Some(Talk::Resume(_)));
+        talk
+    }
+
     fn start_claude(&mut self, start: Start) {
         let base = self.config.paths.claude_dir();
         self.windows += 1;
         let id = self.windows;
         let size = self.state.room_for_window();
         let true_color = self.screen.depth == Depth::True;
-        let config = &self.state.config;
-        let open = config.claude_open.clone();
-        let wanted = self.state.wanted(start);
+        let open = self.state.config.claude_open.clone();
+        let wanted = Wanted {
+            talk: self.next_talk(start),
+            ..self.state.wanted(start)
+        };
         let dir = self.state.pane().dir().to_path_buf();
         let (desk, turn) = (self.desk.clone(), self.turn.clone());
         let ours = turn.load(Ordering::Relaxed);

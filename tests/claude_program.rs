@@ -169,6 +169,120 @@ fn k02_the_socket_goes_with_the_program() {
     }
 }
 
+/// Stands for a tmux: what it is given goes on in the same terminal.
+const MOVES_IN: &str = r#"#!/bin/sh
+[ "$1" = new-session ] || exit 0
+[ ! -e "$HOME/no cabe" ] || { echo "no cabe" >&2; exit 1; }
+shift 5
+TMUX=/x,1,0 TMUX_PANE=%1 exec "$@"
+"#;
+
+/// What comes after an option each time that Claude Code has been opened.
+fn given(p: &Program, option: &str) -> Vec<Option<String>> {
+    let calls = p.calls();
+    let each = calls.split("== claude\n").skip(1).map(|call| {
+        let mut words = call.lines().skip_while(|word| *word != option);
+        words.nth(1).map(String::from)
+    });
+    each.collect()
+}
+
+fn with_tmux(config: &str) -> Program {
+    let p = Program::new(&["claude"], &[], config);
+    let path = p.s.home.join("un sitio/tmux");
+    fs::write(&path, MOVES_IN).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    // It is there until it is told to go, and says when that was.
+    let guion = "trap 'echo fin >> \"$HOME/ends\"; exit 0' HUP TERM\necho LISTO\nwhile :; do sleep 0.05; done";
+    fs::write(p.s.home.join("guion"), guion).unwrap();
+    p
+}
+
+const HAIKU: &str = "[claude]\nmodel = \"haiku\"\n";
+
+#[test]
+fn x18_the_conversation_goes_on_in_the_other() {
+    for spoken in [true, false] {
+        let mut p = with_tmux(HAIKU);
+        p.says(":claude\r", "Anthropic");
+        p.says("s", "LISTO");
+        if spoken {
+            p.s.keys("hola\r");
+        }
+        // Out of the window, that keeps its place.
+        p.says("\x17w", "NORMAL");
+        std::thread::sleep(Duration::from_millis(300));
+        p.says(":multiplexer\r", "Si se corta");
+        p.s.wait_for("the second", |_| given(&p, "--plugin-dir").len() == 2);
+        assert_eq!(fs::read_to_string(p.s.home.join("ends")).unwrap(), "fin\n");
+        let ids = given(&p, "--session-id");
+        let first = ids[0].clone().unwrap();
+        let parts: Vec<usize> = first.split('-').map(str::len).collect();
+        assert_eq!(parts, [8, 4, 4, 4, 12]);
+        assert_eq!(first.as_bytes()[14], b'4');
+        let resumed = given(&p, "--resume");
+        if spoken {
+            assert_eq!((&ids[1], &resumed), (&None, &vec![None, Some(first)]));
+        } else {
+            // Claude Code has nothing of it.
+            assert_eq!(resumed, [None, None]);
+            assert_ne!(ids[1], Some(first));
+        }
+        // The keys are for the files, as they were.
+        p.says(":pwd\r", "/d");
+        p.s.keys("ZQ");
+        assert!(p.s.end().success());
+    }
+}
+
+#[test]
+fn x18_if_it_cannot_be_the_conversation_comes_back() {
+    let mut p = with_tmux(HAIKU);
+    fs::write(p.s.home.join("no cabe"), "").unwrap();
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "LISTO");
+    p.s.keys("hola\r\x17w");
+    std::thread::sleep(Duration::from_millis(300));
+    p.says(":multiplexer\r", "tmux no ha podido abrirse: no cabe");
+    p.s.wait_for("the second", |_| given(&p, "--plugin-dir").len() == 2);
+    assert_eq!(given(&p, "--resume")[1], given(&p, "--session-id")[0]);
+}
+
+#[test]
+fn x18_without_a_window_none_is_opened() {
+    for listens in [false, true] {
+        let mut p = with_tmux(HAIKU);
+        if listens {
+            p.says(":claude on\r", "Anthropic");
+            p.says("s", "Claude puede conectarse");
+        }
+        p.says(":multiplexer\r", "Si se corta");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(p.sockets().len(), usize::from(listens), "{:?}", p.sockets());
+        assert!(p.calls().is_empty());
+        // Listening again does not take away the way back.
+        if listens {
+            p.says(":messages\r", "conectarse");
+        }
+    }
+}
+
+#[test]
+fn x13_claude_is_not_cut_short() {
+    let mut p = with_tmux(HAIKU);
+    fs::write(
+        p.s.home.join("guion"),
+        "echo LISTO\nwhile :; do echo x; sleep 0.05; done",
+    )
+    .unwrap();
+    p.says(":claude\r", "Anthropic");
+    p.says("s", "LISTO");
+    p.s.keys("\x17w");
+    std::thread::sleep(Duration::from_millis(1800));
+    p.says(":multiplexer\r", "mientras Claude trabaja");
+    assert_eq!(given(&p, "--plugin-dir").len(), 1);
+}
+
 #[test]
 fn k17_claude_code_gets_its_options_wherever_it_opens() {
     let open = "[claude]\nopen = \"mio %s\"\n";

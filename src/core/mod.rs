@@ -922,7 +922,7 @@ impl State {
     }
 
     /// Says something long that nobody should miss.
-    fn insist(&mut self, severity: Severity, text: &Text) {
+    pub fn insist(&mut self, severity: Severity, text: &Text) {
         self.insists = false;
         self.notify(severity, text);
         self.insists = true;

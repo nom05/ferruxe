@@ -282,6 +282,7 @@ impl State {
             model,
             effort: self.config.claude_effort.or(effort),
             welcome,
+            talk: None,
         }
     }
 

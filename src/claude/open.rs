@@ -25,6 +25,33 @@ pub enum Start {
     Course,
 }
 
+/// Which conversation it is, by its number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Talk {
+    New(String),
+    /// One that there was in another ferruxe.
+    Resume(String),
+}
+
+impl Talk {
+    /// With a number that nobody else has: a UUID of version 4.
+    pub fn new() -> io::Result<Self> {
+        let mut bytes = [0_u8; 16];
+        rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty())?;
+        let bits = u128::from_be_bytes(bytes);
+        let bits = bits & !(0xf << 76) & !(0b11 << 62) | 4 << 76 | 0b10 << 62;
+        let digits = format!("{bits:032x}");
+        let parts = [0..8, 8..12, 12..16, 16..20, 20..32].map(|part| &digits[part]);
+        Ok(Self::New(parts.join("-")))
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Self::New(id) | Self::Resume(id) => id,
+        }
+    }
+}
+
 /// How Claude Code is to be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wanted {
@@ -34,6 +61,7 @@ pub struct Wanted {
     pub effort: Option<Effort>,
     /// What it shows under its name.
     pub welcome: String,
+    pub talk: Option<Talk>,
 }
 
 /// How it ended.
@@ -130,6 +158,13 @@ pub fn command(
     });
     let settings = settings.to_string();
     let mut words: Vec<OsString> = vec![claude.into()];
+    if let Some(talk) = &wanted.talk {
+        let option = match talk {
+            Talk::New(_) => "--session-id",
+            Talk::Resume(_) => "--resume",
+        };
+        words.extend([option.into(), talk.id().into()]);
+    }
     if let Some(model) = &wanted.model {
         words.extend(["--model".into(), model.into()]);
     }
