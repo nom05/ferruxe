@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rustix::process::Signal;
+use rustix::termios::{Winsize, tcsetwinsize};
 
 fn two_files(dir: &Path) {
     fs::create_dir(dir.join("sub")).unwrap();
@@ -828,5 +829,37 @@ fn f06_what_is_wrong_is_said_in_the_language_of_the_user() {
             "{name}: {}",
             s.output()
         );
+    }
+}
+
+/// A multiplexer changes the size of its panes many times in a row, and only
+/// the last one counts.
+#[test]
+fn x09_the_last_of_many_changes_of_size_is_seen() {
+    let size = |ws_row| Winsize {
+        ws_row,
+        ws_col: 90,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    let mut s = Session::ferruxe(&[], |dir| fs::write(dir.join("primero"), "").unwrap());
+    s.shows("primero");
+    for n in 0..200 {
+        s.output.lock().unwrap().clear();
+        for pause in [n % 7 * 60, 0] {
+            tcsetwinsize(&s.master, size(5)).unwrap();
+            std::thread::sleep(Duration::from_micros(pause));
+            tcsetwinsize(&s.master, size(20 + n as u16 % 2)).unwrap();
+            std::thread::sleep(Duration::from_micros(n % 5 * 40));
+        }
+        // It has to be drawn again, and with nothing else to wake it up.
+        std::thread::sleep(Duration::from_millis(8));
+        s.keys("j");
+        let start = Instant::now();
+        while !s.output().contains("primero") {
+            let late = start.elapsed() > Duration::from_secs(2);
+            assert!(!late, "{n}: {:?}", s.output());
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }

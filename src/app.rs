@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{self, Event, KeyEventKind};
 use jiff::tz::TimeZone;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::termios::tcgetwinsize;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
@@ -639,17 +640,21 @@ impl App {
 
             let effects = self.state.tick(self.started.elapsed());
             self.execute(effects);
-            // Reading events also notices a change of size.
+            // The event of a change of size gets lost if another comes right
+            // after it, as when a multiplexer opens.
+            let size = tcgetwinsize(tty).map(|size| (size.ws_col, size.ws_row));
+            if let Ok(size @ (1.., 1..)) = size
+                && size != self.state.size
+            {
+                let effects = self.state.resize(size);
+                self.execute(effects);
+                dirty = true;
+            }
             while event::poll(Duration::ZERO)? {
                 match event::read()? {
                     Event::Key(key) if key.kind != KeyEventKind::Release => {
                         self.state.push_event(key);
                         last_key = Instant::now();
-                    }
-                    Event::Resize(..) => {
-                        let effects = self.state.resize(crossterm::terminal::size()?);
-                        self.execute(effects);
-                        dirty = true;
                     }
                     Event::Paste(text) => self.state.push_paste(text),
                     _ => {}
