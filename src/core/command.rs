@@ -17,6 +17,7 @@ use crate::i18n::Text;
 use crate::input::ex::{self, Address, COMMANDS, Range, Statement};
 use crate::input::macros::{self, Output};
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator};
+use crate::multiplexer::Multiplexer;
 use crate::ops::{Mode as Transfer, ModeChange, Request, outermost, told_apart};
 
 /// How many commands are remembered.
@@ -343,6 +344,7 @@ impl State {
             "trash" => vec!["empty"],
             "claude" => vec!["course", "curso", "off", "on"],
             "focus" => vec!["other", "left", "right"],
+            "multiplexer" => Multiplexer::ALL.map(Multiplexer::name).to_vec(),
             _ => Vec::new(),
         };
         if !fixed.is_empty() {
@@ -1144,6 +1146,20 @@ impl State {
                     return Err("claude-usage".into());
                 }
                 self.start_claude(start);
+            }
+            "multiplexer" => {
+                if self.choosing {
+                    return Err("multiplexer-choosing".into());
+                }
+                let one = match text.as_deref() {
+                    None => None,
+                    Some(name) => Some(
+                        Multiplexer::from_name(name)
+                            .filter(|_| words.len() == 1)
+                            .ok_or("multiplexer-usage")?,
+                    ),
+                };
+                self.effects.push(Effect::FindMultiplexer(one));
             }
             "jobs" => self.focus_jobs(),
             "back" => self.history(1, true),

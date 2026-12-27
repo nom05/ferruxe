@@ -245,7 +245,7 @@ fn answers(cx: &Context) -> String {
 }
 
 /// In as many lines as it takes: the end is what warns.
-fn wrapped(text: &str, room: usize) -> Vec<String> {
+pub fn wrapped(text: &str, room: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         let line = lines.last_mut().expect("starts with one");

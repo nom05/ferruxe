@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 use common::session::Session;
 use common::{Harness, write};
-use ferruxe::core::{Effect, Message, Mode, Then};
-use ferruxe::multiplexer::Spot;
+use ferruxe::core::{Effect, Message, Mode, Severity, Then};
+use ferruxe::i18n::Text;
+use ferruxe::multiplexer::{Multiplexer, Spot};
 
 /// Leaves its name and its words, and then does what the test wants: there may
 /// be a script for each one.
@@ -816,4 +817,313 @@ fn x11_a_parcel_that_is_not_one() {
         s.shows(&format!("/{name}: "));
         assert_eq!(s.home.join(name).exists(), content.is_some());
     }
+}
+
+/// Does what each multiplexer would with the words of ferruxe, in the same
+/// terminal: what is inside sees the variables of its pane.
+const MOVES_IN: &str = r#"
+PATH=/usr/bin:/bin
+case "$name $1" in
+    "tmux new-session") shift 5; TMUX=/x,1,0 TMUX_PANE=%1 exec "$@" ;;
+    "zellij --layout-string")
+        # The words of the layout, one in each line.
+        printf '%s' "$2" | sed -n 's/.*pane command="\([^"]*\)".*/\1/p' > "$HOME/words"
+        printf '%s' "$2" | sed -n 's/^ *args //p' | sed 's/^"//; s/"$//; s/" "/\n/g' >> "$HOME/words"
+        set --; while IFS= read -r w; do set -- "$@" "$w"; done < "$HOME/words"
+        ZELLIJ=0 ZELLIJ_PANE_ID=1 exec "$@" ;;
+    "zellij options") echo '--show-startup-tips --show-release-notes --show-setup-screen' ;;
+esac"#;
+
+/// Arrives as ferruxe would, and is there for a while without a terminal.
+const ARRIVES: &str = r#"
+PATH=/usr/bin:/bin
+arrive() {
+    for f; do case "$f" in *moving-*.json) break ;; esac; done
+    ( exec 9< "$f"; flock -s 9; cp "$f" "$HOME/parcel"; rm "$f"; exec sleep 3 ) > /dev/null 2>&1 &
+    while [ -e "$f" ]; do sleep 0.01; done
+}
+case "$name $1" in
+    "tmux new-session"|"tuios new-window") arrive "$@" ;;
+    "tuios list-windows") echo '{"windows":[{"window_id":"nacida"}]}' ;;
+esac"#;
+
+#[test]
+fn x09_the_first_that_is_installed_or_the_one_asked_for() {
+    for (programs, typed, one) in [
+        (&["tuios", "zellij", "tmux"][..], ":multiplexer\r", "tuios"),
+        (&["zellij", "tmux"], ":multiplexer\r", "zellij"),
+        (&["tmux"], ":mu\r", "tmux"),
+        (&["tuios", "zellij", "tmux"], ":multiplexer tmux\r", "tmux"),
+    ] {
+        let mut p = Program::new(programs, NOBODY, "");
+        for name in programs {
+            p.guion(name, "echo de prueba >&2; exit 3");
+        }
+        p.says(typed, &format!("{one} no ha podido abrirse: de prueba"));
+        let calls = p.calls();
+        assert!(calls.iter().all(|call| call[0] == one), "{calls:?}");
+        // Another one is not tried, and nothing is left behind.
+        assert_eq!(fs::read_dir(p.home("run/ferruxe")).unwrap().count(), 0);
+        p.says("j", "primero");
+        p.s.keys("ZQ");
+        assert!(p.s.end().success());
+    }
+}
+
+#[test]
+fn x09_when_there_is_nowhere_to_go() {
+    for (programs, env, typed, says) in [
+        (
+            &["tmux"][..],
+            NOBODY,
+            ":multiplexer tuios\r",
+            "tuios no está instalado",
+        ),
+        (&[], NOBODY, ":multiplexer\r", "no hay ninguno instalado"),
+        (
+            &ALL,
+            NOBODY,
+            ":multiplexer screen\r",
+            "se escribe :multiplexer",
+        ),
+        (
+            &ALL,
+            TUIOS,
+            ":multiplexer tmux\r",
+            "ferruxe ya está en tuios",
+        ),
+        (&ALL, TMUX, ":multiplexer\r", "ferruxe ya está en tmux"),
+        (&ALL, ZELLIJ, ":multiplexer\r", "ferruxe ya está en zellij"),
+    ] {
+        let mut p = Program::new(programs, env, "");
+        p.says(typed, says);
+        assert!(p.calls().is_empty());
+    }
+    let options = ["--choose-file", "../elegido"];
+    let mut p = Program::with(&ALL, NOBODY, "", &options, |dir| {
+        fs::write(dir.join("primero"), "").unwrap();
+    });
+    p.says(":multiplexer\r", "con --choose-file");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn x09_what_is_asked_of_each_one() {
+    let mut p = Program::new(&ALL, NOBODY, "");
+    p.guion("tuios", ARRIVES);
+    p.s.keys(":multiplexer\r");
+    assert!(p.s.end().success());
+    let name = format!("ferruxe-{}", p.s.pid());
+    let exe = env!("CARGO_BIN_EXE_ferruxe");
+    let file = p.home(&format!("run/ferruxe/moving-{}.json", p.s.pid()));
+    let config = p.home("conf/config.toml");
+    let run = format!(
+        "{exe} --arrive {} --config {}",
+        file.display(),
+        config.display()
+    );
+    let calls: Vec<_> = p.calls().iter().map(|c| text(c).join(" ")).collect();
+    assert_eq!(
+        calls,
+        [
+            format!("tuios new {name} --detach"),
+            format!("tuios list-windows --json -s {name}"),
+            format!("tuios new-window ferruxe -s {name} -- {run}"),
+            // Only once there is another.
+            format!("tuios close-window nacida -s {name}"),
+            format!("tuios attach {name} --terminal-mode"),
+        ]
+    );
+
+    let mut p = Program::new(&ALL, NOBODY, "");
+    p.guion("tmux", ARRIVES);
+    p.s.keys(":multiplexer tmux\r");
+    assert!(p.s.end().success());
+    let calls = p.calls();
+    let name = format!("ferruxe-{}", p.s.pid());
+    assert_eq!(
+        text(&calls[0])[..6],
+        ["tmux", "new-session", "-s", &name, "-n", "ferruxe"]
+    );
+    assert_eq!(calls.len(), 1);
+}
+
+#[test]
+fn x10_all_of_it_travels() {
+    for one in ["tmux", "zellij"] {
+        let mut p = Program::with(&ALL, NOBODY, "", &[], |dir| {
+            for name in ["primero", "segundo", "tercero"] {
+                fs::write(dir.join(name), "").unwrap();
+            }
+            fs::create_dir(dir.join("zeta")).unwrap();
+        });
+        p.guion(one, MOVES_IN);
+        p.says("jjdd", "fichero a la papelera");
+        p.s.keys("t");
+        p.says(
+            &format!(":multiplexer {one}\r"),
+            &format!("Si se corta: {one} attach"),
+        );
+        p.s.wait_for("the list", |s| s.output().contains("tercero"));
+        // What was marked and what can be undone are there.
+        p.says(":multiplexer\r", &format!("ya está en {one}"));
+        p.s.keys("u");
+        p.s.wait_for("the file", |s| s.home.join("d/segundo").exists());
+        p.s.keys("yy");
+        p.s.keys("ZZ");
+        // With the other ends this one.
+        assert!(p.s.end().success());
+        p.s.assert_restored();
+        assert!(!p.s.output().contains("sigue abierto"));
+        let state = p.s.state();
+        assert!(
+            state.contains("tercero"),
+            "the marked one was copied: {state}"
+        );
+        assert_eq!(fs::read_dir(p.home("run/ferruxe")).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn x11_what_is_left_for_the_other_is_private() {
+    let mut p = Program::new(&ALL, &[("SECRETO", "de@")], "");
+    p.guion("tmux", "case $1 in new-session) for f; do case $f in *moving*) stat -c %a \"$f\" \"${f%/*}\" > \"$HOME/modes\" ;; esac; done ;; esac");
+    p.says(":multiplexer tmux\r", "ferruxe no ha llegado a abrirse");
+    assert_eq!(fs::read_to_string(p.home("modes")).unwrap(), "600\n700\n");
+    let words = p
+        .calls()
+        .iter()
+        .map(|c| text(c).join(" "))
+        .collect::<String>();
+    assert!(!words.contains("SECRETO"));
+    // Without the usual directory, beside the state.
+    let env = [("XDG_RUNTIME_DIR", "")];
+    let mut p = Program::new(&ALL, &env, "");
+    p.guion("tmux", ARRIVES);
+    p.s.keys(":multiplexer tmux\r");
+    assert!(p.s.end().success());
+    let words = text(&p.calls()[0]).join(" ");
+    assert!(words.contains("/.local/state/ferruxe/moving-"), "{words}");
+}
+
+#[test]
+fn x14_if_it_fails_everything_is_as_it_was() {
+    // It fails before, and it fails when it is seen.
+    for guion in [
+        "case $1 in new-window) echo no cabe >&2; exit 1 ;; esac".to_string(),
+        format!("{ARRIVES}\ncase $1 in attach) echo no cabe >&2; exit 1 ;; esac"),
+    ] {
+        let mut p = Program::with(&ALL, NOBODY, "", &[], |dir| {
+            for name in ["primero", "segundo"] {
+                fs::write(dir.join(name), "").unwrap();
+            }
+        });
+        p.guion("tuios", &guion);
+        p.s.keys("dd");
+        p.says(":multiplexer\r", "tuios no ha podido abrirse: no cabe");
+        let last = text(p.calls().last().unwrap()).join(" ");
+        assert_eq!(last, format!("tuios kill-session ferruxe-{}", p.s.pid()));
+        assert_eq!(fs::read_dir(p.home("run/ferruxe")).unwrap().count(), 0);
+        p.s.keys("u");
+        p.s.wait_for("the file", |s| s.home.join("d/primero").exists());
+        p.s.keys("ZQ");
+        assert!(p.s.end().success());
+    }
+}
+
+#[test]
+fn x15_detached_it_says_how_to_come_back() {
+    for (one, way) in [
+        ("tuios", "tuios attach N --terminal-mode"),
+        ("tmux", "tmux attach -t N"),
+    ] {
+        let mut p = Program::new(&ALL, NOBODY, "");
+        p.guion(one, ARRIVES);
+        p.s.keys(&format!(":multiplexer {one}\r"));
+        assert!(p.s.end().success());
+        p.s.assert_restored();
+        let way = way.replace('N', &format!("ferruxe-{}", p.s.pid()));
+        p.s.shows(&format!(
+            "ferruxe sigue abierto en {one}. Para volver: {way}\r\n"
+        ));
+        // Nothing of the session is written twice.
+        assert!(p.s.state().is_empty());
+    }
+}
+
+#[test]
+fn x16_the_last_window_of_tuios_closes_the_session() {
+    for (windows, closes) in [
+        (r#"[{"window_id":"id-1"}]"#, true),
+        (r#"[{"window_id":"id-1"},{"window_id":"otra"}]"#, false),
+        ("nada", false),
+    ] {
+        let env = [("TUIOS_PANE_ID", "id-1"), ("PATH", "@/bin")];
+        let mut p = Program::with(
+            &["tuios"],
+            &env,
+            "",
+            &["--arrive", "../moving-1.json"],
+            |dir| {
+                let home = dir.parent().unwrap();
+                let at = home.to_str().unwrap();
+                parcel(
+                    home,
+                    &[("HOME", at), ("PATH", &format!("{at}/bin"))],
+                    "tuios",
+                );
+                fs::write(dir.join("primero"), "").unwrap();
+            },
+        );
+        p.guion("tuios", &format!("[ $1 != list-windows ] || echo '{{\"windows\":{windows}}}'\n[ -e \"$HOME/.local/state/ferruxe/state.toml\" ] || exit 9"));
+        assert!(p.calls().is_empty());
+        p.s.keys("ZZ");
+        assert!(p.s.end().success());
+        let calls: Vec<_> = p.calls().iter().map(|c| text(c).join(" ")).collect();
+        let list = "tuios list-windows --json -s ferruxe-1";
+        let close = [
+            "tuios detach-client -s ferruxe-1",
+            "tuios kill-session ferruxe-1",
+        ];
+        let wanted: Vec<_> = [list]
+            .into_iter()
+            .chain(close.into_iter().filter(|_| closes))
+            .collect();
+        assert_eq!(calls, wanted);
+    }
+}
+
+fn chosen(h: &mut Harness, one: Multiplexer) -> bool {
+    let effects = h.state.message(Message::FoundMultiplexer(Ok(one)));
+    effects.contains(&Effect::Move(one))
+}
+
+#[test]
+fn x13_operations_are_not_cut_short() {
+    let mut h = Harness::twenty();
+    assert!(chosen(&mut h, Multiplexer::Tuios));
+    h.keys("cwx");
+    assert!(
+        !chosen(&mut h, Multiplexer::Tuios),
+        "with something else by now"
+    );
+    let mut h = Harness::twenty();
+    h.hold = true;
+    // It waits for an answer, and the user is with something else.
+    h.keys("yyp<esc>");
+    assert!(!chosen(&mut h, Multiplexer::Tuios));
+    // It is read whole, and only a key takes it away.
+    h.state.notify(Severity::Info, &Text::raw("otra cosa"));
+    let screen = h.screen();
+    for words in [
+        "No puedo pasar a tuios",
+        "Ctrl-w j y dd",
+        "repite :multiplexer.",
+    ] {
+        assert!(screen.contains(words), "{words}\n{screen}");
+    }
+    h.keys("j");
+    assert!(!h.screen().contains("No puedo pasar"));
+    h.keys(":messages<cr>");
+    assert!(h.screen().contains("otra cosa"), "{}", h.screen());
 }

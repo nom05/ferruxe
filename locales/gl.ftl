@@ -411,6 +411,7 @@ output-late = a saída de «{ $title }» chega tarde: descártase
 ## commands
 
 cmd-cd = cambiar de directorio
+cmd-multiplexer = pasar a tuios, zellij ou tmux
 cmd-claude = que Claude vexa o panel, ao lado
 cmd-pwd = amosar o directorio
 cmd-mkdir = crear directorios
@@ -867,6 +868,13 @@ config-claude-model = model ten que ser un modelo de Claude Code, como haiku, so
 beside-directories = os directorios non se abren no editor
 beside-silent = nvim non contesta: se cadra agarda unha resposta túa
 beside-failed = { $name } non o abriu: { $why }
+multiplexer-usage = escríbese :multiplexer, ou cun destes: tuios, zellij ou tmux
+multiplexer-choosing = con --choose-file non se pasa a un multiplexor
+multiplexer-inside = ferruxe xa está en { $name }
+multiplexer-missing = { $name } non está instalado
+multiplexer-none = non hai ningún instalado: tuios, zellij ou tmux
+multiplexer-busy = Non podo pasar a { $name } con operacións en marcha: cortaríanse. Agarda a que acaben ou cancélaas (Ctrl-w j e dd), e repite :multiplexer.
+multiplexer-claude-busy = Non podo pasar a { $name } mentres Claude traballa: cortaríase. Agarda a que acabe, e repite :multiplexer.
 multiplexer-failed = { $name } non se puido abrir: { $why }
 multiplexer-updated = ferruxe actualizouse: péchao e ábreo antes de pasalo a un multiplexor
 multiplexer-left = ferruxe segue aberto en { $name }. Para volver: { $command }

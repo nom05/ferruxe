@@ -1095,6 +1095,13 @@ impl App {
                 self.foreground(command, false);
             }
             Effect::Terminal { .. } | Effect::Beside { .. } => self.beside(effect),
+            Effect::FindMultiplexer(wanted) => {
+                let around = self.around.clone();
+                self.mailbox.spawn("multiplexer", move |mailbox| {
+                    let found = to_move(wanted, around.find());
+                    mailbox.send(Message::FoundMultiplexer(found));
+                });
+            }
             Effect::Move(one) => self.move_into(one),
             Effect::EditConfig => {
                 let path = self.config.paths.config.clone();
@@ -1474,6 +1481,23 @@ impl App {
             };
             mailbox.send(Message::Notice(Severity::Error, text));
         });
+    }
+}
+
+/// Which multiplexer to go on in.
+fn to_move(wanted: Option<Multiplexer>, around: Option<Multiplexer>) -> Result<Multiplexer, Text> {
+    if let Some(one) = around {
+        return Err(Text::new("multiplexer-inside").with("name", one.name()));
+    }
+    let search = open::search_path();
+    let is_there = |one: &Multiplexer| open::find_program(one.name(), &search).is_some();
+    match wanted {
+        Some(one) if is_there(&one) => Ok(one),
+        Some(one) => Err(Text::new("multiplexer-missing").with("name", one.name())),
+        None => {
+            let first = Multiplexer::ALL.into_iter().find(is_there);
+            first.ok_or_else(|| "multiplexer-none".into())
+        }
     }
 }
 

@@ -9,6 +9,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -393,7 +395,7 @@ pub fn run(
             open_tuios(&session, &program, &file).map_err(failed)?;
         }
         let start = Instant::now();
-        let output = attend(&words).map_err(|e| {
+        let (output, dismissed) = attend(&words).map_err(|e| {
             if one == Multiplexer::Tuios {
                 kill(one, &session);
             }
@@ -410,7 +412,7 @@ pub fn run(
             return Ok(Outcome::Ended);
         }
         let refused = output.status.code().is_some_and(|code| code != 0);
-        if refused && start.elapsed() < GLIMPSE {
+        if refused && !dismissed && has_terminal() && start.elapsed() < GLIMPSE {
             // Nobody has seen it: this one goes on.
             kill(one, &session);
             return Err(failed(complaint(&output)));
@@ -422,9 +424,14 @@ pub fn run(
     result
 }
 
+/// Without a connection, there is a terminal no more.
+fn has_terminal() -> bool {
+    crate::term::input().is_ok_and(|input| rustix::termios::tcgetattr(input).is_ok())
+}
+
 /// Waits for the end of a program that has the terminal. What it says of what
-/// goes wrong is kept.
-fn attend(words: &[OsString]) -> io::Result<Output> {
+/// goes wrong is kept. Also gives whether it was told to go.
+fn attend(words: &[OsString]) -> io::Result<(Output, bool)> {
     let mut signals = Signals::new([SIGTERM, SIGHUP])?;
     let handle = signals.handle();
     let mut said = File::from(memfd_create("said", MemfdFlags::CLOEXEC)?);
@@ -432,8 +439,11 @@ fn attend(words: &[OsString]) -> io::Result<Output> {
     // Whoever ends this one takes the terminal away from the other. The
     // session goes on.
     let pid = Pid::from_child(&child);
+    let dismissed = Arc::new(AtomicBool::new(false));
+    let told = dismissed.clone();
     let waiter = thread::spawn(move || {
         for _ in signals.forever() {
+            told.store(true, Ordering::Relaxed);
             let _ = kill_process(pid, Signal::TERM);
         }
     });
@@ -443,11 +453,12 @@ fn attend(words: &[OsString]) -> io::Result<Output> {
     let mut stderr = Vec::new();
     said.rewind()?;
     said.take(4096).read_to_end(&mut stderr)?;
-    Ok(Output {
+    let output = Output {
         status: status?,
         stdout: Vec::new(),
         stderr,
-    })
+    };
+    Ok((output, dismissed.load(Ordering::Relaxed)))
 }
 
 #[cfg(test)]

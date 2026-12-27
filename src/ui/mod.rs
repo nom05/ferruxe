@@ -17,7 +17,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Widget};
+use ratatui::widgets::{Block, BorderType, Clear, Widget};
 
 use crate::config::Icons;
 use crate::core::{Mode, Severity, Sign, State, layout};
@@ -138,6 +138,7 @@ fn render(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     if let Some((place, claude)) = claude.filter(|(_, w)| !w.focused) {
         window::render(buffer, area, place, claude, cx);
     }
+    insistence(buffer, area, cx);
     if state.show_hints {
         popup::hints(buffer, area, cx);
     }
@@ -403,6 +404,30 @@ fn status(buffer: &mut Buffer, area: Rect, cx: &Context) {
 }
 
 /// The last line: messages or what is being typed, and the pending command.
+/// A notice that is to be read whole, over what there is at the bottom.
+fn insistence(buffer: &mut Buffer, area: Rect, cx: &Context) {
+    let Some((severity, notice)) = cx.state.notice.as_ref().filter(|_| cx.state.insists) else {
+        return;
+    };
+    let lines = jobs::wrapped(&text::sanitize(notice), usize::from(area.width) - 2);
+    let rows = (lines.len() as u16).min(area.height);
+    let place = Rect::new(area.x, area.bottom() - rows, area.width, rows);
+    Clear.render(place, buffer);
+    buffer.set_style(place, cx.palette.base());
+    for (row, line) in place.rows().zip(&lines) {
+        let line = text::truncate_end(line, usize::from(area.width) - 2);
+        buffer.set_string(row.x + 1, row.y, &line, notice_style(*severity, cx));
+    }
+}
+
+fn notice_style(severity: Severity, cx: &Context) -> Style {
+    match severity {
+        Severity::Info => cx.palette.secondary(),
+        Severity::Warning => cx.palette.fg(cx.palette.theme.pending),
+        Severity::Error => cx.palette.fg(cx.palette.theme.error),
+    }
+}
+
 fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> {
     let state = cx.state;
     let width = usize::from(area.width);
@@ -438,11 +463,7 @@ fn message(buffer: &mut Buffer, area: Rect, cx: &Context) -> Option<(u16, u16)> 
         let text = text::truncate_end(&text, pending_at.saturating_sub(2));
         buffer.set_string(area.x + 1, area.y, &text, style);
     } else if let Some((severity, notice)) = &state.notice {
-        let style = match severity {
-            Severity::Info => cx.palette.secondary(),
-            Severity::Warning => cx.palette.fg(cx.palette.theme.pending),
-            Severity::Error => cx.palette.fg(cx.palette.theme.error),
-        };
+        let style = notice_style(*severity, cx);
         let notice = text::sanitize(notice);
         let notice = text::truncate_end(&notice, pending_at.saturating_sub(2));
         buffer.set_string(area.x + 1, area.y, &notice, style);

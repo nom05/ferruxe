@@ -14,6 +14,7 @@ use crate::claude::Order;
 use crate::config::{Place, View};
 use crate::i18n::Text;
 use crate::input::{Key, KeyCode, parse_keys, terminal};
+use crate::multiplexer::Multiplexer;
 use crate::ops::JobView;
 
 /// The longest text that may come for the clipboard, once decoded.
@@ -324,6 +325,30 @@ impl State {
     pub fn not_opening(&mut self) {
         self.opening = None;
         self.returning = None;
+    }
+
+    /// Whether it is at work, or about to be.
+    fn is_window_busy(&self) -> bool {
+        let works = |w: &Window| {
+            let long = |(start, last): (Duration, Duration)| last > start + WORK;
+            !w.ended && w.streak.is_some_and(long)
+        };
+        self.opening.is_some() || self.window.as_ref().is_some_and(works)
+    }
+
+    /// Goes on in a multiplexer if nothing would be cut short.
+    pub(super) fn move_into(&mut self, one: Multiplexer) {
+        let why = if !self.operations.is_empty() {
+            "multiplexer-busy"
+        } else if self.is_window_busy() {
+            "multiplexer-claude-busy"
+        } else if !matches!(self.mode, Mode::Normal) {
+            // The user is with something else by now.
+            return self.info("nothing-done");
+        } else {
+            return self.effects.push(Effect::Move(one));
+        };
+        self.insist(Severity::Error, &Text::new(why).with("name", one.name()));
     }
 
     /// What a key for Claude Code may change on the screen on its own. The rest

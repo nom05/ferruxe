@@ -147,6 +147,8 @@ pub enum Effect {
         spot: Spot,
     },
     EditConfig,
+    /// Which one to go on in: this, or the first that is installed.
+    FindMultiplexer(Option<Multiplexer>),
     /// Go on in a multiplexer.
     Move(Multiplexer),
     Suspend,
@@ -226,6 +228,8 @@ pub enum Message {
     Notice(Severity, Text),
     /// There was something to look at before this could be carried out.
     Again(Box<Effect>),
+    /// The one to go on in, or why not.
+    FoundMultiplexer(Result<Multiplexer, Text>),
     Job(Event),
     Claude(crate::claude::News),
     /// What a command with `%m` or `%u` printed.
@@ -384,6 +388,9 @@ pub struct State {
     /// `--choose-file`: `Enter` picks an archive instead of going into it.
     pub choosing: bool,
     pub notice: Option<(Severity, String)>,
+    /// The notice is to be read whole: it takes the room that it needs, and
+    /// only a key takes it away.
+    pub insists: bool,
     pub show_hints: bool,
     pub wrap: bool,
     pub preview: Option<Preview>,
@@ -484,6 +491,7 @@ impl State {
             users: Users::default(),
             choosing: false,
             notice: None,
+            insists: false,
             show_hints: false,
             wrap: false,
             preview: None,
@@ -903,7 +911,28 @@ impl State {
     }
 
     pub fn notify(&mut self, severity: Severity, text: &Text) {
-        self.notice = Some((severity, self.catalog().text(text)));
+        let text = self.catalog().text(text);
+        if self.insists && self.notice.is_some() && severity != Severity::Error {
+            // It waits its turn where they all are.
+            self.log(text);
+        } else {
+            self.insists = false;
+            self.notice = Some((severity, text));
+        }
+    }
+
+    /// Says something long that nobody should miss.
+    fn insist(&mut self, severity: Severity, text: &Text) {
+        self.insists = false;
+        self.notify(severity, text);
+        self.insists = true;
+    }
+
+    fn log(&mut self, text: String) {
+        self.messages.push_back(text);
+        if self.messages.len() > 100 {
+            self.messages.pop_front();
+        }
     }
 
     fn info(&mut self, text: impl Into<Text>) {
@@ -1656,6 +1685,8 @@ impl State {
             }
             Message::Notice(severity, text) => self.notify(severity, &text),
             Message::Again(effect) => self.effects.push(*effect),
+            Message::FoundMultiplexer(Ok(one)) => self.move_into(one),
+            Message::FoundMultiplexer(Err(why)) => self.warn(why),
             Message::Job(event) => self.job_event(event),
             Message::Claude(news) => self.claude_news(news),
         }
@@ -1856,11 +1887,9 @@ impl State {
         }
         if let Some((_, text)) = &self.notice
             && self.messages.back() != Some(text)
+            && !(self.insists && self.messages.contains(text))
         {
-            self.messages.push_back(text.clone());
-            if self.messages.len() > 100 {
-                self.messages.pop_front();
-            }
+            self.log(text.clone());
         }
         self.finish();
     }

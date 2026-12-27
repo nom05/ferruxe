@@ -411,6 +411,7 @@ output-late = la sortie de « { $title } » arrive trop tard : ignorée
 ## commands
 
 cmd-cd = changer de répertoire
+cmd-multiplexer = passer dans tuios, zellij ou tmux
 cmd-claude = laisser Claude voir le panneau, à côté
 cmd-pwd = afficher le répertoire
 cmd-mkdir = créer des répertoires
@@ -867,6 +868,13 @@ config-claude-model = model doit être un modèle de Claude Code, comme haiku, s
 beside-directories = les répertoires ne s'ouvrent pas dans l'éditeur
 beside-silent = nvim ne répond pas : il attend peut-être une réponse de votre part
 beside-failed = { $name } ne l'a pas ouvert : { $why }
+multiplexer-usage = tapez :multiplexer, ou avec l'un de ceux-ci : tuios, zellij ou tmux
+multiplexer-choosing = avec --choose-file, ferruxe ne passe pas dans un multiplexeur
+multiplexer-inside = ferruxe est déjà dans { $name }
+multiplexer-missing = { $name } n'est pas installé
+multiplexer-none = aucun n'est installé : tuios, zellij ou tmux
+multiplexer-busy = Je ne peux pas passer dans { $name } avec des opérations en cours : elles seraient interrompues. Attendez leur fin ou annulez-les (Ctrl-w j et dd), puis répétez :multiplexer.
+multiplexer-claude-busy = Je ne peux pas passer dans { $name } pendant que Claude travaille : il serait interrompu. Attendez qu'il ait fini, puis répétez :multiplexer.
 multiplexer-failed = { $name } n'a pas pu s'ouvrir : { $why }
 multiplexer-updated = ferruxe a été mis à jour : fermez-le et rouvrez-le avant de le passer dans un multiplexeur
 multiplexer-left = ferruxe est toujours ouvert dans { $name }. Pour y revenir : { $command }
