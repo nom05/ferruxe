@@ -621,6 +621,10 @@ Comprobado con tuios 0.13.3, zellij 0.46.2, tmux 3.8a y nvim 0.13.0.
 - **La sesión de tuios se cierra unos milisegundos después de volver a la terminal:** primero
   se suelta el cliente, porque al revés tuios diría que lo han matado.
 
+- **zellij apunta el nombre de sus sesiones en la caché del `HOME`** (`~/.cache/zellij`). Desde
+  otro `HOME` solo se ve un código y la orden para volver no la encuentra. Con el uso normal
+  no pasa; con `scripts/sandbox.sh` sí, y por eso da él la orden buena al soltarse.
+
 ### Claude y SSH
 
 - **Una conversación sin nada dicho no se reanuda**, porque Claude Code no la guarda y daría

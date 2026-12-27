@@ -12,7 +12,8 @@
 # la papelera de ferruxe siguen en la carpeta de prueba, y el límite se pone
 # siempre, también con argumentos.
 #
-# Al salir pregunta si borra la carpeta.
+# Al salir pregunta si borra la carpeta. Si con `:multiplexer` te has soltado y
+# ferruxe sigue abierto en ella, no lo pregunta: te dice cómo volver.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -83,6 +84,8 @@ if (($# == 0)); then
 fi
 status=0
 (
+    # `exec` lo conserva, y la sesión de `:multiplexer` lleva este número.
+    echo "$BASHPID" >"$box/.pid"
     cd "$box"
     ferruxe="$root/target/$profile/ferruxe"
     if [[ $claude ]]; then
@@ -110,6 +113,59 @@ status=0
     unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME XDG_CACHE_HOME
     HOME=$box exec "$ferruxe" "$@"
 ) || status=$?
+
+session=ferruxe-$(<"$box/.pid")
+
+# zellij con el HOME y la caché que tenía ferruxe: ahí apunta los nombres.
+zellij_there() (
+    if [[ ! $claude ]]; then
+        export HOME=$box
+        unset XDG_CACHE_HOME
+    fi
+    zellij "$@"
+)
+
+# El multiplexor en el que sigue abierto, si lo está.
+where_it_is() {
+    # Con el nombre entero. No vale `-w`: tuios le pega los colores.
+    local name="$session([^0-9]|\$)"
+    if type -P tuios >/dev/null && grep -Eq -- "$name" <<<"$(tuios ls 2>/dev/null)"; then
+        echo tuios
+    elif type -P tmux >/dev/null && tmux has-session -t "=$session" 2>/dev/null; then
+        echo tmux
+    elif type -P zellij >/dev/null &&
+        grep -v EXITED <<<"$(zellij_there ls -n 2>/dev/null)" | grep -E -- "$name" >/dev/null; then
+        echo zellij
+    fi
+}
+
+one=$(where_it_is)
+if [[ $one ]]; then
+    # tuios cierra la suya un momento después de salir de ferruxe.
+    sleep 0.5
+    one=$(where_it_is)
+fi
+if [[ $one ]]; then
+    case $one in
+    tuios) back="tuios attach $session --terminal-mode" ;;
+    tmux) back="tmux attach -t $session" ;;
+    # Con tu HOME solo se vería un código.
+    zellij)
+        back="zellij attach $session"
+        if [[ ! $claude ]]; then
+            back="HOME=$box ${XDG_CACHE_HOME:+XDG_CACHE_HOME= }$back"
+        fi
+        ;;
+    esac
+    cat <<TEXT
+
+ferruxe sigue abierto en $box. Desde esta terminal se vuelve con:
+  $back
+Cuando salgas de él, puedes borrar la carpeta:
+  rm -rf -- $box
+TEXT
+    exit "$status"
+fi
 
 # Se pregunta: ahí, o en su papelera, puede haber algo que hayas traído de fuera.
 answer=
