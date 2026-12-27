@@ -129,7 +129,7 @@ Con varios ficheros seleccionados o marcados se abre tu editor. Se explica en
 | Teclas | Acción |
 | --- | --- |
 | `<f3>`, `<f4>` | Ver y editar |
-| `o`, `O` | Editar al lado o en una pestaña de tu multiplexor los mismos ficheros que copiaría `yy`. Fuera de un multiplexor, a pantalla completa |
+| `o`, `O` | Editar [al lado](multiplexer.md) o en una pestaña de tu multiplexor los mismos ficheros que copiaría `yy`. Fuera de un multiplexor, a pantalla completa |
 | `<f5>`, `<f6>` | Copiar o mover al otro panel |
 | `<f7>` | Crear un directorio |
 | `<f8>` | Enviar a la papelera |

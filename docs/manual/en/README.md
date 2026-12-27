@@ -28,6 +28,7 @@ Keys are written as in Vim: `<c-w>` is Ctrl and w, `<a-i>` is Alt and i, and
 - [Archives](archives.md)
 - [Comparing directories](compare.md)
 - [Claude at the side](claude.md)
+- [At the side and in a multiplexer](multiplexer.md)
 
 ## Reference
 

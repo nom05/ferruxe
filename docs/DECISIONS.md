@@ -540,13 +540,83 @@ Lo que la sección 15 de la especificación no dice.
   no se pisan, y gana lo último que se eligió. Se guarda también si se sale con `ZQ`.
 - **El saludo va en `companyAnnouncements`** y no en un *hook*, que saldría con «SessionStart
   says:» delante. No va en las líneas del logo, porque Claude Code no lo permite.
-- **Código que nadie llama, a propósito.** Lo que mudaba ferruxe a zellij o tmux se queda
-  para la orden `:multiplexer` de una fase posterior: `claude/wrap.rs`, `core/luggage.rs`,
-  `FERRUXE_MOVED_FROM`, `Order::Move`, `Opened::Outside`, `Quit::Moved`, `Term::hand_over`,
-  `App::move_into`, `State::pack`, `State::moved`, `needs_to_move`, `Multiplexer` con
-  `around`, y los textos `multiplexer-failed` y `claude-move-busy`. No se borra por estar sin
-  uso. Lo que se decidió de la mudanza sigue en la fase 8.
+- **La mudanza a un multiplexor** se quedó sin uso en esta fase y a propósito. La fase 8c la
+  recoge en `multiplexer/travel.rs` y la separa de `:claude`.
 - **Con `[claude] open`**, si la ventana no se abre, ferruxe sigue escuchando como antes: ahí
   se puede conectar a mano otro Claude Code.
 - **Si Claude Code quita la pantalla completa** (`CLAUDE_CODE_NO_FLICKER`), el modo clásico
   también cabe en el recuadro, pero sin historial: `vt100` se usa sin él.
+
+## Fase 8c: al lado y en un multiplexor
+
+Comprobado con tuios 0.13.3, zellij 0.46.2, tmux 3.8a y nvim 0.13.0.
+
+### Al lado
+
+- **`--workspace new` no existe en tuios 0.13.3:** quiere un número. Se pide `new`, como dice
+  la sección 17, y si tuios rechaza esa opción se usa el primer espacio vacío que dé
+  `list-workspaces`. Si no hay ninguno, la ventana se abre en el espacio actual.
+- **Nombres que no son UTF-8.** tmux los pasa enteros; zellij los rechaza y tuios los cambia.
+  Para esos dos, si alguna ruta o el directorio no lo es, las palabras van escritas en ASCII
+  y las deshace el `printf '%b'` del `/bin/sh` que ya se usaba.
+- **Un directorio con `#` en tmux** va por el mismo camino: tmux ejecutaría lo que hubiera en
+  un `#( )` de `-c`.
+- **Nombres con un salto de línea** se abren siempre en un nvim nuevo sin `--listen`: el
+  `--remote` de nvim los corta y pierde los que van detrás.
+- **`o` abre lo que no sea un fichero normal** solo si es un enlace que lleva a uno. Lo demás
+  se salta, como los directorios. Un enlace roto o una tubería avisan con el texto de `F4`.
+- **Un directorio marcado y ficheros suyos:** se abren los ficheros. El recorte de lo que
+  está dentro de otra cosa marcada es de `yy`, para no copiar dos veces.
+- **`o` deja las marcas quitadas y el cursor en el primero**, como `yy`.
+- **Dentro de un comprimido**, `o` abre solo el fichero del cursor, como `<cr>`: la cuenta y
+  las marcas no valen ahí.
+- **`O` abre un nvim sin `--listen`:** el de al lado es el de `o`.
+- **Los `o` van de uno en uno.** Si el nvim de al lado está arrancando, el segundo espera a
+  que escuche, 3 s como mucho. La interfaz no espera nunca.
+- **El socket de nvim**, sin `$XDG_RUNTIME_DIR`, va con el estado guardado. Si no cabe en los
+  107 bytes de una dirección, cada `o` abre un panel.
+- **El nombre de la pestaña** es el del programa, sin nada más que letras, cifras, `.`, `_` y
+  `-`: los multiplexores leen otras cosas en él.
+- **GNU screen dentro de zellij** no se distingue de zellij, porque screen no dice qué
+  terminal tiene. Ahí `o` abre un panel de zellij.
+
+### La mudanza
+
+- **Cómo sabe el de antes si el otro sigue vivo.** El nuevo borra el fichero del equipaje y
+  se queda con un cerrojo (`flock`) sobre él. Al volver, el de antes prueba a cogerlo: si no
+  puede, sigue abierto y dice cómo volver.
+- **El nuevo borra el fichero cuando ya está listo**, no al leerlo. Si su configuración falla
+  antes, el de antes lo sabe y sigue.
+- **En tuios se espera a que llegue antes de enseñar la sesión**, 10 s como mucho: si no,
+  un fallo dejaría una sesión vacía en la pantalla.
+- **Si `attach` falla en menos de 5 s**, se cierra la sesión nueva y sigue el de antes. No
+  cuenta como fallo una señal ni una terminal que ya no existe: es la conexión perdida.
+- **El motivo de un fallo** es la primera línea que el multiplexor escriba en su salida de
+  errores, que se guarda en memoria mientras dura.
+- **Las variables de un multiplexor de más afuera** se quitan al llamar al nuevo. Si no, tmux
+  se niega a abrirse.
+- **Cómo volver, al llegar, no lo quita otro aviso**, solo una tecla. Tampoco los de no poder
+  mudarse ni el de SSH, que ocupan las líneas que necesiten. Los que lleguen mientras tanto
+  se leen en `:messages`.
+- **Las carpetas de prácticas del cursillo viajan** con sus pestañas, y las borra el nuevo.
+- **Con una orden a medias** (Visual, `:`, renombrar) cuando el multiplexor está listo, no se
+  muda: «no se ha hecho nada».
+
+- **El tamaño de la terminal se mira en cada vuelta del bucle**, sin esperar al aviso de
+  crossterm. Un multiplexor cambia el del panel varias veces seguidas al abrirse y ese aviso
+  se perdía: 13 de 200 mudanzas a tuios se quedaban en «Terminal pequeña». Ahora, 0 de 200.
+- **La sesión de tuios se cierra unos milisegundos después de volver a la terminal:** primero
+  se suelta el cliente, porque al revés tuios diría que lo han matado.
+
+### Claude y SSH
+
+- **Una conversación sin nada dicho no se reanuda**, porque Claude Code no la guarda y daría
+  un error. ferruxe la da por empezada con el primer `Intro` en el recuadro, o con el
+  cursillo. Si no, abre una nueva.
+- **Tras mudarse, el foco queda en los ficheros**, y el recuadro escondido sigue escondido.
+- **`Claude está abriéndose`** cuenta como trabajando: no se muda.
+- **Si la mudanza falla**, Claude ya se había cerrado: se vuelve a abrir con su conversación.
+- **El aviso por SSH** espera a que no se esté escribiendo ni en Claude, para que se lea. No
+  sale al deshacer ni al vaciar la papelera.
+- **Las respuestas sobre Claude** (el permiso y el modelo) se escriben antes de salir. Antes
+  podían perderse si se salía en el mismo instante.

@@ -17,6 +17,15 @@ first time. Nothing runs until you type the command, and it ends with ferruxe. I
 another window instead. ferruxe asks which model to use and how much effort each time, only
 for that session, unless `model` and `effort` say it. It needs Claude Code, that is not included.
 
+**An editor at the side, and a session that outlives the connection.** Inside tuios, zellij
+or tmux, `o` opens the files in an nvim at the side, and the next `o` goes to that same one.
+`O` opens them in a tab, and `,t` and `,T` do the same with a shell. Outside, `:multiplexer`
+moves ferruxe into one of the three with everything: tabs, registers, lists, what can be
+undone and the conversation with Claude. If the connection is lost, ferruxe goes on there,
+and it tells you how to come back. Over SSH, it warns you when a long copy would be cut
+short. **`,t` changes:** inside a multiplexer it opens a shell at the side and no longer
+uses `$TERMINAL`.
+
 **Lists you can work on.** `Ctrl-q` in the finder, `%u` and `:compare` now open a
 pane with files from any directories, instead of a window. Everything works there:
 `3dd`, `V`, `cw`, `.`, `u`, `=`… New keys: `gf` goes to the directory of a file,

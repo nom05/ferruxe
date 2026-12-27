@@ -59,7 +59,7 @@ actúan sobre lo marcado o, si no hay nada, sobre el fichero actual.
 | Orden | Qué hace |
 | --- | --- |
 | `:claude` | [Abre Claude Code al lado](claude.md), que ve el panel. Admite `curso`, `on` y `off` |
-| `:multiplexer` | Pasa a tuios, zellij o tmux con todo lo que tienes. Admite el nombre de uno |
+| `:multiplexer` | [Pasa a tuios, zellij o tmux](multiplexer.md) con todo lo que tienes. Admite el nombre de uno |
 | `:sync` | Lleva al otro panel este directorio, o el que digas |
 | `:focus` | Cambia de panel: `other`, `left` o `right` |
 | `:view` | Muestra u oculta la vista previa |

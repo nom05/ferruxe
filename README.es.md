@@ -15,6 +15,8 @@ Vim. Copia deprisa sin arriesgar tus ficheros, y casi todo se puede deshacer.
 - **Archivos comprimidos como carpetas**, renombrado en bloque con tu editor y comparación de directorios.
 - **Claude al lado,** si lo pides: busca ficheros y te los enseña como lista. Solo mira y
   señala.
+- **Se entiende con tuios, zellij y tmux:** el editor se abre al lado, y con `:multiplexer`
+  ferruxe sigue vivo si se corta la conexión.
 - **Importa tu `vifmrc`** sin ejecutarlo.
 - En español, inglés, francés y galego.
 

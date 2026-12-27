@@ -23,7 +23,8 @@ You need Claude Code installed, with your account. ferruxe does not include it.
 
 Without one of these commands nothing is running. Leaving ferruxe closes Claude Code too,
 without asking: it keeps your conversations. The next time you have to ask for it again.
-While it is connected, the status bar says `Claude`.
+While it is connected, the status bar says `Claude`. With [`:multiplexer`](multiplexer.md)
+the conversation goes on in the multiplexer.
 
 If you leave Claude Code with `/exit`, the window goes away. If it ends with an error, it
 stays with the last thing it said, and the first key takes it away.

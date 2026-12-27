@@ -543,7 +543,7 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 9. **Claude dentro de ferruxe.** `:claude` abre Claude Code en un recuadro propio, fijo o flotante, sin multiplexor (sección 16). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-41.
 10. **Al lado y en un multiplexor.** `o` y `,t` abren al lado, `O` y `,T` en una pestaña, y `:multiplexer` mete ferruxe en uno (sección 17). *Hecha cuando* pasan todas las X y siguen pasando las demás pruebas.
 
-Las fases 1 a 8b están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
+Las fases 1 a 8c están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
 ## 12. Idiomas, manual y README
 
@@ -1189,7 +1189,7 @@ Se mira la primera vez que hace falta y se recuerda. No cuesta nada al arrancar.
 | | tuios | zellij | tmux |
 | --- | --- | --- | --- |
 | Al lado | `tuios split-window right --cwd DIR -- …` | `zellij run --direction right --close-on-exit --cwd DIR -- …` | `tmux split-window -h -t $TMUX_PANE -c DIR …` |
-| En pestaña | `tuios new-window NOMBRE --workspace new --cwd DIR -- …` | `zellij action new-tab --name NOMBRE --close-on-exit --cwd DIR -- …` | `tmux new-window -n NOMBRE -c DIR …` |
+| En pestaña | `tuios new-window NOMBRE --workspace new --cwd DIR -- …`; las versiones que no admiten `new`, con el número del primer espacio vacío | `zellij action new-tab --name NOMBRE --close-on-exit --cwd DIR -- …` | `tmux new-window -n NOMBRE -c DIR …` |
 | Dar el foco | `tuios focus-window ID` | `zellij action focus-pane-id ID` | `tmux select-window -t ID` y `tmux select-pane -t ID` |
 
 - Los argumentos van separados. En tmux, un `;` al final de una palabra se escapa, como ya hace `wrap.rs`, y nunca se le da una sola palabra, porque la lee con un shell.

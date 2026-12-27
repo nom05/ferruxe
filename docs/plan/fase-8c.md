@@ -16,7 +16,7 @@ Un commit por paso, en el orden de la sección 17.
 6. [x] Soltarse y salir. X-15, X-16, X-17.
 7. [x] El recuadro de Claude: `--session-id` y `--resume`. X-18.
 8. [x] El aviso por SSH. X-19.
-9. [ ] Catálogos, manual, `DECISIONS.md` y notas de la versión.
+9. [x] Catálogos, manual, `DECISIONS.md` y notas de la versión.
 
 ## Cómo
 
@@ -31,4 +31,28 @@ Un commit por paso, en el orden de la sección 17.
 
 ## Qué prueba cubre cada criterio
 
-Se rellena al acabar.
+`m` es `tests/multiplexer.rs`; `real`, `tests/multiplexers_real.rs` (con `-- --ignored`); `c`,
+`tests/claude_program.rs`; `mod`, `side` y `travel`, las de `src/multiplexer/`.
+
+| Criterio | Dónde |
+| --- | --- |
+| X-01 | `m`: `x01_…` |
+| X-02 | `m`: `x02_names_arrive_whole`; `mod`: `x02_…`; `real`: `x02_…_keeps_the_names` |
+| X-03 | `m`, `mod`, `side`: `x03_…`; `real`: `x03_…_opens_shells` |
+| X-04 | `m`: `x04_…`; `real`: `x04_…_edits_at_the_side` |
+| X-05 | `m`: `x05_…`, con un nvim de mentira: el de verdad contesta hasta con una pregunta en pantalla |
+| X-06 | `m`, `side`: `x06_…` |
+| X-07 | `mod`: `x07_…`; `m`: `x03_outside_and_in_screen_…`; `real`: `x07_…` |
+| X-08 | `m`: `x08_…` |
+| X-09 | `m`, `travel`: `x09_…`; `real`: `x09_…_goes_and_ends`; `tests/terminal.rs`: `x09_…` |
+| X-10 | `tests/claude.rs`: `x10_…`; `m`: `x10_all_of_it_travels` |
+| X-11 | `m`, `travel`: `x11_…`; `real`: `x11_…_finds_an_old_server` |
+| X-12 | `m`: `x12_…`; `real`: `x09_…` |
+| X-13 | `m`: `x13_…`; `c`: `x13_claude_is_not_cut_short` |
+| X-14 | `m`: `x14_…`; `c`: `x18_if_it_cannot_be_…` |
+| X-15 | `m`: `x15_…`; `real`: `x15_…_detaches`, `x15_…_outlives_the_connection`, `x15_…_comes_back` |
+| X-16 | `m`: `x16_…`; `real`: `x09_…` y el final de `x04_…` |
+| X-17 | `m`: `x12_…` y `x15_…`; `real`: `x09_…` |
+| X-18 | `c`: `x18_…`, con un Claude Code de mentira. **Falta a mano**, con el de verdad |
+| X-19 | `m`, `mod`: `x19_…`; y a mano, copiando 2 GB desde un disco de 10 MB/s |
+| X-20 | `m`: `x20_…`; R-06 medido: 4,7 ms, igual que la fase 8b en la misma máquina |

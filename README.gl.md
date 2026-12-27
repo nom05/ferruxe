@@ -15,6 +15,8 @@ os teus ficheiros, e case todo se pode desfacer.
 - **Arquivos comprimidos como cartafoles**, renomeado en bloque co teu editor e comparación de directorios.
 - **Claude ao lado,** se o pides: busca ficheiros e amósachos como lista. Só mira e
   sinala.
+- **Enténdese con tuios, zellij e tmux:** o editor ábrese ao lado, e con `:multiplexer`
+  ferruxe segue vivo se se corta a conexión.
 - **Importa o teu `vifmrc`** sen executalo.
 - En galego, español, inglés e francés.
 

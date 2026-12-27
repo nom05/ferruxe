@@ -23,7 +23,8 @@ Hace falta tener instalado Claude Code, con tu cuenta. ferruxe no lo incluye.
 
 Sin una de estas órdenes no hay nada en marcha. Al salir de ferruxe se cierra también
 Claude Code, sin preguntar: él guarda tus conversaciones. La próxima vez hay que volver a
-pedirlo. Mientras está conectado, la barra de estado dice `Claude`.
+pedirlo. Mientras está conectado, la barra de estado dice `Claude`. Con
+[`:multiplexer`](multiplexer.md) la conversación sigue en el multiplexor.
 
 Si sales de Claude Code con `/exit`, el recuadro desaparece. Si se cierra por un error, se
 queda con lo último que dijo, y la primera tecla lo quita.

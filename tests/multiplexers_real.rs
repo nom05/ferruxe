@@ -4,8 +4,11 @@
 
 mod common;
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::Write;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -37,6 +40,11 @@ fn run_in(home: &Path, words: &[&str]) -> Output {
 impl Real {
     /// ferruxe in a terminal without multiplexers, and `:multiplexer`.
     fn moved(one: &'static str, options: &[&str]) -> Self {
+        Self::moved_after(one, options, |_| ())
+    }
+
+    /// With something done in its home before anything else.
+    fn moved_after(one: &'static str, options: &[&str], before: impl FnOnce(&Path)) -> Self {
         let env = [
             ("PATH", "/usr/bin:/bin"),
             ("XDG_RUNTIME_DIR", "@/run"),
@@ -58,6 +66,7 @@ impl Real {
             for name in ["primero", "segundo", "ter cero"] {
                 fs::write(dir.join(name), format!("esto es {name}\n")).unwrap();
             }
+            before(home);
         });
         s.shows("primero");
         let mut real = Self { s, one };
@@ -105,6 +114,18 @@ impl Real {
 
     fn has_session(&self) -> bool {
         self.sessions().contains(&self.session())
+    }
+
+    /// tuios closes its session just after its client has gone.
+    fn is_closed(&self) -> bool {
+        let start = std::time::Instant::now();
+        while self.has_session() {
+            if start.elapsed() > Duration::from_secs(2) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
     }
 
     fn socket(&self) -> Option<PathBuf> {
@@ -195,7 +216,7 @@ fn goes_and_ends(one: &'static str) {
     real.s.keys("ZZ");
     assert!(real.s.end().success());
     real.s.assert_restored();
-    assert!(!real.has_session(), "{}", real.sessions());
+    assert!(real.is_closed(), "{}", real.sessions());
     let said = real.s.output();
     assert!(
         !said.contains("sigue abierto") && !said.contains("killed"),
@@ -294,6 +315,205 @@ fn opens_shells(one: &'static str) {
     }
 }
 
+/// The order that it gave leads to it, in another terminal.
+fn comes_back(one: &'static str) {
+    let mut real = Real::moved(one, &[]);
+    real.detach();
+    assert!(real.s.end().success());
+    real.s.shows("Para volver: ");
+    let said = real.s.output();
+    let (_, way) = said.rsplit_once("Para volver: ").unwrap();
+    let words: Vec<&str> = way.trim().split(' ').collect();
+    let home = real.s.home.to_str().unwrap();
+    let run = format!("{home}/run");
+    let env = [
+        ("HOME", home),
+        ("XDG_RUNTIME_DIR", &run),
+        ("TMUX_TMPDIR", &run),
+    ];
+    let program = PathBuf::from("/usr/bin").join(words[0]);
+    let mut other = Session::with(&program, &words[1..], &env, |_| ());
+    other.shows("segundo");
+    std::thread::sleep(Duration::from_millis(500));
+    other.keys(":touch desde-lejos\r");
+    other.wait_for("the file", |_| real.s.home.join("d/desde-lejos").exists());
+    other.keys("ZQ");
+    assert!(other.end().success());
+    assert!(real.is_closed(), "{}", real.sessions());
+}
+
+/// Its server is of another day, with another environment.
+fn finds_an_old_server(one: &'static str) {
+    let real = Real::moved_after(one, &[], |home| {
+        let words = match one {
+            "tuios" => vec!["tuios", "new", "vieja", "--detach"],
+            _ => vec!["tmux", "new-session", "-d", "-s", "vieja"],
+        };
+        let words = [
+            &[
+                "/usr/bin/env",
+                "VIEJO=1",
+                "MIO=viejo",
+                "PATH=/usr/bin:/bin:/vieja",
+            ][..],
+            &words,
+        ]
+        .concat();
+        assert!(run_in(home, &words).status.success());
+    });
+    let env = environment(real.inner().unwrap());
+    assert!(
+        env.contains("\nMIO=de antes\n") && env.contains("\nPATH=/usr/bin:/bin\n"),
+        "{env}"
+    );
+    assert!(!env.contains("VIEJO"), "{env}");
+    let pane = if one == "tuios" {
+        "TUIOS_PANE_ID="
+    } else {
+        "TMUX_PANE="
+    };
+    assert!(env.contains(pane) && env.contains("\nTERM="), "{env}");
+    // The other session is not touched.
+    assert!(real.sessions().contains("vieja"));
+}
+
+const HARD: [&[u8]; 10] = [
+    b"$x `y` %c",
+    b"-rf",
+    b"a b",
+    b"b\xff\xfe",
+    b"fin;",
+    b"fin\\;",
+    b"it's \"q\"",
+    b"new\nline",
+    b"#{x} #(y)",
+    b"~",
+];
+
+/// The editor gets the names as they are in the disk.
+fn keeps_the_names(one: &'static str) {
+    for dir in [&b"raro"[..], b"raro #{x} \xff;"] {
+        let mut real = Real::moved_after(one, &[], |home| {
+            let place = home.join("d").join(OsStr::from_bytes(dir));
+            fs::create_dir(&place).unwrap();
+            for name in HARD {
+                fs::write(place.join(OsStr::from_bytes(name)), "").unwrap();
+            }
+            let editor = home.join("mio");
+            fs::write(
+                &editor,
+                "#!/bin/sh\nprintf '%s\\0' \"$PWD\" \"$@\" > ~/tmp; mv ~/tmp ~/vistos\n",
+            )
+            .unwrap();
+            fs::set_permissions(&editor, fs::Permissions::from_mode(0o755)).unwrap();
+            let config = format!(
+                "[behavior]\nconfine = \"{0}\"\neditor = \"{0}/mio\"\n",
+                home.display()
+            );
+            fs::write(home.join("conf.toml"), config).unwrap();
+        });
+        let place = real.s.home.join("d").join(OsStr::from_bytes(dir));
+        let names = HARD.iter().map(|n| place.join(OsStr::from_bytes(n)));
+        let mut wanted: Vec<Vec<u8>> = names.map(|n| n.into_os_string().into_vec()).collect();
+        wanted.push(place.clone().into_os_string().into_vec());
+        wanted.sort();
+        let seen = real.s.home.join("vistos");
+        // The directory is the first one, and its files are all of them.
+        real.s.keys("ggl");
+        std::thread::sleep(Duration::from_millis(400));
+        for keys in ["gg50o", "gg50O"] {
+            real.s.keys(keys);
+            real.s.wait_for("the editor", |_| seen.exists());
+            let got = fs::read(&seen).unwrap();
+            fs::remove_file(&seen).unwrap();
+            let got = got.strip_suffix(b"\0").unwrap().split(|b| *b == 0);
+            let mut got: Vec<Vec<u8>> = got.map(<[u8]>::to_vec).collect();
+            got.sort();
+            assert_eq!(got, wanted, "{keys}");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
+
+/// One inside another: what counts is where ferruxe is.
+#[test]
+#[ignore = "with the real multiplexers"]
+fn x07_the_inner_one_is_used() {
+    const ZELLIJ: &str = "zellij options --default-shell /bin/sh --show-setup-screen false \
+                          --show-startup-tips false --show-release-notes false";
+    for (outer, inner, pane) in [
+        (
+            "tuios new fuera --detach && tuios attach fuera --terminal-mode",
+            "tmux new-session -s dentro",
+            "TMUX_PANE=%1\n",
+        ),
+        (
+            "tmux new-session -s fuera",
+            "tuios new dentro --detach && tuios attach dentro --terminal-mode",
+            "TUIOS_PANE_ID=",
+        ),
+        ("tmux new-session -s fuera", ZELLIJ, "ZELLIJ_PANE_ID="),
+    ] {
+        let env = [
+            ("PATH", "/usr/bin:/bin"),
+            ("XDG_RUNTIME_DIR", "@/run"),
+            ("TMUX_TMPDIR", "@/run"),
+            ("SHELL", "/bin/sh"),
+            ("PS1", "listo> "),
+        ];
+        let mut s = Session::with(Path::new("/bin/sh"), &["-c", outer], &env, |dir| {
+            let home = dir.parent().unwrap();
+            fs::create_dir(home.join("run")).unwrap();
+            fs::write(dir.join("primero"), "").unwrap();
+            let config = format!(
+                "[behavior]\nshell = true\nconfine = \"{}\"\n",
+                home.display()
+            );
+            fs::write(home.join("conf.toml"), config).unwrap();
+        });
+        let done = |s: &mut Session, line: &str, name: &str| {
+            let file = s.home.join(name);
+            for _ in 0..40 {
+                // Until there is a shell that listens.
+                s.keys(&format!("touch ../{name}\r"));
+                std::thread::sleep(Duration::from_millis(150));
+                if file.exists() {
+                    break;
+                }
+            }
+            assert!(file.exists(), "{outer} {inner}: {:?}", s.output());
+            s.keys(&format!("\x15{line}\r"));
+        };
+        done(&mut s, inner, "uno");
+        std::thread::sleep(Duration::from_millis(1000));
+        done(&mut s, &format!("{FERRUXE} --config ../conf.toml ."), "dos");
+        s.shows("primero");
+        std::thread::sleep(Duration::from_millis(500));
+        // The shell at the side is in the inner one: the outer has not got its
+        // variable.
+        s.keys(",t");
+        std::thread::sleep(Duration::from_millis(1000));
+        done(&mut s, "env > ../tres", "tercera");
+        s.wait_for("the variables", |s| s.home.join("tres").exists());
+        std::thread::sleep(Duration::from_millis(100));
+        let env = fs::read_to_string(s.home.join("tres")).unwrap();
+        assert!(env.contains(&format!("\n{pane}")), "{outer}: {env}");
+        for words in [&["tuios", "kill-server"][..], &["tmux", "kill-server"]] {
+            run_in(&s.home, words);
+        }
+        let sessions = run_in(&s.home, &["zellij", "ls", "-n", "-s"]);
+        for name in String::from_utf8_lossy(&sessions.stdout).lines() {
+            run_in(&s.home, &["zellij", "kill-session", name]);
+        }
+        for _ in 0..100 {
+            if !matches!(s.child.try_wait(), Ok(None)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
 macro_rules! real {
     ($($name:ident: $test:ident($one:expr);)*) => {
         $(#[test]
@@ -314,6 +534,14 @@ real! {
     x15_tuios_outlives_the_connection: outlives_the_connection("tuios");
     x15_zellij_outlives_the_connection: outlives_the_connection("zellij");
     x15_tmux_outlives_the_connection: outlives_the_connection("tmux");
+    x15_tuios_comes_back: comes_back("tuios");
+    x15_zellij_comes_back: comes_back("zellij");
+    x15_tmux_comes_back: comes_back("tmux");
+    x11_tuios_finds_an_old_server: finds_an_old_server("tuios");
+    x11_tmux_finds_an_old_server: finds_an_old_server("tmux");
+    x02_tuios_keeps_the_names: keeps_the_names("tuios");
+    x02_zellij_keeps_the_names: keeps_the_names("zellij");
+    x02_tmux_keeps_the_names: keeps_the_names("tmux");
     x04_tuios_edits_at_the_side: edits_at_the_side("tuios");
     x04_zellij_edits_at_the_side: edits_at_the_side("zellij");
     x04_tmux_edits_at_the_side: edits_at_the_side("tmux");

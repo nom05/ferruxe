@@ -53,6 +53,14 @@ The terminal sends the same for Ctrl-i and for Tab. Use `:forward`.
 They keep them. With the default ones of zellij, **`<c-q>` closes the whole of it**, and
 `<c-o>`, `<a-i>`, `<a-o>`, `<c-n>`, `<c-p>` and `<c-h>` do not arrive either: press `Ctrl-g`
 to let them all through, and `Ctrl-g` again to use its own. In tmux, press `<c-b>` twice.
+If you came in with [`:multiplexer`](multiplexer.md), zellij already lets them all through.
+
+## The connection was lost with ferruxe in a multiplexer
+
+It is still open. `tuios ls`, `zellij ls` or `tmux ls` give its name, that begins with
+`ferruxe-`, and this is [how to come back](multiplexer.md#detaching-and-coming-back). If it
+is not there, your system closes your programs when you disconnect: use
+`loginctl enable-linger`.
 
 ## The window of Claude closes or looks wrong
 

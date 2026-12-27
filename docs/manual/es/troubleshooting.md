@@ -52,7 +52,13 @@ La terminal envía lo mismo para Ctrl-i y para el tabulador. Usa `:forward`.
 Se las quedan ellos. Con las de fábrica de zellij, **`<c-q>` lo cierra entero**, y `<c-o>`,
 `<a-i>`, `<a-o>`, `<c-n>`, `<c-p>` y `<c-h>` tampoco llegan: pulsa `Ctrl-g` para que las
 deje pasar todas, y otra vez `Ctrl-g` para usar las suyas. En tmux, `<c-b>` se pulsa dos
-veces.
+veces. Si entraste con [`:multiplexer`](multiplexer.md), zellij ya las deja pasar todas.
+
+## Se cortó la conexión con ferruxe en un multiplexor
+
+Sigue abierto. `tuios ls`, `zellij ls` o `tmux ls` dan su nombre, que empieza por
+`ferruxe-`, y se vuelve [así](multiplexer.md#soltarte-y-volver). Si no aparece, tu sistema
+cierra tus programas al desconectarte: usa `loginctl enable-linger`.
 
 ## El recuadro de Claude se cierra o se ve mal
 

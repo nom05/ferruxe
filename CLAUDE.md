@@ -17,6 +17,7 @@ Gestor de ficheros TUI con la gramática de vifm. `docs/SPEC.md` manda.
 - Empaquetar: `scripts/package.sh x86_64-unknown-linux-musl`; versiones y avisos:
   `cargo test --test release`. Al cambiar de versión, también `packaging/aur/PKGBUILD`
 - Motor: `cargo test --test ops`; las que montan discos, con `-- --ignored`
+- Con tuios, zellij y tmux de verdad: `cargo test --test multiplexers_real -- --ignored`
 
 ## Reglas
 

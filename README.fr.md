@@ -15,6 +15,8 @@ Vim. Il copie vite sans mettre vos fichiers en danger, et presque tout s'annule.
 - **Archives comme des dossiers**, renommage en masse dans votre éditeur et comparaison de répertoires.
 - **Claude à côté,** si vous le demandez : il cherche des fichiers et les montre en liste. Il
   ne fait que regarder et indiquer.
+- **S'entend avec tuios, zellij et tmux :** l'éditeur s'ouvre à côté, et avec `:multiplexer`
+  ferruxe reste ouvert si la connexion est coupée.
 - **Importe votre `vifmrc`** sans l'exécuter.
 - En français, anglais, espagnol et galicien.
 
