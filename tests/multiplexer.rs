@@ -18,7 +18,9 @@ use common::session::Session;
 use common::{Harness, write};
 use ferruxe::core::{Effect, Message, Mode, Severity, Then};
 use ferruxe::i18n::Text;
+use ferruxe::input::Key;
 use ferruxe::multiplexer::{Multiplexer, Spot};
+use ferruxe::ops::{Event, JobState, JobView, Progress};
 
 /// Leaves its name and its words, and then does what the test wants: there may
 /// be a script for each one.
@@ -1126,4 +1128,103 @@ fn x13_operations_are_not_cut_short() {
     assert!(!h.screen().contains("No puedo pasar"));
     h.keys(":messages<cr>");
     assert!(h.screen().contains("otra cosa"), "{}", h.screen());
+}
+
+// --- The warning over SSH -----------------------------------------------
+
+/// Asks for an operation that never begins, and gives its number.
+fn submitted(h: &mut Harness, keys: &str) -> u64 {
+    let mut found = None;
+    for c in keys.chars() {
+        h.state.push_key(Key::char(c));
+        while let Some(effects) = h.state.step(true) {
+            for effect in effects {
+                match effect {
+                    Effect::Submit { id, .. } => found = Some(id),
+                    other => h.carry_out(vec![other]),
+                }
+            }
+        }
+    }
+    found.unwrap()
+}
+
+/// The queue says how it goes, and whether that worries ferruxe.
+fn worries(h: &mut Harness, id: u64, state: JobState, left: Option<u64>) -> Option<bool> {
+    let job = JobView {
+        id,
+        title: Text::raw("x"),
+        state,
+        progress: Progress::default(),
+        speed: 1,
+        left: left.map(Duration::from_secs),
+        conflicts: Vec::new(),
+        errors: Vec::new(),
+        failed: 0,
+    };
+    let effects = h.state.message(Message::Job(Event::Jobs(vec![job])));
+    effects.iter().find_map(|e| match e {
+        Effect::IsFragile { moving } => Some(*moving),
+        _ => None,
+    })
+}
+
+#[test]
+fn x19_a_long_copy_warns_once() {
+    const RUNS: JobState = JobState::Running;
+    let confined = "[behavior]\nconfine = \"@home@\"\n";
+    for (keys, moving, config) in [
+        ("yyhp", false, ""),
+        ("yyhP", true, ""),
+        ("yyhp", false, confined),
+    ] {
+        let mut h = Harness::twenty();
+        h.configure(config);
+        let id = submitted(&mut h, keys);
+        assert_eq!(worries(&mut h, id, JobState::Waiting, None), None);
+        h.advance(Duration::from_secs(20));
+        assert_eq!(
+            worries(&mut h, id, RUNS, Some(600)),
+            None,
+            "it has just begun"
+        );
+        h.advance(Duration::from_millis(4900));
+        assert_eq!(worries(&mut h, id, RUNS, Some(600)), None);
+        h.advance(Duration::from_millis(200));
+        assert_eq!(worries(&mut h, id, RUNS, None), None, "nobody knows");
+        assert_eq!(worries(&mut h, id, RUNS, Some(60)), None, "it is short");
+        assert_eq!(worries(&mut h, id, JobState::Paused, Some(600)), None);
+        // Keys wait for what is under way only for a while.
+        h.state.push_key(Key::char(':'));
+        h.state.step(false);
+        assert!(matches!(h.state.mode, Mode::Command(_)));
+        assert_eq!(
+            worries(&mut h, id, RUNS, Some(600)),
+            None,
+            "they are typing"
+        );
+        h.keys("<esc>");
+        assert_eq!(worries(&mut h, id, RUNS, Some(600)), Some(moving));
+        assert_eq!(worries(&mut h, id, RUNS, Some(600)), None, "only once");
+
+        let effects = h.state.message(Message::Fragile { moving });
+        assert!(effects.is_empty(), "the copy goes on: {effects:?}");
+        assert!(matches!(h.state.mode, Mode::Normal));
+        let screen = h.screen();
+        let what = if moving {
+            "este traslado"
+        } else {
+            "esta copia"
+        };
+        assert!(
+            screen.contains(what) && screen.contains(":multiplexer"),
+            "{screen}"
+        );
+    }
+    // The trash is not a copy.
+    let mut h = Harness::twenty();
+    let id = submitted(&mut h, "dd");
+    worries(&mut h, id, RUNS, Some(600));
+    h.advance(Duration::from_secs(6));
+    assert_eq!(worries(&mut h, id, RUNS, Some(600)), None);
 }

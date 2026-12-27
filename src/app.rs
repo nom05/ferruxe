@@ -38,7 +38,7 @@ use crate::fs::{
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
 use crate::multiplexer::travel::{self, Claude, Outcome};
-use crate::multiplexer::{Around, Multiplexer, Spot, side};
+use crate::multiplexer::{Around, Multiplexer, Spot, choose, is_fragile, side};
 use crate::open;
 use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
@@ -1127,10 +1127,19 @@ impl App {
                 self.foreground(command, false);
             }
             Effect::Terminal { .. } | Effect::Beside { .. } => self.beside(effect),
+            Effect::IsFragile { moving } => {
+                let ssh = environment("SSH_CONNECTION");
+                let around = self.around.clone();
+                self.mailbox.spawn("multiplexer", move |mailbox| {
+                    if is_fragile(ssh.as_deref(), || around.find(), &open::search_path()) {
+                        mailbox.send(Message::Fragile { moving });
+                    }
+                });
+            }
             Effect::FindMultiplexer(wanted) => {
                 let around = self.around.clone();
                 self.mailbox.spawn("multiplexer", move |mailbox| {
-                    let found = to_move(wanted, around.find());
+                    let found = choose(wanted, around.find(), &open::search_path());
                     mailbox.send(Message::FoundMultiplexer(found));
                 });
             }
@@ -1513,23 +1522,6 @@ impl App {
             };
             mailbox.send(Message::Notice(Severity::Error, text));
         });
-    }
-}
-
-/// Which multiplexer to go on in.
-fn to_move(wanted: Option<Multiplexer>, around: Option<Multiplexer>) -> Result<Multiplexer, Text> {
-    if let Some(one) = around {
-        return Err(Text::new("multiplexer-inside").with("name", one.name()));
-    }
-    let search = open::search_path();
-    let is_there = |one: &Multiplexer| open::find_program(one.name(), &search).is_some();
-    match wanted {
-        Some(one) if is_there(&one) => Ok(one),
-        Some(one) => Err(Text::new("multiplexer-missing").with("name", one.name())),
-        None => {
-            let first = Multiplexer::ALL.into_iter().find(is_there);
-            first.ok_or_else(|| "multiplexer-none".into())
-        }
     }
 }
 

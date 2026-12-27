@@ -122,6 +122,16 @@ impl Request {
 }
 
 impl Request {
+    /// If files are copied or moved with this, and which of the two.
+    pub fn moves(&self) -> Option<bool> {
+        match self {
+            Self::Transfer(items) => Some(items.iter().any(|i| i.mode == Mode::Move)),
+            Self::Into { mode, .. } => Some(*mode == Mode::Move),
+            Self::Checked { request, .. } | Self::Confined { request, .. } => request.moves(),
+            _ => None,
+        }
+    }
+
     /// The files that may get another name in their own directory.
     pub fn renamed(&self) -> HashSet<PathBuf> {
         let same_dir = |from: &Path, to: &Path| from.parent() == to.parent();

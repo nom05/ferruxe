@@ -15,7 +15,7 @@ Un commit por paso, en el orden de la sección 17.
 5. [x] `:multiplexer` en tmux, zellij y tuios, con sus avisos. X-09, X-13, X-14.
 6. [x] Soltarse y salir. X-15, X-16, X-17.
 7. [x] El recuadro de Claude: `--session-id` y `--resume`. X-18.
-8. [ ] El aviso por SSH. X-19.
+8. [x] El aviso por SSH. X-19.
 9. [ ] Catálogos, manual, `DECISIONS.md` y notas de la versión.
 
 ## Cómo

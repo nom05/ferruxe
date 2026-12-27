@@ -147,6 +147,10 @@ pub enum Effect {
         spot: Spot,
     },
     EditConfig,
+    /// Warn that what is being copied needs the connection, if there is one.
+    IsFragile {
+        moving: bool,
+    },
     /// Which one to go on in: this, or the first that is installed.
     FindMultiplexer(Option<Multiplexer>),
     /// Go on in a multiplexer.
@@ -228,6 +232,10 @@ pub enum Message {
     Notice(Severity, Text),
     /// There was something to look at before this could be carried out.
     Again(Box<Effect>),
+    /// It is so, and there is a way out.
+    Fragile {
+        moving: bool,
+    },
     /// The one to go on in, or why not.
     FoundMultiplexer(Result<Multiplexer, Text>),
     Job(Event),
@@ -1685,6 +1693,7 @@ impl State {
             }
             Message::Notice(severity, text) => self.notify(severity, &text),
             Message::Again(effect) => self.effects.push(*effect),
+            Message::Fragile { moving } => self.is_fragile(moving),
             Message::FoundMultiplexer(Ok(one)) => self.move_into(one),
             Message::FoundMultiplexer(Err(why)) => self.warn(why),
             Message::Job(event) => self.job_event(event),

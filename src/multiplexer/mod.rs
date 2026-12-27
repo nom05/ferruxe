@@ -11,6 +11,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
+use crate::i18n::Text;
+use crate::open::find_program;
+
 /// GNU screen is not one of them: in it, everything is as if there were none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Multiplexer {
@@ -129,6 +132,36 @@ impl Around {
             }
         })
     }
+}
+
+/// Which one to go on in: this, or the first that is installed.
+pub fn choose(
+    wanted: Option<Multiplexer>,
+    around: Option<Multiplexer>,
+    search: &OsStr,
+) -> Result<Multiplexer, Text> {
+    if let Some(one) = around {
+        return Err(Text::new("multiplexer-inside").with("name", one.name()));
+    }
+    let is_there = |one: &Multiplexer| find_program(one.name(), search).is_some();
+    match wanted {
+        Some(one) if is_there(&one) => Ok(one),
+        Some(one) => Err(Text::new("multiplexer-missing").with("name", one.name())),
+        None => {
+            let first = Multiplexer::ALL.into_iter().find(is_there);
+            first.ok_or_else(|| "multiplexer-none".into())
+        }
+    }
+}
+
+/// Whether what is under way is lost with the connection, and there is where
+/// to go. `ssh` is what `$SSH_CONNECTION` says.
+pub fn is_fragile(
+    ssh: Option<&OsStr>,
+    around: impl FnOnce() -> Option<Multiplexer>,
+    search: &OsStr,
+) -> bool {
+    ssh.is_some_and(|ssh| !ssh.is_empty()) && choose(None, around(), search).is_ok()
 }
 
 fn words(text: &str) -> Vec<OsString> {
@@ -320,6 +353,26 @@ mod tests {
             known(Some(Multiplexer::Zellij))
         );
         assert_eq!(look(&[("ZELLIJ", "")], Some("/dev/pts/9")), known(None));
+    }
+
+    #[test]
+    fn x19_it_is_fragile_only_if_there_is_a_way_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (none, some) = (dir.path().join("none"), dir.path().join("some"));
+        std::fs::create_dir(&some).unwrap();
+        let tmux = some.join("tmux");
+        std::fs::write(&tmux, "").unwrap();
+        std::fs::set_permissions(&tmux, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ssh = Some(OsStr::new("10.0.0.1 1 10.0.0.2 22"));
+        let fragile = |ssh, around, search: &Path| is_fragile(ssh, || around, search.as_os_str());
+        assert!(fragile(ssh, None, &some));
+        assert!(!fragile(None, None, &some));
+        assert!(!fragile(Some(OsStr::new("")), None, &some));
+        assert!(!fragile(ssh, Some(Multiplexer::Zellij), &some));
+        assert!(!fragile(ssh, None, &none));
+        // Without a connection, nobody is asked.
+        is_fragile(None, || panic!(), some.as_os_str());
     }
 
     #[test]

@@ -4,8 +4,9 @@ use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use super::{Bulk, Effect, Goal, Mode, Pending, State, Then};
+use super::{Bulk, Effect, Goal, Mode, Pending, Severity, State, Then};
 use crate::claude::open::Start;
 use crate::fs::{Entry, Kind};
 use crate::i18n::Text;
@@ -87,6 +88,11 @@ pub struct Rename {
     pub suffix: String,
 }
 
+/// Before this, how long an operation will take is not known.
+const SETTLED: Duration = Duration::from_secs(5);
+/// What has more than this to go is worth a warning.
+const LONG: Duration = Duration::from_secs(60);
+
 /// An operation under way.
 #[derive(Debug, Clone)]
 pub(super) struct Operation {
@@ -98,6 +104,12 @@ pub(super) struct Operation {
     typed: u64,
     /// The files that it gives another name.
     pub(super) renames: HashSet<PathBuf>,
+    /// If it copies files, or moves them.
+    moves: Option<bool>,
+    /// Since when it is seen running.
+    since: Option<Duration>,
+    /// The user knows that it needs the connection.
+    warned: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -624,6 +636,9 @@ impl State {
                 after,
                 typed: self.typed,
                 renames: request.renamed(),
+                moves: request.moves(),
+                since: None,
+                warned: false,
             },
         );
         self.awaited = Some(id);
@@ -643,6 +658,7 @@ impl State {
         match event {
             Event::Jobs(jobs) => {
                 self.jobs = jobs;
+                self.look_for_long_ones();
                 self.refresh_windows();
             }
             Event::Done { id, report } => {
@@ -669,6 +685,38 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Whether some copy will last so long that the connection may be lost
+    /// before its end. The rest of what has to be known is for a worker.
+    fn look_for_long_ones(&mut self) {
+        let now = self.aside.now;
+        // Over what is being typed, it would not be read.
+        let reads = matches!(self.mode, Mode::Normal | Mode::Visual) && !self.is_in_window();
+        for job in self.jobs.iter().filter(|j| j.state == JobState::Running) {
+            let Some(operation) = self.operations.get_mut(&job.id) else {
+                continue;
+            };
+            let since = *operation.since.get_or_insert(now);
+            let long = now >= since + SETTLED && job.left.is_some_and(|left| left > LONG);
+            if let Some(moving) = operation
+                .moves
+                .filter(|_| long && reads && !operation.warned)
+            {
+                operation.warned = true;
+                self.effects.push(Effect::IsFragile { moving });
+            }
+        }
+    }
+
+    /// It is lost with the connection.
+    pub(super) fn is_fragile(&mut self, moving: bool) {
+        let text = if moving {
+            "fragile-move"
+        } else {
+            "fragile-copy"
+        };
+        self.insist(Severity::Warning, &text.into());
     }
 
     fn job_done(&mut self, operation: Operation, report: Report) {
