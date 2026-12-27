@@ -144,15 +144,6 @@ pub fn template(text: &str) -> Option<String> {
     (found == 1 && quote.is_none()).then_some(out)
 }
 
-/// The whole path of a program.
-pub fn find_program(name: &str, search: &OsStr) -> Option<PathBuf> {
-    let mut places = std::env::split_paths(search).map(|dir| dir.join(name));
-    places.find(|path| {
-        let runs = |meta: fs::Metadata| meta.is_file() && meta.permissions().mode() & 0o111 != 0;
-        path.is_absolute() && fs::metadata(path).is_ok_and(runs)
-    })
-}
-
 /// The words that start Claude Code with the tools of ferruxe and no others.
 pub fn command(
     claude: &Path,

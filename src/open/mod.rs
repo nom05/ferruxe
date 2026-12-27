@@ -103,6 +103,15 @@ pub fn program_exists(run: &str, search: &OsStr) -> bool {
     !word.is_empty() && std::env::split_paths(search).any(|dir| runs(dir.join(word)))
 }
 
+/// The whole path of a program.
+pub fn find_program(name: &str, search: &OsStr) -> Option<PathBuf> {
+    let mut places = std::env::split_paths(search).map(|dir| dir.join(name));
+    places.find(|path| {
+        let runs = |meta: fs::Metadata| meta.is_file() && meta.permissions().mode() & 0o111 != 0;
+        path.is_absolute() && fs::metadata(path).is_ok_and(runs)
+    })
+}
+
 pub fn search_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into())
 }

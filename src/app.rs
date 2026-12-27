@@ -851,7 +851,7 @@ impl App {
         let started = self.mailbox.try_spawn("claude", move |mailbox| {
             let say = |opened| mailbox.send(Message::Claude(News::Opened(opened)));
             // Looked for first: without it there is nothing to listen for.
-            let claude = launch::find_program("claude", &open::search_path());
+            let claude = open::find_program("claude", &open::search_path());
             if claude.is_none() && start != Start::Listen {
                 return say(Err("claude-missing".into()));
             }

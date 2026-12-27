@@ -11,6 +11,7 @@ pub mod fs;
 pub mod i18n;
 pub mod import;
 pub mod input;
+pub mod multiplexer;
 pub mod open;
 pub mod ops;
 pub mod preview;

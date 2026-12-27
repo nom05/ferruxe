@@ -365,10 +365,13 @@ fn literals(source: &str) -> Vec<(String, String)> {
 fn l04_no_words_for_the_user_are_left_in_the_program() {
     let known = outline(Lang::Es);
     let words = regex::Regex::new(r"\p{L}{2,}[,:]? \p{L}{2,}|[áéíóúñ¿¡«»]").unwrap();
-    // For the shell, for the trash of the desktop, or in the words of vifm.
+    // For the shell, a multiplexer or the trash of the desktop, or in the words of vifm.
     let not_words = [
         "exec ",
         "diff -ru",
+        "tuios ",
+        "zellij ",
+        "tmux ",
         "-selection",
         "[Trash Info]",
         ":set ",
