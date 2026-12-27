@@ -272,16 +272,16 @@ impl State {
             Some(model) => (Some(model.clone()), None),
             None => (pick.map(|p| p.model.name().into()), pick.map(|p| p.effort)),
         };
-        let mut welcome = self.catalog().get("claude-welcome");
+        let mut welcome = vec!["claude-welcome", "claude-welcome-keys"];
         if start != Start::Course {
-            welcome.push('\n');
-            welcome.push_str(&self.catalog().get("claude-welcome-course"));
+            welcome.push("claude-welcome-course");
         }
+        let welcome: Vec<_> = welcome.iter().map(|id| self.catalog().get(id)).collect();
         Wanted {
             start,
             model,
             effort: self.config.claude_effort.or(effort),
-            welcome,
+            welcome: welcome.join("\n"),
             talk: None,
         }
     }

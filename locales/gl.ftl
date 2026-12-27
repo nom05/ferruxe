@@ -920,4 +920,5 @@ claude-effort-xhigh = moi alto
 claude-effort-max = máximo
 claude-effort-own = o que xa uses
 claude-welcome = Claude Code axudarache co uso de ferruxe
+claude-welcome-keys = Para ler o dito: Ctrl-o (q para saír). Máis teclas: pregúntalle
 claude-welcome-course = Curso: /ferruxe:cursillo aquí, ou :claude curso en ferruxe

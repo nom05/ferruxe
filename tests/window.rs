@@ -1012,11 +1012,15 @@ fn k46_claude_code_says_what_it_is_there_for() {
         let h = files((80, 24), &format!("[ui]\nlanguage = \"{}\"\n", lang.code()));
         let welcome = h.state.wanted(Start::Open).welcome;
         let lines: Vec<&str> = welcome.lines().collect();
-        assert_eq!(lines.len(), 2, "{welcome}");
+        assert_eq!(lines.len(), 3, "{welcome}");
+        // It fits in the smallest window.
+        assert!(lines.iter().all(|l| l.chars().count() <= 72), "{welcome}");
         assert!(lines[0].contains("Claude Code") && lines[0].contains("ferruxe"));
-        assert!(lines[1].contains("/ferruxe:cursillo") && lines[1].contains(":claude c"));
+        assert!(lines[1].contains("Ctrl-o"));
+        assert!(lines[2].contains("/ferruxe:cursillo") && lines[2].contains(":claude c"));
         // Whoever has just asked for the course knows where it is.
-        assert_eq!(h.state.wanted(Start::Course).welcome, lines[0]);
+        let course = h.state.wanted(Start::Course).welcome;
+        assert_eq!(course.lines().collect::<Vec<_>>(), lines[..2]);
     }
 }
 

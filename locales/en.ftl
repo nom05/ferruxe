@@ -920,4 +920,5 @@ claude-effort-xhigh = very high
 claude-effort-max = maximum
 claude-effort-own = the one you already use
 claude-welcome = Claude Code will help you use ferruxe
+claude-welcome-keys = To read back: Ctrl-o (q to leave). For more keys, just ask it
 claude-welcome-course = Course: /ferruxe:cursillo here, or :claude course in ferruxe

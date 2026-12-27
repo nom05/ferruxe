@@ -325,7 +325,8 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         assert_eq!(given, mind, "{config} {keys}");
         assert_eq!(after("--allowedTools"), "mcp__ferruxe__*");
         let settings: Value = serde_json::from_str(after("--settings")).unwrap();
-        let welcome = "Claude Code te ayudará con el uso de ferruxe";
+        let welcome = "Claude Code te ayudará con el uso de ferruxe\n\
+                       Para leer lo dicho: Ctrl-o (q para salir). Más teclas: pregúntale";
         let wanted = json!({ "enableArtifact": false, "companyAnnouncements": [welcome] });
         assert_eq!(settings, wanted);
         assert!(words.iter().any(|w| w == "--strict-mcp-config"));

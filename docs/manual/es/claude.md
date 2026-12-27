@@ -53,7 +53,6 @@ Claude, la barra de estado dice `CLAUDE` y todo lo que pulsas es para él, tambi
 
 - `<a-c>` se cambia con `toggle` en la [configuración](configuration.md#claude).
 - `Mayús-Intro` y `Alt-Intro` añaden una línea, si tu terminal distingue la primera.
-- `RePág` y `AvPág` recorren la conversación.
 - `Ctrl-z` no se le envía: Claude Code se suspendería y el recuadro se quedaría parado.
 - Lo que pegas llega como texto. Un salto de línea no lo envía.
 - `/copy` copia en tu portapapeles, si las teclas son de Claude en ese momento.
@@ -64,6 +63,29 @@ Claude, la barra de estado dice `CLAUDE` y todo lo que pulsas es para él, tambi
 
 Claude sigue trabajando. Arriba, a la derecha, ferruxe dice cómo volver a verlo, si está
 trabajando y, resaltado, `● Claude te espera` cuando ha acabado.
+
+### Leer la conversación
+
+Estas teclas son de Claude Code, y no de ferruxe. Si no las recuerdas, pregúntale a Claude.
+
+| Teclas | Qué hacen |
+| --- | --- |
+| `RePág`, `AvPág` | Media pantalla |
+| `Ctrl-Inicio`, `Ctrl-Fin` | Al principio, al último mensaje |
+| `Ctrl-o` | Abre la conversación para leerla, con las teclas de abajo |
+
+| Después de `Ctrl-o` | Qué hacen |
+| --- | --- |
+| `j`, `k` | Una línea |
+| `Ctrl-d`, `Ctrl-u` | Media pantalla |
+| `Ctrl-f`, `Ctrl-b` | Una pantalla |
+| `g`, `G` | Al principio, al final |
+| `{`, `}` | A lo anterior que dijiste, a lo siguiente |
+| `/`, y después `n` y `N` | Busca, y va a la siguiente y a la anterior |
+| `q`, `Esc` o `Ctrl-o` | Vuelve a donde se escribe |
+
+- La rueda del ratón no llega a Claude: ferruxe no usa el ratón.
+- Dentro de tuios o de tmux, `Ctrl-b` [se pulsa dos veces](multiplexer.md#lo-que-conviene-saber).
 
 ## Qué sale de tu máquina
 

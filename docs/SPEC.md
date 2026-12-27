@@ -778,7 +778,7 @@ Las otras claves de `[claude]` son `model`, `effort` (justo debajo), `window` y 
 - **Lo que diga la configuración no se pregunta.** Con `[claude] model`, que pasa tal cual a `--model`, no sale la ventana. Con `[claude] effort` y sin `model`, se pregunta solo el modelo.
 - Si Claude ya está abierto, o con `:claude on`, no se pregunta.
 
-**El saludo.** Debajo de su cabecera, Claude Code muestra «Claude Code te ayudará con el uso de ferruxe» y cómo empezar el cursillo, desde él y desde ferruxe, en el idioma de ferruxe. Con `:claude curso` sale solo la primera línea. Va en `companyAnnouncements`; si Claude Code tiene avisos propios que dar, puede dejarlo fuera esa vez.
+**El saludo.** Debajo de su cabecera, Claude Code muestra «Claude Code te ayudará con el uso de ferruxe», que `Ctrl-o` sirve para leer la conversación y que le pregunten por más teclas, y cómo empezar el cursillo, desde él y desde ferruxe, en el idioma de ferruxe. Con `:claude curso` no sale lo del cursillo. Las teclas se las da a Claude el capítulo `claude` del manual. Va en `companyAnnouncements`; si Claude Code tiene avisos propios que dar, puede dejarlo fuera esa vez.
 
 ### Con qué se lanza Claude Code
 
@@ -1137,7 +1137,7 @@ Las pruebas usan un programa de mentira que escribe secuencias conocidas y apunt
 | K-43 | `state` da el sitio y las teclas del usuario, también con `toggle` cambiada, y nada de lo escrito en el recuadro |
 | K-44 | Desde 40×10 celdas, con el foco en Claude se lee en el marco cómo salir, también con un aviso en la última línea. Escondido, se lee arriba cómo enseñarlo, también con muchas pestañas. Con `toggle` cambiada sale la nueva, en los cuatro idiomas |
 | K-45 | Cada vez que se abre Claude Code se pregunta el modelo y el esfuerzo, y llegan como `--model` y `--effort`; con «el que ya uses», ninguno de los dos. Lo elegido se propone la próxima vez, también en otra sesión. Con `[claude] model` no se pregunta, y con `effort` no se pregunta el esfuerzo. Salir de la ventana no abre nada. Se lee desde 40×10 en los cuatro idiomas |
-| K-46 | Claude Code recibe el saludo en el idioma de ferruxe, con las dos formas de empezar el cursillo, y sin ellas si se ha abierto con `:claude curso` |
+| K-46 | Claude Code recibe el saludo en el idioma de ferruxe, con `Ctrl-o` y las dos formas de empezar el cursillo, y sin estas si se ha abierto con `:claude curso` |
 
 ## 17. Al lado y en un multiplexor
 

@@ -53,7 +53,6 @@ and `<c-c>` too. The lower side of the window reminds you how to leave.
 
 - `toggle` in the [configuration](configuration.md#claude) changes `<a-c>`.
 - `Shift-Enter` and `Alt-Enter` add a line, if your terminal tells the first one apart.
-- `PgUp` and `PgDn` go through the conversation.
 - `Ctrl-z` is not sent: Claude Code would be suspended and its window would freeze.
 - What you paste arrives as text. A line break does not send it.
 - `/copy` copies to your clipboard, if the keys are for Claude at that moment.
@@ -64,6 +63,29 @@ and `<c-c>` too. The lower side of the window reminds you how to leave.
 
 Claude goes on working. At the top, on the right, ferruxe says how to see it again, whether
 it is working and, highlighted, `● Claude is waiting` when it has finished.
+
+### Reading the conversation
+
+These keys are of Claude Code, and not of ferruxe. If you do not remember them, ask Claude.
+
+| Keys | What they do |
+| --- | --- |
+| `PgUp`, `PgDn` | Half a screen |
+| `Ctrl-Home`, `Ctrl-End` | To the start, to the last message |
+| `Ctrl-o` | Opens the conversation to read it, with the keys below |
+
+| After `Ctrl-o` | What they do |
+| --- | --- |
+| `j`, `k` | One line |
+| `Ctrl-d`, `Ctrl-u` | Half a screen |
+| `Ctrl-f`, `Ctrl-b` | One screen |
+| `g`, `G` | To the start, to the end |
+| `{`, `}` | To the last thing that you said, to the next one |
+| `/`, and then `n` and `N` | Searches, and goes to the next one and to the one before |
+| `q`, `Esc` or `Ctrl-o` | Goes back to where you write |
+
+- The wheel of the mouse does not reach Claude: ferruxe does not use the mouse.
+- Inside tuios or tmux, `Ctrl-b` [is pressed twice](multiplexer.md#good-to-know).
 
 ## What leaves your machine
 

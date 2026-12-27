@@ -193,7 +193,8 @@ pub fn all() -> Vec<Value> {
             "manual",
             true,
             "A chapter of the manual of this very version of ferruxe or, without its name, which \
-             ones there are. Read it before saying which keys to press. The user may have changed \
+             ones there are. Read it before saying which keys to press; those to read this conversation are in \
+             `claude`. The user may have changed \
              them in the configuration, that you cannot see.",
             json!({
                 "chapter": {
