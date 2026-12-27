@@ -1,7 +1,7 @@
 # Maintainer: nom05 <70644469+nom05@users.noreply.github.com>
 
 pkgname=ferruxe
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Terminal file manager with the grammar of vifm'
 arch=('x86_64' 'aarch64')
@@ -16,7 +16,7 @@ optdepends=('ttf-nerd-fonts-symbols: icons'
             'xsel: clipboard on X11, instead of xclip')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 # Not known until the tag exists: updpkgsums writes it.
-sha256sums=('93f6652039472969f54aa1739f8f4b6efc75cff56de50b557e58420a9c4389f9')
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
 
 prepare() {
   cd "$pkgname-$pkgver"
