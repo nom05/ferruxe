@@ -3,6 +3,7 @@
 //! so is moving among them: ferruxe only asks for new ones.
 
 pub mod side;
+pub mod travel;
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};

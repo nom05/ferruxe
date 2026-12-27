@@ -274,6 +274,10 @@ impl State {
         // Whoever has gone on with the files is not taken away from them.
         let before = self.opening.take();
         window.focused = before.is_none_or(|before| before == self.pushed);
+        if let Some(visible) = self.returning.take() {
+            window.focused = false;
+            window.visible = visible;
+        }
         self.window = Some(window);
         self.effects.push(Effect::Claude(Order::Resize(size)));
     }
@@ -319,6 +323,7 @@ impl State {
     /// Whoever was to open it could not even begin.
     pub fn not_opening(&mut self) {
         self.opening = None;
+        self.returning = None;
     }
 
     /// What a key for Claude Code may change on the screen on its own. The rest

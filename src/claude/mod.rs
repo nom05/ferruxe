@@ -16,7 +16,6 @@ pub mod say;
 pub mod server;
 pub mod tools;
 pub mod wire;
-pub mod wrap;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,8 +103,6 @@ pub enum Order {
     Run(errand::Errand),
     /// Listen, and maybe open Claude Code.
     Start(open::Start),
-    /// Go on in a multiplexer, and open it there.
-    Move(open::Multiplexer, open::Start),
     /// Bytes for the program of the window, as if they were typed.
     Type(Vec<u8>),
     /// Columns and rows of the window have changed.

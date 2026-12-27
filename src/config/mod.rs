@@ -65,7 +65,7 @@ pub enum Column {
 }
 
 /// Where the window of Claude goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum Place {
     /// At the right if there is room to spare.
     #[default]

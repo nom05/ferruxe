@@ -36,7 +36,7 @@ use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
     Outcome, Parser, Target, terminal,
 };
-use crate::multiplexer::Spot;
+use crate::multiplexer::{Multiplexer, Spot};
 use crate::open::Launch;
 use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
@@ -147,6 +147,8 @@ pub enum Effect {
         spot: Spot,
     },
     EditConfig,
+    /// Go on in a multiplexer.
+    Move(Multiplexer),
     Suspend,
     /// Give an operation to the queue.
     Submit {
@@ -440,6 +442,9 @@ pub struct State {
     pub window: Option<Window>,
     /// Where the user has put it with `<c-w>f`, until the end.
     placing: Option<Place>,
+    /// The window that is about to open was in another ferruxe: whether it was
+    /// shown there.
+    returning: Option<bool>,
     /// Keys typed for the files, and how many when Claude Code was asked for.
     pushed: usize,
     opening: Option<usize>,
@@ -519,6 +524,7 @@ impl State {
             aside: claude::Aside::default(),
             window: None,
             placing: None,
+            returning: None,
             pushed: 0,
             opening: None,
         };
@@ -584,7 +590,11 @@ impl State {
     /// What to save for the next session. The directories to practise in are
     /// of this one.
     pub fn snapshot(&self) -> state::State {
-        let stays = |tab: &&Tab| self.stays(tab);
+        self.snapshot_with(false)
+    }
+
+    fn snapshot_with(&self, practice: bool) -> state::State {
+        let stays = |tab: &&Tab| practice || self.stays(tab);
         let left = self.tabs.iter().filter(stays).count();
         let active = self.tabs[..self.tab].iter().filter(stays).count();
         let active = active.min(left.saturating_sub(1));
@@ -598,7 +608,7 @@ impl State {
             marks: self
                 .marks
                 .iter()
-                .filter(|(_, mark)| !self.is_practice(&mark.dir))
+                .filter(|(_, mark)| practice || !self.is_practice(&mark.dir))
                 .map(|(name, mark)| {
                     let mark = state::Mark {
                         dir: mark.dir.clone(),

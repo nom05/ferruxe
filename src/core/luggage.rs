@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::files::{Extent, FileList};
 use super::pane::{Goal, History, ListView, Pane, Pending};
 use super::{Effect, Source, State, Tab};
+use crate::config::Place;
 use crate::config::state::{self, decode, encode};
 use crate::fs::compare::Side;
 use crate::fs::{Filter, Member, Sort, SortKey};
@@ -25,6 +26,9 @@ pub struct Luggage {
     lists: Vec<List>,
     done: Vec<Change>,
     undone: Vec<Change>,
+    /// The directories to practise in: whoever has them removes them.
+    practice: Vec<String>,
+    placing: Option<Place>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -192,20 +196,26 @@ impl State {
                     .collect(),
             }
         });
-        let tabs = self.tabs.iter().filter(|tab| self.stays(tab));
         Luggage {
-            session: self.snapshot(),
-            panes: tabs
+            session: self.snapshot_with(true),
+            panes: self
+                .tabs
+                .iter()
                 .map(|tab| tab.panes.iter().map(pack_pane).collect())
                 .collect(),
             lists: lists.collect(),
             done: changes(&self.done),
             undone: changes(&self.undone),
+            practice: pack_all(self.practice_dirs()),
+            placing: self.placing,
         }
     }
 
     /// Goes on where another was.
     pub fn unpack(&mut self, luggage: Luggage, cwd: &Path) -> Vec<Effect> {
+        let practice = luggage.practice.iter().map(|dir| decode(dir));
+        self.set_practice(practice.collect());
+        self.placing = luggage.placing;
         self.restore(&[], &luggage.session, cwd);
         let changes = |changes: Vec<Change>| {
             let journal = |change: Change| Journal {

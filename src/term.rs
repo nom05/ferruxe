@@ -170,13 +170,13 @@ impl Term {
     }
 
     /// Leaves the terminal to something else, for good if it goes well.
-    pub fn hand_over<E>(
+    pub fn hand_over<T, E>(
         &mut self,
-        run: impl FnOnce() -> Result<(), E>,
-    ) -> io::Result<Result<(), E>> {
+        run: impl FnOnce() -> Result<T, E>,
+    ) -> io::Result<Result<T, E>> {
         restore();
         match run() {
-            Ok(()) => Ok(Ok(())),
+            Ok(done) => Ok(Ok(done)),
             Err(why) => self.lend(|| Err(why)),
         }
     }

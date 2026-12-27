@@ -115,14 +115,19 @@ const ANSWER: Duration = Duration::from_secs(2);
 /// How long it has to begin to listen.
 const BIRTH: Duration = Duration::from_secs(3);
 
-/// Where the nvim of this ferruxe listens: in the directory of the socket of
-/// Claude or, if there is no such place, beside the saved state.
-pub fn socket(state: &Path) -> Option<PathBuf> {
+/// A directory for what is only of this session: that of the socket of Claude
+/// or, if there is no such place, that of the saved state.
+pub(crate) fn place(state: &Path) -> Option<PathBuf> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
-    let dir = match runtime.filter(|dir| dir.is_absolute()) {
-        Some(runtime) => server::directory(&runtime),
-        None => state.parent()?.to_path_buf(),
-    };
+    match runtime.filter(|dir| dir.is_absolute()) {
+        Some(runtime) => Some(server::directory(&runtime)),
+        None => state.parent().map(Path::to_path_buf),
+    }
+}
+
+/// Where the nvim of this ferruxe listens.
+pub fn socket(state: &Path) -> Option<PathBuf> {
+    let dir = place(state)?;
     let socket = dir.join(format!("nvim-{}.sock", std::process::id()));
     SocketAddrUnix::new(&socket).ok().map(|_| socket)
 }
@@ -258,7 +263,7 @@ fn go_to(one: Multiplexer, nvim: &OsStr, socket: &Path, paths: &[PathBuf]) -> Re
 }
 
 /// What a command says, or nothing if it takes too long.
-fn answer(mut command: Command) -> io::Result<Option<Output>> {
+pub(crate) fn answer(mut command: Command) -> io::Result<Option<Output>> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

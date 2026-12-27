@@ -9,6 +9,23 @@ pub struct Options {
     pub config: Option<PathBuf>,
     pub cwd_file: Option<PathBuf>,
     pub choose_file: Option<PathBuf>,
+    /// What another ferruxe left for this one, that is in a multiplexer. For
+    /// ferruxe alone: nobody has to know of these two.
+    pub arrive: Option<PathBuf>,
+    /// The same, and with the environment of the other.
+    pub arrived: Option<PathBuf>,
+}
+
+impl Options {
+    /// Those for another ferruxe that goes on with the same, wherever it is.
+    pub fn to_go_on(&self, cwd: &Path) -> Vec<OsString> {
+        let files = [("--config", &self.config), ("--cwd-file", &self.cwd_file)];
+        let words = files.into_iter().filter_map(|(name, file)| {
+            let file = absolute(file.as_ref()?, cwd);
+            Some([name.into(), file.into()])
+        });
+        words.flatten().collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -63,6 +80,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Tex
             "--cwd-file" => &mut options.cwd_file,
             "--choose-file" => &mut options.choose_file,
             "--socket" => &mut socket,
+            "--arrive" => &mut options.arrive,
+            "--arrived" => &mut options.arrived,
             _ => return Err(Text::new("cli-unknown").with("text", text.as_str())),
         };
         let value = match inline {

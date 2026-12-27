@@ -372,6 +372,8 @@ fn l04_no_words_for_the_user_are_left_in_the_program() {
         "tuios ",
         "zellij ",
         "tmux ",
+        "layout {{",
+        "options --",
         "-selection",
         "[Trash Info]",
         ":set ",

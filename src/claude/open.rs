@@ -44,45 +44,6 @@ pub enum Opened {
     Here(u64),
     /// With what `[claude] open` says.
     Launched,
-    /// There is no side yet: ferruxe would have to be in this one.
-    Outside(Multiplexer, Start),
-}
-
-/// Programs that share a terminal among others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Multiplexer {
-    Zellij,
-    Tmux,
-}
-
-impl Multiplexer {
-    /// The first of these is used, if the user does not choose.
-    pub const ALL: [(&'static str, Self); 2] = [
-        (Self::Zellij.name(), Self::Zellij),
-        (Self::Tmux.name(), Self::Tmux),
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Zellij => "zellij",
-            Self::Tmux => "tmux",
-        }
-    }
-
-    /// Those that this program is inside of.
-    pub fn around() -> Vec<Self> {
-        let is_set = |one: &Self| std::env::var_os(one.variable()).is_some_and(|v| !v.is_empty());
-        let all = Self::ALL.map(|(_, one)| one);
-        all.into_iter().filter(is_set).collect()
-    }
-
-    /// What it leaves in the environment of those inside.
-    fn variable(self) -> &'static str {
-        match self {
-            Self::Zellij => "ZELLIJ",
-            Self::Tmux => "TMUX",
-        }
-    }
 }
 
 /// Starts what it is given in the directory that it is given. An error stays
@@ -214,7 +175,7 @@ fn private(dir: &Path) -> io::Result<()> {
 }
 
 /// Whole or not at all, for whoever may be reading it.
-pub(super) fn write(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
+pub(crate) fn write(path: &Path, content: &[u8], mode: u32) -> io::Result<()> {
     if fs::read(path).is_ok_and(|old| old == content) {
         return Ok(());
     }
@@ -271,6 +232,7 @@ fn ready(
 fn is_of_a_terminal(name: &OsStr) -> bool {
     let name = name.as_bytes();
     [&b"TMUX"[..], b"TMUX_PANE", b"STY", b"KITTY_WINDOW_ID"].contains(&name)
+        || name.starts_with(b"TUIOS")
         || name.starts_with(b"ZELLIJ")
         || name.starts_with(b"TERM_PROGRAM")
 }

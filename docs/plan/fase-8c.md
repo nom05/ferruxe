@@ -11,7 +11,7 @@ Un commit por paso, en el orden de la sección 17.
 1. [x] En cuál se está, y las órdenes de cada uno. X-07, X-20.
 2. [x] `,t` y `,T`. X-03, X-08.
 3. [x] `o` y `O`, y después el nvim de al lado. X-01, X-02, X-04, X-05, X-06.
-4. [ ] `--arrive` con el entorno, y separar la mudanza de `:claude`. X-10, X-11, X-12.
+4. [x] `--arrive` con el entorno, y separar la mudanza de `:claude`. X-10, X-11, X-12.
 5. [ ] `:multiplexer` en tmux, zellij y tuios, con sus avisos. X-09, X-13, X-14.
 6. [ ] Soltarse y salir. X-15, X-16, X-17.
 7. [ ] El recuadro de Claude: `--session-id` y `--resume`. X-18.

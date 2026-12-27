@@ -1375,7 +1375,7 @@ fn rows(h: &Harness) -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
-fn k23_another_ferruxe_goes_on_where_this_one_was() {
+fn x10_another_ferruxe_goes_on_where_this_one_was() {
     for keys in [
         "",
         "5jyy",
@@ -1414,7 +1414,7 @@ fn k23_another_ferruxe_goes_on_where_this_one_was() {
 }
 
 #[test]
-fn k23_what_was_done_can_be_undone_by_the_other() {
+fn x10_what_was_done_can_be_undone_by_the_other() {
     let mut h = Harness::twenty();
     h.keys("3dd:mkdir<space>nuevo<cr>ggcw<c-u>x<cr>");
     let done = h.names("d");
@@ -1438,29 +1438,6 @@ fn k23_what_was_done_can_be_undone_by_the_other() {
     fs::write(h.home.join("d/otro"), "distinto").unwrap();
     h.keys("u");
     assert!(h.names("d").contains(&"otro".to_string()));
-}
-
-#[test]
-fn k23_it_moves_only_if_nothing_is_under_way() {
-    use ferruxe::claude::open::{Multiplexer, Opened, Start};
-    let moves = |s: &mut Side| {
-        let opened = Opened::Outside(Multiplexer::Tmux, Start::Open);
-        let news = Message::Claude(News::Opened(Ok(opened)));
-        let effects = s.h.state.message(news);
-        let moves = |e: &Effect| matches!(e, Effect::Claude(Order::Move(..)));
-        effects.iter().any(moves)
-    };
-    assert!(moves(&mut Side::twenty()));
-    // The user went on with something else.
-    let mut s = Side::twenty();
-    s.h.keys("cwx");
-    assert!(!moves(&mut s));
-    // An operation would be cut short.
-    let mut s = Side::twenty();
-    s.h.hold = true;
-    s.h.keys("yyp");
-    assert!(!moves(&mut s));
-    assert!(s.h.notice().contains(":claude"), "{}", s.h.notice());
 }
 
 mod any_call {

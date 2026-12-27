@@ -22,10 +22,9 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
-use crate::claude::open::{self as launch, Multiplexer, Opened, Start};
+use crate::claude::open::{self as launch, Opened, Start};
 use crate::claude::pty::{Ending, Pty};
 use crate::claude::server::Server;
-use crate::claude::wrap;
 use crate::claude::{News, Order, practice, say};
 use crate::cli::{Options, absolute};
 use crate::config::{self, Paths, state as saved};
@@ -38,7 +37,8 @@ use crate::fs::{
 };
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
-use crate::multiplexer::{Around, Spot, side};
+use crate::multiplexer::travel::{self, Claude, Outcome};
+use crate::multiplexer::{Around, Multiplexer, Spot, side};
 use crate::open;
 use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
@@ -238,6 +238,8 @@ struct App {
     /// The options of the command line, for another like this one.
     options: Vec<OsString>,
     quit: Option<Quit>,
+    /// What to leave written in the terminal.
+    farewell: Option<Text>,
     /// Where copies of the files of archives and lists of names live.
     scratch: Scratch,
     /// In which multiplexer this is, and who is asking it for something.
@@ -348,7 +350,7 @@ enum Quit {
     Save,
     Discard,
     Signal,
-    /// It went on in a multiplexer, and ended there.
+    /// It went on in a multiplexer: it has ended there, or nobody sees it.
     Moved,
 }
 
@@ -378,8 +380,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
     if let Some(why) = loaded.refusal(&paths) {
         return Err(why);
     }
-    // Another ferruxe may have moved in here, with all that it had.
-    let moved = wrap::arrive(&paths.claude_dir());
+    // Another ferruxe has moved in here, with all that it had.
+    let moved = options.arrived.as_deref().map(travel::arrive);
+    let moved = moved.transpose()?;
     let session = if moved.is_some() {
         Ok(saved::State::default())
     } else {
@@ -419,9 +422,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
     let trash = Trash::from_env(&paths.home);
     state.trash_dir = trash.home().to_path_buf();
     state.claude_dir = paths.claude_dir();
-    let (effects, start) = match moved {
-        Some((luggage, start)) => (state.unpack(luggage, &cwd), Some(start)),
-        None => (state.start(&dirs, &session, &cwd), None),
+    let (effects, mut home, claude) = match moved {
+        Some((home, luggage, claude)) => (state.unpack(luggage, &cwd), Some(home), claude),
+        None => (state.start(&dirs, &session, &cwd), None, None),
     };
 
     term::install_panic_hook();
@@ -456,15 +459,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
         config: config_watch,
         mailbox,
         choose_file: options.choose_file.as_ref().map(in_cwd),
-        options: [
-            ("--config", &options.config),
-            ("--cwd-file", &options.cwd_file),
-        ]
-        .into_iter()
-        .filter_map(|(name, file)| Some([name.into(), in_cwd(file.as_ref()?).into()]))
-        .flatten()
-        .collect(),
+        options: options.to_go_on(&cwd),
         quit: None,
+        farewell: None,
         scratch: Scratch::new(),
         around: Arc::default(),
         asking: Arc::default(),
@@ -490,9 +487,15 @@ pub fn run(options: Options) -> Result<u8, Text> {
         app.mailbox.send(Message::Notice(Severity::Error, text));
     }
     app.execute(effects);
-    if let Some(start) = start {
-        let effects = app.state.moved(start);
+    if let Some(claude) = claude {
+        let effects = app.state.go_on_with_claude(&claude);
         app.execute(effects);
+    }
+    if let Some(home) = &mut home {
+        home.settle();
+        let way = travel::way_back(home.one, &home.session);
+        let text = Text::new("multiplexer-arrived").with("name", home.one.name());
+        app.notice(Severity::Info, text.with("command", way));
     }
     let quit = app
         .main_loop(&tty, &reader, &messages, &terminate)
@@ -515,6 +518,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
         scratch,
         saving,
         endings,
+        farewell,
         ..
     } = app;
     drop(term);
@@ -526,6 +530,14 @@ pub fn run(options: Options) -> Result<u8, Text> {
         ending.wait();
     }
     scratch.remove();
+    if matches!(quit, Quit::Moved) {
+        if let Some(text) = farewell {
+            // The terminal may be gone.
+            let _ = writeln!(io::stderr(), "{}", state.catalog().text(&text));
+        }
+        // The rest is with the other.
+        return Ok(0);
+    }
     for dir in state.practice_dirs() {
         if !practice::remove(dir) {
             let text = Text::new("claude-practice-kept").with("path", state.display_path(dir));
@@ -533,10 +545,9 @@ pub fn run(options: Options) -> Result<u8, Text> {
             let _ = writeln!(io::stderr(), "ferruxe: {}", state.catalog().text(&text));
         }
     }
-    if matches!(quit, Quit::Moved) {
-        return Ok(0);
-    }
-    if let Some(file) = options.cwd_file.as_ref().map(in_cwd) {
+    // Whoever waited for it below may have gone, and its file with it.
+    let is_waited = |file: &PathBuf| home.is_none() || file.exists();
+    if let Some(file) = options.cwd_file.as_ref().map(in_cwd).filter(is_waited) {
         fs::write(&file, state.last_dir().as_os_str().as_bytes())
             .map_err(|e| at(&file, explain(&e)))?;
     }
@@ -751,7 +762,6 @@ impl App {
                 }
             }
             Order::Start(start) => self.start_claude(start),
-            Order::Move(one, start) => self.move_into(one, start),
             Order::Stop => {
                 let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
                 let desk = self.desk.clone();
@@ -799,29 +809,46 @@ impl App {
 
     /// Another ferruxe goes on with all this in a multiplexer, and this one
     /// waits below. If it cannot be, nothing has been lost.
-    fn move_into(&mut self, one: Multiplexer, start: Start) {
-        let base = self.config.paths.claude_dir();
+    fn move_into(&mut self, one: Multiplexer) {
         let luggage = self.state.pack();
+        let claude = match &self.state.window {
+            Some(window) if !window.ended => Some(Claude::AtTheSide {
+                conversation: None,
+                visible: window.visible,
+            }),
+            _ => self.with_server(|_| ()).then_some(Claude::Listening),
+        };
         let turn = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
         let desk = self.desk.clone();
-        let options = std::mem::take(&mut self.options);
+        self.close_window();
+        let endings = std::mem::take(&mut self.endings);
+        let options = &self.options;
+        let state = &self.config.paths.state;
         let moved = self.term.hand_over(|| {
-            // The other will listen instead.
+            // The other will listen instead, and what was said is to be whole.
             desk.close(turn);
-            wrap::run(one, &base, &luggage, start, &options)
+            for ending in endings {
+                ending.wait();
+            }
+            travel::run(one, state, luggage, claude.clone(), options)
         });
-        self.options = options;
-        match moved {
-            Ok(Ok(())) => self.quit = Some(Quit::Moved),
-            Ok(Err(why)) => {
-                self.notice(Severity::Error, why);
-                self.start_claude(start);
+        let why = match moved {
+            Ok(Ok(outcome)) => {
+                if let Outcome::Open(way) = outcome {
+                    let text = Text::new("multiplexer-left").with("name", one.name());
+                    self.farewell = Some(text.with("command", way));
+                }
+                self.quit = Some(Quit::Moved);
+                return;
             }
-            Err(e) => {
-                let text = Text::new("app-terminal").with("why", explain(&e));
-                self.notice(Severity::Error, text);
-            }
+            Ok(Err(why)) => why,
+            Err(e) => Text::new("app-terminal").with("why", explain(&e)),
+        };
+        if let Some(claude) = claude {
+            let effects = self.state.go_on_with_claude(&claude);
+            self.execute(effects);
         }
+        self.notice(Severity::Error, why);
     }
 
     /// The window that somebody has opened, unless `:claude off` came first.
@@ -1068,6 +1095,7 @@ impl App {
                 self.foreground(command, false);
             }
             Effect::Terminal { .. } | Effect::Beside { .. } => self.beside(effect),
+            Effect::Move(one) => self.move_into(one),
             Effect::EditConfig => {
                 let path = self.config.paths.config.clone();
                 if let Err(e) = fs::create_dir_all(self.config.paths.config_dir()) {

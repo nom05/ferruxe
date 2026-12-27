@@ -702,3 +702,118 @@ fn x04_the_socket_goes_only_if_nobody_listens() {
         drop(nvim);
     }
 }
+
+// --- Moving -------------------------------------------------------------
+
+/// What another ferruxe left, with nothing in it but an environment.
+fn parcel(home: &Path, env: &[(&str, &str)], one: &str) -> PathBuf {
+    let file = home.join("moving-1.json");
+    let parcel = serde_json::json!({
+        "multiplexer": one,
+        "session": "ferruxe-1",
+        "env": env,
+        "cwd": home.join("d"),
+        "luggage": {},
+        "claude": null,
+    });
+    fs::write(&file, parcel.to_string()).unwrap();
+    file
+}
+
+#[test]
+fn x11_the_environment_is_that_of_before() {
+    let travelled = [
+        ("HOME", "@"),
+        ("PATH", "@/bin:/usr/bin"),
+        ("LANG", "gl_ES.UTF-8"),
+        ("MIO", "a%25 %FF\n=b"),
+        ("SSH_AUTH_SOCK", "/s"),
+        // They are of the terminal that there was.
+        ("TERM", "de-antes"),
+        ("TMUX", "de-antes"),
+        ("STY", "de-antes"),
+        ("TERM_PROGRAM", "de-antes"),
+        ("KITTY_WINDOW_ID", "9"),
+    ];
+    let here = [
+        ("TMUX", "/x,1,0"),
+        ("TMUX_PANE", "%7"),
+        ("VIEJO", "1"),
+        ("COLORTERM", "truecolor"),
+    ];
+    let exe = Path::new(env!("CARGO_BIN_EXE_ferruxe"));
+    let mut s = Session::with(exe, &["--arrive", "../moving-1.json"], &here, |dir| {
+        let home = dir.parent().unwrap();
+        let at = home.to_str().unwrap();
+        let env: Vec<_> = travelled
+            .iter()
+            .map(|(n, v)| (*n, v.replace('@', at)))
+            .collect();
+        let env: Vec<_> = env.iter().map(|(n, v)| (*n, v.as_str())).collect();
+        parcel(home, &env, "tmux");
+        fs::write(dir.join("primero"), "").unwrap();
+    });
+    s.shows("primero");
+    // In the language that travelled.
+    s.shows("Se se corta: tmux attach -t ferruxe-1");
+    assert!(!s.home.join("moving-1.json").exists());
+    let env = fs::read(format!("/proc/{}/environ", s.pid())).unwrap();
+    let env: Vec<&[u8]> = env.split(|b| *b == 0).collect();
+    let has = |entry: &[u8]| env.contains(&entry);
+    assert!(has(b"MIO=a% \xff\n=b"));
+    for entry in [
+        "SSH_AUTH_SOCK=/s",
+        "TERM=xterm-256color",
+        "TMUX=/x,1,0",
+        "TMUX_PANE=%7",
+        "COLORTERM=truecolor",
+    ] {
+        assert!(has(entry.as_bytes()), "{entry}");
+    }
+    let gone = |name: &str| !env.iter().any(|e| e.starts_with(name.as_bytes()));
+    assert!(gone("VIEJO=") && gone("STY=") && gone("TERM_PROGRAM=") && gone("KITTY"));
+    // Nobody else sees it: only its name is in the words.
+    let words = fs::read(format!("/proc/{}/cmdline", s.pid())).unwrap();
+    assert!(!String::from_utf8_lossy(&words).contains("SSH"));
+    s.keys("ZQ");
+    assert!(s.end().success());
+}
+
+#[test]
+fn x12_the_directory_is_written_only_if_somebody_waits() {
+    for waits in [true, false] {
+        let exe = Path::new(env!("CARGO_BIN_EXE_ferruxe"));
+        let args = ["--arrive", "../moving-1.json", "--cwd-file", "../cwd"];
+        let mut s = Session::with(exe, &args, &[], |dir| {
+            let home = dir.parent().unwrap();
+            parcel(home, &[("HOME", home.to_str().unwrap())], "tmux");
+            fs::write(dir.join("primero"), "").unwrap();
+            if waits {
+                fs::write(home.join("cwd"), "").unwrap();
+            }
+        });
+        s.shows("primero");
+        s.keys("ZZ");
+        assert!(s.end().success());
+        let written = fs::read_to_string(s.home.join("cwd")).ok();
+        let dir = s.home.join("d").to_str().unwrap().to_owned();
+        assert_eq!(written, waits.then_some(dir));
+        assert!(s.state().contains("[[tabs]]"));
+    }
+}
+
+#[test]
+fn x11_a_parcel_that_is_not_one() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_ferruxe"));
+    for (name, content) in [("nada", None), ("roto", Some("{"))] {
+        let file = format!("../{name}");
+        let mut s = Session::with(exe, &["--arrive", &file], &[], |dir| {
+            if let Some(content) = content {
+                fs::write(dir.parent().unwrap().join(name), content).unwrap();
+            }
+        });
+        assert_eq!(s.end().code(), Some(1));
+        s.shows(&format!("/{name}: "));
+        assert_eq!(s.home.join(name).exists(), content.is_some());
+    }
+}

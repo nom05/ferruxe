@@ -13,7 +13,7 @@ use super::files::Extent;
 use super::{Effect, Goal, MindMenu, Mode, Pane, Pending, Question, Source, State, Tab};
 use crate::claude::errand::{Errand, Outcome, What};
 use crate::claude::mind::{Model, Pick};
-use crate::claude::open::{Multiplexer, Opened, Start, Wanted};
+use crate::claude::open::{Opened, Start, Wanted};
 use crate::claude::request::Request;
 use crate::claude::{Call, News, Order, Reply, VERSION, describe, manual, say};
 use crate::config::View;
@@ -21,6 +21,7 @@ use crate::config::state::encode;
 use crate::fs::Member;
 use crate::i18n::{Lang, Text};
 use crate::input::{Key, KeyCode, keys_to_string};
+use crate::multiplexer::travel::Claude;
 use crate::ops::JobState;
 
 /// Files that are named of the marked ones, and of the selected ones.
@@ -169,7 +170,6 @@ impl State {
             News::Opened(Ok(Opened::Listening)) => self.info("claude-on"),
             News::Opened(Ok(Opened::Here(id))) => self.open_window(id),
             News::Opened(Ok(Opened::Launched)) => self.info("claude-opened"),
-            News::Opened(Ok(Opened::Outside(one, start))) => self.needs_to_move(one, start),
             News::Opened(Err(why)) => self.error(why),
             News::Asked { call, tool, args } => match Request::parse(&tool, args) {
                 Ok(request) => self.asked(call, request),
@@ -285,26 +285,17 @@ impl State {
         }
     }
 
-    /// There is no side where to open it until ferruxe is in a multiplexer.
-    fn needs_to_move(&mut self, one: Multiplexer, start: Start) {
-        if !self.operations.is_empty() {
-            return self.error("claude-move-busy");
-        }
-        if !matches!(self.mode, Mode::Normal) {
-            // The user is with something else by now.
-            return self.info("nothing-done");
-        }
-        self.effects.push(Effect::Claude(Order::Move(one, start)));
-    }
-
-    /// This is where another ferruxe has moved to open Claude Code.
-    pub fn moved(&mut self, start: Start) -> Vec<Effect> {
-        if self.aside.agreed {
-            // It was picked there.
-            self.launch_claude(start);
-        } else {
-            self.start_claude(start);
-        }
+    /// Another ferruxe has moved here, and this is what it had of Claude. The
+    /// user is with the files.
+    pub fn go_on_with_claude(&mut self, claude: &Claude) -> Vec<Effect> {
+        let start = match claude {
+            Claude::Listening => Start::Listen,
+            Claude::AtTheSide { visible, .. } => {
+                self.returning = Some(*visible);
+                Start::Open
+            }
+        };
+        self.launch_claude(start);
         std::mem::take(&mut self.effects)
     }
 
@@ -876,6 +867,10 @@ impl State {
     /// The directories to practise in made in this session, to remove them.
     pub fn practice_dirs(&self) -> &[PathBuf] {
         &self.aside.practice
+    }
+
+    pub(super) fn set_practice(&mut self, dirs: Vec<PathBuf>) {
+        self.aside.practice = dirs;
     }
 
     pub(super) fn is_practice(&self, dir: &Path) -> bool {

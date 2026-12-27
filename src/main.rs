@@ -7,6 +7,7 @@ use ferruxe::cli::{self, Invocation};
 use ferruxe::config::{self, Paths};
 use ferruxe::i18n::Catalog;
 use ferruxe::import;
+use ferruxe::multiplexer::travel;
 use ferruxe::ops::explain;
 
 /// The language of the configuration, or else that of the environment.
@@ -27,7 +28,10 @@ fn main() -> ExitCode {
         }
         Ok(Invocation::Run(options)) => {
             config.clone_from(&options.config);
-            app::run(options)
+            match &options.arrive {
+                Some(file) => Err(travel::enter(file, &options)),
+                None => app::run(options),
+            }
         }
         Ok(Invocation::Import(options)) => {
             config.clone_from(&options.config);
