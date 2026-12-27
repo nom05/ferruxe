@@ -169,6 +169,8 @@ sin tus otros servidores MCP. Lo abre en una carpeta vacía, para que no siga la
 instrucciones que haya en la del panel. Ten en cuenta que:
 
 - Tu `CLAUDE.md` personal, tus complementos y tus *hooks* siguen activos: son tuyos.
+  ferruxe añade uno, que apunta qué conversación tienes para
+  [pasar a un multiplexor](multiplexer.md) con ella.
 - **Una línea que empieza por `!` en Claude Code ejecuta una orden de shell.** La
   escribes tú, no Claude, pero `shell = false` no la impide: solo vale dentro de ferruxe.
 

@@ -46,7 +46,9 @@ marcado y lo que se puede deshacer. No viaja lo que repite `.`.
 - **Con operaciones en marcha no se pasa,** porque se cortarían. Espera a que acaben o
   cancélalas.
 - **Con [Claude](claude.md) abierto,** se cierra y se abre otra vez con la misma
-  conversación. Lo que tuvieras a medio escribir se pierde. Si está trabajando, no se pasa.
+  conversación, también después de `/clear` o `/resume`. Lo que tuvieras a medio escribir se
+  pierde. Si está trabajando, no se pasa. Con tus *hooks* apagados (`disableAllHooks`),
+  vuelve la conversación con la que lo abriste.
 - Si algo falla, ferruxe sigue como estaba y dice por qué.
 
 ## Soltarte y volver

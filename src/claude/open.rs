@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use serde_json::json;
 
 use super::mind::Effort;
+use super::note;
 use crate::i18n::Text;
 use crate::ops::explain;
 
@@ -134,12 +135,14 @@ pub fn template(text: &str) -> Option<String> {
 }
 
 /// The words that start Claude Code with the tools of ferruxe and no others.
+/// In `file` it is to say which conversation it has.
 pub fn command(
     claude: &Path,
     ferruxe: &Path,
     socket: &Path,
     plugin: &Path,
     wanted: &Wanted,
+    file: Option<&Path>,
 ) -> Result<Vec<OsString>, Text> {
     let text = |path: &Path| {
         let shown = path.to_string_lossy().into_owned();
@@ -152,10 +155,15 @@ pub fn command(
     } } });
     let servers = servers.to_string();
     // The pages of Claude are built in, and `--strict-mcp-config` leaves them.
-    let settings = json!({
+    let mut settings = json!({
         "enableArtifact": false,
         "companyAnnouncements": [wanted.welcome],
     });
+    if let Some(file) = file {
+        // Those of the user run too.
+        let hook = json!({ "type": "command", "command": note::hook(&text(file)?) });
+        settings["hooks"] = json!({ "SessionStart": [{ "hooks": [hook] }] });
+    }
     let settings = settings.to_string();
     let mut words: Vec<OsString> = vec![claude.into()];
     if let Some(talk) = &wanted.talk {
@@ -246,6 +254,7 @@ fn ready(
     wanted: &Wanted,
     claude: &Path,
     socket: &Path,
+    file: Option<&Path>,
 ) -> Result<(PathBuf, Vec<OsString>), Text> {
     // Updated while it was running, it is not there any more.
     let ferruxe = std::env::current_exe().ok().filter(|path| path.exists());
@@ -262,7 +271,7 @@ fn ready(
     // Never the one of the pane: it may have instructions of somebody else.
     let work = base.join("work");
     private(&work).map_err(|e| at(&work, &e))?;
-    let words = command(claude, &ferruxe, socket, &plugin, wanted)?;
+    let words = command(claude, &ferruxe, socket, &plugin, wanted, file)?;
     Ok((work, words))
 }
 
@@ -276,15 +285,17 @@ fn is_of_a_terminal(name: &OsStr) -> bool {
         || name.starts_with(b"TERM_PROGRAM")
 }
 
-/// Claude Code for a terminal of ferruxe. No shell reads its words.
+/// Claude Code for a terminal of ferruxe. No shell reads its words. In `file`
+/// it says which conversation it has.
 pub fn for_window(
     base: &Path,
     wanted: &Wanted,
     claude: &Path,
     socket: &Path,
+    file: &Path,
     true_color: bool,
 ) -> Result<Command, Text> {
-    let (work, words) = ready(base, wanted, claude, socket)?;
+    let (work, words) = ready(base, wanted, claude, socket, Some(file))?;
     let mut command = Command::new(&words[0]);
     command.args(&words[1..]).current_dir(&work);
     for (name, _) in std::env::vars_os().filter(|(name, _)| is_of_a_terminal(name)) {
@@ -313,7 +324,7 @@ pub fn prepare(
     claude: &Path,
     socket: &Path,
 ) -> Result<Command, Text> {
-    let (work, words) = ready(base, wanted, claude, socket)?;
+    let (work, words) = ready(base, wanted, claude, socket, None)?;
     let mut command = Command::new("/bin/sh");
     command
         .args(["-c", open, "ferruxe"])

@@ -7,8 +7,10 @@ mod client;
 mod common;
 
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use client::Client;
@@ -206,6 +208,8 @@ fn x18_the_conversation_goes_on_in_the_other() {
         let mut p = with_tmux(HAIKU);
         p.says(":claude\r", "Anthropic");
         p.says("s", "LISTO");
+        // It never says which one it has: the hooks may be off.
+        let _client = p.connected();
         if spoken {
             p.s.keys("hola\r");
         }
@@ -241,11 +245,161 @@ fn x18_if_it_cannot_be_the_conversation_comes_back() {
     fs::write(p.s.home.join("no cabe"), "").unwrap();
     p.says(":claude\r", "Anthropic");
     p.says("s", "LISTO");
+    let _client = p.connected();
     p.s.keys("hola\r\x17w");
     std::thread::sleep(Duration::from_millis(300));
     p.says(":multiplexer\r", "tmux no ha podido abrirse: no cabe");
     p.s.wait_for("the second", |_| given(&p, "--plugin-dir").len() == 2);
     assert_eq!(given(&p, "--resume")[1], given(&p, "--session-id")[0]);
+}
+
+const FIRST: &str = "11111111-1111-4111-8111-111111111111";
+const LATER: &str = "22222222-2222-4222-8222-222222222222";
+
+impl Program {
+    /// As Claude Code does once it has started.
+    fn connected(&self) -> Client {
+        let all = self.sockets();
+        let socket = all.iter().find(|file| file.extension().unwrap() == "sock");
+        Client::connect(socket.unwrap())
+    }
+
+    /// The command that Claude Code runs when a conversation begins.
+    fn hook(&self) -> String {
+        let settings = given(self, "--settings")[0].clone().unwrap();
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        let hook = &settings["hooks"]["SessionStart"][0]["hooks"][0];
+        assert_eq!(hook["type"], "command");
+        hook["command"].as_str().unwrap().to_string()
+    }
+
+    /// Runs it with what Claude Code would give it. It has nothing to say: it
+    /// would be for Claude.
+    fn begins(&self, said: &str) {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", &self.hook()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(said.as_bytes()).unwrap();
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    }
+
+    /// A conversation begins, and maybe something has been said in it.
+    fn talks(&self, id: &str, source: &str, spoken: bool) {
+        let transcript = self.s.home.join(format!("{id}.jsonl"));
+        if spoken {
+            fs::write(&transcript, "{}\n").unwrap();
+        }
+        let said = json!({
+            "session_id": id,
+            "transcript_path": transcript,
+            "hook_event_name": "SessionStart",
+            "source": source,
+        });
+        self.begins(&said.to_string());
+    }
+
+    /// Moves with something typed and an `Enter`, and gives the number of the
+    /// new conversation and that of the resumed one.
+    fn moves(&mut self) -> [Option<String>; 2] {
+        self.s.keys("hola\r\x17w");
+        std::thread::sleep(Duration::from_millis(300));
+        let fails = self.s.home.join("no cabe").exists();
+        let end = if fails { "no cabe" } else { "Si se corta" };
+        self.says(":multiplexer\r", end);
+        self.s
+            .wait_for("the second", |_| given(self, "--plugin-dir").len() == 2);
+        ["--session-id", "--resume"].map(|option| given(self, option)[1].clone())
+    }
+}
+
+#[test]
+fn x22_the_conversation_of_now_goes_on() {
+    // It is the same if it cannot move and Claude comes back here.
+    for fails in [false, true] {
+        for source in ["clear", "resume"] {
+            let mut p = with_tmux(HAIKU);
+            if fails {
+                fs::write(p.s.home.join("no cabe"), "").unwrap();
+            }
+            p.says(":claude\r", "Anthropic");
+            p.says("s", "LISTO");
+            p.talks(FIRST, "startup", true);
+            p.talks(LATER, source, true);
+            assert_eq!(p.moves(), [None, Some(LATER.into())], "{source}");
+        }
+    }
+}
+
+#[test]
+fn x22_what_is_not_understood_does_not_count() {
+    let odd = json!({ "session_id": "--help", "transcript_path": "/" });
+    for said in ["", "{", "[]", "{\"session_id\":\"x\"}", &odd.to_string()] {
+        let mut p = with_tmux(HAIKU);
+        p.says(":claude\r", "Anthropic");
+        p.says("s", "LISTO");
+        let _client = p.connected();
+        p.begins(said);
+        let first = given(&p, "--session-id")[0].clone();
+        assert_eq!(p.moves(), [None, first], "{said}");
+    }
+}
+
+#[test]
+fn x22_what_the_hook_leaves_is_only_ours_and_goes_with_the_window() {
+    for how in ["off", "ends", "quit"] {
+        let mut p = with_tmux(HAIKU);
+        if how == "ends" {
+            fs::write(p.s.home.join("guion"), "echo LISTO; read -r _").unwrap();
+        }
+        p.says(":claude\r", "Anthropic");
+        p.says("s", "LISTO");
+        p.talks(FIRST, "startup", false);
+        p.talks(LATER, "clear", true);
+        let files = p.sockets();
+        assert_eq!(files.len(), 2, "that of the socket and another: {files:?}");
+        for file in &files {
+            let mode = fs::metadata(file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{file:?}");
+        }
+        match how {
+            "off" => p.says("\x17w:claude off\r", "Claude desconectado"),
+            "ends" => p.says("\r", " NORMAL "),
+            _ => {
+                p.s.keys("\x17wZQ");
+                p.s.end();
+            }
+        }
+        p.s.wait_for("the end of its files", |_| p.sockets().is_empty());
+    }
+}
+
+#[test]
+fn x23_with_nothing_said_another_one_begins() {
+    // Once it has begun, after `/clear` too, and before: in its welcome and
+    // when it asks whether the folder is trusted there is neither hook nor tools.
+    for begun in [&["startup"][..], &["startup", "clear"], &[]] {
+        for order in [":claude\r", ":claude curso\r"] {
+            let mut p = with_tmux(HAIKU);
+            p.says(order, "Anthropic");
+            p.says("s", "LISTO");
+            let first = given(&p, "--session-id")[0].clone();
+            for source in begun {
+                p.talks(LATER, source, false);
+            }
+            let _client = (!begun.is_empty()).then(|| p.connected());
+            let [new, resumed] = p.moves();
+            assert_eq!(resumed, None, "{begun:?} {order}");
+            assert!(new.is_some() && new != first && new.as_deref() != Some(LATER));
+        }
+    }
 }
 
 #[test]
@@ -331,7 +485,12 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         let settings: Value = serde_json::from_str(after("--settings")).unwrap();
         let welcome = "Claude Code te ayudará con el uso de ferruxe\n\
                        Para leer lo dicho: Ctrl-o (q para salir). Más teclas: pregúntale";
-        let wanted = json!({ "enableArtifact": false, "companyAnnouncements": [welcome] });
+        let mut wanted = json!({ "enableArtifact": false, "companyAnnouncements": [welcome] });
+        // In a window of its own it does not move.
+        if config != open {
+            let hook = json!({ "type": "command", "command": p.hook() });
+            wanted["hooks"] = json!({ "SessionStart": [{ "hooks": [hook] }] });
+        }
         assert_eq!(settings, wanted);
         assert!(words.iter().any(|w| w == "--strict-mcp-config"));
         let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();

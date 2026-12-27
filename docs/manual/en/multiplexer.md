@@ -46,7 +46,9 @@ travel with it. What `.` repeats does not.
 - **With operations under way it does not move,** because they would be cut short. Wait for
   them to end or cancel them.
 - **With [Claude](claude.md) open,** it is closed and opened again with the same
-  conversation. What you had half written is lost. If it is working, ferruxe does not move.
+  conversation, after `/clear` or `/resume` too. What you had half written is lost. If it is
+  working, ferruxe does not move. With your *hooks* off (`disableAllHooks`), the
+  conversation that comes back is the one it was opened with.
 - If something fails, ferruxe stays as it was and says why.
 
 ## Detaching and coming back

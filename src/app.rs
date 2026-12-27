@@ -23,6 +23,7 @@ use rustix::termios::tcgetwinsize;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH};
 use signal_hook::low_level::{emulate_default_handler, pipe};
 
+use crate::claude::note::{Conversation, Last, Note};
 use crate::claude::open::{self as launch, Opened, Start, Talk, Wanted};
 use crate::claude::pty::{Ending, Pty};
 use crate::claude::server::Server;
@@ -260,9 +261,12 @@ struct App {
     told: PathBuf,
     /// Claude Code in its window, with the number of this one.
     window: Option<(u64, Pty)>,
-    /// The conversation in it, and whether something has been said.
-    talk: Option<String>,
+    /// The conversation that it was opened with, and whether something may have
+    /// been said.
+    talk: Option<Talk>,
     spoken: bool,
+    /// The one that it had when it ended, if Claude Code has told.
+    last: Last,
     /// The conversation of another ferruxe, to go on with.
     resuming: Option<String>,
     /// How many there have been.
@@ -484,6 +488,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
         window: None,
         talk: None,
         spoken: false,
+        last: Last::default(),
         resuming: None,
         windows: 0,
         saving: Vec::new(),
@@ -826,9 +831,9 @@ impl App {
     /// waits below. If it cannot be, nothing has been lost.
     fn move_into(&mut self, one: Multiplexer) {
         let luggage = self.state.pack();
-        let claude = match &self.state.window {
+        let mut claude = match &self.state.window {
             Some(window) if !window.ended => Some(Claude::AtTheSide {
-                conversation: self.talk.as_ref().filter(|_| self.spoken).cloned(),
+                conversation: self.known_talk(),
                 visible: window.visible,
             }),
             _ => self.with_server(|_| ()).then_some(Claude::Listening),
@@ -839,11 +844,20 @@ impl App {
         let endings = std::mem::take(&mut self.endings);
         let options = &self.options;
         let state = &self.config.paths.state;
+        let last = &self.last;
         let moved = self.term.hand_over(|| {
             // The other will listen instead, and what was said is to be whole.
             desk.close(turn);
             for ending in endings {
                 ending.wait();
+            }
+            if let Some(Claude::AtTheSide { conversation, .. }) = &mut claude
+                && let Some(last) = last.get()
+            {
+                *conversation = match last {
+                    Conversation::Kept(id) => Some(id.clone()),
+                    Conversation::Unspoken => None,
+                };
             }
             travel::run(one, state, luggage, claude.clone(), options)
         });
@@ -917,10 +931,21 @@ impl App {
         // Without a number it opens too, but it cannot move.
         let talk = self.resuming.take().map(Talk::Resume);
         let talk = talk.or_else(|| Talk::new().ok());
-        self.talk = talk.as_ref().map(|talk| talk.id().to_owned());
-        // Claude Code only keeps those where something has been said.
-        self.spoken = start == Start::Course || matches!(talk, Some(Talk::Resume(_)));
+        self.talk.clone_from(&talk);
+        self.spoken = start == Start::Course;
         talk
+    }
+
+    /// The conversation to go on with, for when Claude Code does not tell. It
+    /// only keeps those where something has been said, and what is typed before
+    /// it connects is for its welcome and its questions.
+    fn known_talk(&self) -> Option<String> {
+        let is_kept = |talk: &&Talk| match talk {
+            Talk::New(_) => self.spoken && self.state.has_claude(),
+            Talk::Resume(_) => true,
+        };
+        let talk = self.talk.as_ref().filter(is_kept);
+        talk.map(|talk| talk.id().to_owned())
     }
 
     fn start_claude(&mut self, start: Start) {
@@ -934,6 +959,8 @@ impl App {
             talk: self.next_talk(start),
             ..self.state.wanted(start)
         };
+        self.last = Last::default();
+        let last = self.last.clone();
         let dir = self.state.pane().dir().to_path_buf();
         let (desk, turn) = (self.desk.clone(), self.turn.clone());
         let ours = turn.load(Ordering::Relaxed);
@@ -954,7 +981,10 @@ impl App {
                 return say(Ok(Opened::Listening));
             };
             let Some(open) = open else {
-                let command = launch::for_window(&base, &wanted, &claude, &socket, true_color);
+                let note = Note::new(&socket, id, last);
+                let file = note.file();
+                let command =
+                    launch::for_window(&base, &wanted, &claude, &socket, file, true_color);
                 let command = match command {
                     Ok(command) => command,
                     Err(why) => return say(Err(why)),
@@ -966,7 +996,13 @@ impl App {
                     return;
                 }
                 let wake = mailbox.clone();
-                match Pty::start(command, size, move || wake.nudge()) {
+                // Whoever wakes us goes once Claude Code has ended, and the
+                // note with it.
+                let wake = move || {
+                    let _ = &note;
+                    wake.nudge();
+                };
+                match Pty::start(command, size, wake) {
                     Ok(pty) => begun.push((ours, id, pty)),
                     Err(e) => {
                         let text = Text::new("claude-not-started");

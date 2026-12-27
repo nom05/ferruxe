@@ -114,7 +114,8 @@ fn winsize((columns, rows): (u16, u16)) -> Winsize {
 
 impl Pty {
     /// `size` is columns and rows. `wake` is called when there is something to
-    /// take, from another thread. Blocks while the program is read.
+    /// take, from another thread, and dropped once the program has ended,
+    /// before `Ending::wait` comes back. Blocks while the program is read.
     pub fn start(
         mut command: Command,
         size: (u16, u16),

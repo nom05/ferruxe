@@ -169,6 +169,8 @@ and without your other MCP servers. It opens it in an empty directory, so that i
 follow instructions in the one of the pane. Keep in mind that:
 
 - Your personal `CLAUDE.md`, your plugins and your *hooks* stay active: they are yours.
+  ferruxe adds one, that notes which conversation you have, to
+  [move to a multiplexer](multiplexer.md) with it.
 - **A line that starts with `!` in Claude Code runs a shell command.** You write it, not
   Claude, but `shell = false` does not prevent it: it only counts inside ferruxe.
 

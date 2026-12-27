@@ -2,6 +2,15 @@
 
 To paste at the top of the draft release, above the notes that GitHub generates.
 
+## 0.2.1
+
+**The right conversation after `:multiplexer`.** With Claude open, ferruxe now goes on with
+the conversation that you see, also after `/clear` or `/resume`. Before, the one of before
+`/clear` came back. If nothing has been said yet, a new one begins, instead of “No
+conversation found with session ID”. For this, ferruxe adds a `SessionStart` hook to the
+Claude Code that it opens, and yours go on working. If you have hooks turned off, the
+conversation that Claude was opened with comes back, as before.
+
 ## 0.2.0
 
 **Claude inside ferruxe.** `:claude` opens Claude Code in a window of ferruxe, next to your

@@ -57,3 +57,4 @@ Un commit por paso, en el orden de la sección 17.
 | X-19 | `m`, `mod`: `x19_…`; y a mano, copiando 2 GB desde un disco de 10 MB/s |
 | X-20 | `m`: `x20_…`; R-06 medido: 4,7 ms, igual que la fase 8b en la misma máquina |
 | X-21 | `m`: `x21_…`; `src/open/editor.rs`: `x21_…`; `real`: `x21_…_knows_a_launcher` |
+| X-22, X-23 | `c`: `x22_…`, `x23_…`, con un Claude Code de mentira. Con el de verdad lo ha probado el usuario el 2026-12-27. Añadidos en la 0.2.1 |

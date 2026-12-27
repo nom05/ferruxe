@@ -785,13 +785,14 @@ Las otras claves de `[claude]` son `model`, `effort` (justo debajo), `window` y 
 ```
 claude --session-id <uuid> | --resume <uuid>
        --tools Skill --allowedTools 'mcp__ferruxe__*'
-       --settings '{"enableArtifact":false,"companyAnnouncements":["<saludo>"]}'
+       --settings '{"enableArtifact":false,"companyAnnouncements":["<saludo>"],
+                    "hooks":{"SessionStart":[…]}}'
        --no-chrome [--model <modelo>] [--effort <esfuerzo>]
        --strict-mcp-config --mcp-config '<ferruxe mcp --socket RUTA>'
        --plugin-dir <directorio del cursillo>
 ```
 
-- `--session-id` da a la conversación un número que ferruxe conoce, para reanudarla con `--resume` después de mudarse (sección 17).
+- `--session-id` da a la conversación un número que ferruxe conoce, para reanudarla con `--resume` después de mudarse (sección 17). El *hook* de `--settings` dice cuál hay después de `/clear` o de `/resume`. Con `[claude] open` no va, porque no se muda.
 - `--tools Skill` le quita las herramientas de ejecutar órdenes y de leer o editar ficheros. `--strict-mcp-config` deja fuera los demás servidores MCP del usuario. `--allowedTools` evita que pregunte por cada consulta, que es inofensiva.
 - `--settings` apaga las páginas de Claude (*artifacts*), que son un servidor de fábrica y se saltan `--strict-mcp-config`; `--no-chrome`, el control del navegador.
 - Comprobado con Claude Code 2.1.358 y un servidor de mentira: con esas opciones solo quedan `Skill` y las herramientas de ferruxe.
@@ -1220,6 +1221,10 @@ La operación sigue como estaba.
 
 - Si Claude está trabajando, no se muda y se dice, igual que con una operación.
 - Si no, se cierra y se abre en el ferruxe nuevo con la misma conversación. Para eso, `:claude` pasa a lanzar Claude Code con `--session-id <uuid>`, y el nuevo lo hace con `--resume <uuid>`. Un texto a medio escribir se pierde.
+- **La misma conversación es la que se ve,** no la que se abrió: `/clear` empieza otra y `/resume` vuelve a una de antes, cada una con su número. Lo dice un *hook* `SessionStart`, que se añade a los del usuario:
+  - Guarda lo que recibe de Claude Code en `talk-<pid>-<n>.json`, `0600`, junto al socket. No escribe nada por su salida, porque le llegaría a Claude. ferruxe borra el fichero al cerrarse el recuadro.
+  - Cuando Claude Code ya se ha cerrado, ferruxe lo lee. Si `transcript_path` existe, reanuda ese `session_id`. Si no existe, no se ha dicho nada y abre una conversación nueva.
+  - Si falta el fichero o no se entiende, vale el número con el que se abrió, siempre que se haya pulsado `Intro` y Claude Code esté conectado. Si no, una nueva.
 - Si Claude Code no puede reanudarla, el recuadro enseña su error, como ya hace al terminar mal.
 - Sin recuadro, mudarse no abre Claude. Hoy `State::moved` y `App::move_into` lo abren siempre: hay que separarlo. Lo mismo si se escuchaba con `:claude on`: se sigue escuchando.
 
@@ -1319,3 +1324,5 @@ Salvo donde se dice, las pruebas usan multiplexores y un nvim de mentira que apu
 | X-19 | El aviso por SSH sale una vez cuando se cumplen todas las condiciones, y no sale si falta cualquiera. No para la copia ni quita el foco |
 | X-20 | R-06 (arranque) no cambia dentro de un multiplexor: no se lanza ningún proceso hasta que hace falta |
 | X-21 | Con `nvim` en `config.toml`, el segundo `o` va al mismo, se llame como se llame el programa. Si no está instalado se usa el siguiente, al lado, con `F4` y al renombrar en bloque. Si está y termina con error, no se abre otro |
+| X-22 | Después de `/clear` y de decir algo, al mudarse sigue la conversación nueva. Lo mismo después de `/resume` |
+| X-23 | Si no se ha dicho nada, al mudarse se abre una conversación nueva y no sale ningún error, aunque se haya pulsado `Intro` en un aviso de Claude Code |

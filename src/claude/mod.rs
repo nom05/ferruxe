@@ -8,6 +8,7 @@ pub mod find;
 pub mod manual;
 pub mod mcp;
 pub mod mind;
+pub mod note;
 pub mod open;
 pub mod practice;
 pub mod pty;

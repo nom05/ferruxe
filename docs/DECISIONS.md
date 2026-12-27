@@ -632,9 +632,20 @@ Comprobado con tuios 0.13.3, zellij 0.46.2, tmux 3.8a y nvim 0.13.0.
 
 ### Claude y SSH
 
+- **Qué conversación sigue lo dice Claude Code** con un *hook* `SessionStart` (0.2.1): `/clear`
+  y `/resume` cambian de conversación, y ferruxe solo sabía con cuál se abrió. Comprobado con
+  2.1.358 y una API simulada: que exista su `transcript_path` coincide con que se pueda
+  reanudar, también tras `/clear` sin decir nada, `/effort` o `/rename`. Los *hooks* del
+  usuario se siguen llamando.
+- **El fichero del *hook* se lee y se borra en el hilo del pseudoterminal**, cuando Claude Code
+  ya se ha cerrado: antes podría cambiar, y la interfaz no toca el disco.
 - **Una conversación sin nada dicho no se reanuda**, porque Claude Code no la guarda y daría
-  un error. ferruxe la da por empezada con el primer `Intro` en el recuadro, o con el
-  cursillo. Si no, abre una nueva.
+  un error. Si el *hook* no ha dicho nada, porque el usuario los tiene apagados o porque
+  Claude Code sigue en su bienvenida, ferruxe la da por empezada con un `Intro` en el
+  recuadro, o con el cursillo, y solo si Claude Code está conectado: en la bienvenida y al
+  preguntar por la confianza en la carpeta todavía no lo está.
+- **Lo que queda sin cubrir:** con los *hooks* apagados, `/clear` vuelve a la conversación de
+  antes, y un `Intro` en un aviso sin decir nada después da el error, como en la 0.2.0.
 - **Tras mudarse, el foco queda en los ficheros**, y el recuadro escondido sigue escondido.
 - **`Claude está abriéndose`** cuenta como trabajando: no se muda.
 - **Si la mudanza falla**, Claude ya se había cerrado: se vuelve a abrir con su conversación.
