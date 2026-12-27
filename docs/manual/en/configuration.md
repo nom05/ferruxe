@@ -47,15 +47,33 @@ dotfiles = true
 | `archives` | `true` | Enter archives as if they were folders |
 | `undo_levels` | `100` | How many operations can be undone |
 | `timeoutlen` | `500` | Milliseconds to wait if a command can go on |
+| `nvim` | not set | Neovim, or a program that launches it. If it is installed, it goes before `editor` |
 | `editor` | not set | The editor. Without it, `$VISUAL`, `$EDITOR` or `vi` |
 | `shell` | `false` | Whether [shell commands](command-line.md#shell-commands) can be typed and a shell opened |
 | `confine` | not set | The folder that ferruxe [does not leave](#staying-in-one-folder) |
 
 ```toml
 [behavior]
-editor = "nvim"
+nvim = "lvim"
+editor = "vim"
 timeoutlen = 300
 ```
+
+### The editor
+
+With the example above, LunarVim opens where it is installed and Vim where it is not: the
+same file is good for all your machines. What you put in `nvim` has to end up being Neovim
+and give it its arguments, because [`o`](multiplexer.md#the-nvim-at-the-side) uses again the
+one that is already open. It takes options:
+
+```toml
+[behavior]
+nvim = "env NVIM_APPNAME=other nvim"
+```
+
+- `nvim` and `lvim` are also recognised if they come from `editor`, `$VISUAL` or `$EDITOR`.
+- `editor` is only used if the program is not installed. Ending with an error does not open
+  another one. With `env`, the program that is looked for is `env`.
 
 ### Staying in one folder
 

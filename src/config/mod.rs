@@ -118,6 +118,9 @@ pub struct Config {
     pub claude_window: Place,
     /// Shows the window of Claude and hides it, whoever has the focus.
     pub claude_toggle: input::Key,
+    /// Neovim, or a program that launches it. It goes before `editor` if it is
+    /// installed.
+    pub nvim: Option<String>,
     /// `None` means `$VISUAL`, `$EDITOR` or `vi`.
     pub editor: Option<String>,
     pub marks: BTreeMap<char, PathBuf>,
@@ -159,6 +162,7 @@ impl Default for Config {
                 alt: true,
                 ..input::Key::char('c')
             },
+            nvim: None,
             editor: None,
             marks: BTreeMap::new(),
             normal: Keymap::factory_normal(),
@@ -765,6 +769,11 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
                 Err(why) => r.limit(value.span(), Text::new("config-confine").with("why", why)),
             }
         }
+        "nvim" => {
+            if let Some(s) = r.string(key, value) {
+                config.nvim = Some(s).filter(|s| !s.trim().is_empty());
+            }
+        }
         "editor" => {
             if let Some(s) = r.string(key, value) {
                 config.editor = Some(s).filter(|s| !s.trim().is_empty());
@@ -776,6 +785,7 @@ fn read_behavior(config: &mut Config, r: &mut Reader, key: &reader::Key, value: 
                 "trash",
                 "undo_levels",
                 "timeoutlen",
+                "nvim",
                 "editor",
                 "archives",
                 "shell",
@@ -868,7 +878,8 @@ mod tests {
         let (config, errors) = read(&spec[start..end]);
         assert_eq!(errors, Vec::<String>::new());
         assert_eq!(config.marks[&'D'], Path::new("/home/u/Documentos/"));
-        assert_eq!(config.editor.as_deref(), Some("nvim"));
+        assert_eq!(config.nvim.as_deref(), Some("nvim"));
+        assert_eq!(config.editor.as_deref(), Some("vim"));
         assert!(config.open[0].background);
         assert!(matches!(
             config.normal.get(&parse_keys(",o").unwrap()).unwrap().kind,

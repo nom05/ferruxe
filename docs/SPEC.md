@@ -390,7 +390,8 @@ time_format = "%Y/%m/%d %H:%M"
 trash = true
 undo_levels = 100
 timeoutlen = 500
-editor = "nvim"
+nvim = "nvim"              # Neovim, o un programa que lo lance, como lvim
+editor = "vim"             # si el de `nvim` no está instalado
 shell = false              # true permite teclear órdenes de shell y abrir una
 
 [marks]
@@ -1169,7 +1170,9 @@ ferruxe no gestiona paneles: pide al multiplexor que abra uno. Moverse entre ell
 - **Dónde está,** se le pregunta a él: `--remote-expr` con `$TUIOS_PANE_ID`, `$ZELLIJ_PANE_ID` o `$TMUX_PANE`. ferruxe no guarda nada.
 - **Si nadie escucha** en el socket, se borra y se abre otro nvim.
 - **Si no contesta en 2 s,** suele ser que espera una respuesta del usuario. No se abre otro ni se borra el socket: se avisa.
-- **Otro editor:** si el editor configurado no es `nvim`, cada `o` abre un panel nuevo con él. Se mira el nombre del programa, sin su ruta ni sus opciones.
+- **Qué editor:** el de `nvim` en `config.toml` si está instalado y, si no, `editor`, `$VISUAL`, `$EDITOR` o `vi`. Es el mismo en todas partes, también con `F4` y al renombrar en bloque. Que uno termine con error no hace que se abra otro: `:cq` lo hace a propósito, y al lado ferruxe no sabe cómo ha acabado.
+- **Cuál es un nvim:** el de la clave `nvim`, se llame como se llame, y los que se llaman `nvim` o `lvim`, sin mirar su ruta ni sus opciones. Al que ya está abierto se le habla con la misma orden, opciones incluidas.
+- **Otro editor:** cada `o` abre un panel nuevo con él.
 - Las rutas van completas. Se hace en un hilo de trabajo: la interfaz no espera.
 - Al salir de ferruxe, ese nvim sigue abierto: puede tener cambios sin guardar. El socket se borra solo si nadie escucha.
 
@@ -1300,7 +1303,7 @@ Salvo donde se dice, las pruebas usan multiplexores y un nvim de mentira que apu
 | X-03 | Cada tecla de la tabla da la orden de su multiplexor, con el directorio del panel. Fuera de todos, y dentro de screen, lo de la columna «Fuera» |
 | X-04 | El segundo `o` no abre otro nvim: le manda los ficheros y le da el foco. Si se cerró, se abre otro |
 | X-05 | Un nvim que no contesta no congela la interfaz ni pierde su socket. A los 2 s se avisa y no se abre otro |
-| X-06 | Con un editor que no es nvim, cada `o` abre un panel con él, también si lleva opciones |
+| X-06 | Con un editor que no es nvim ni lvim, cada `o` abre un panel con él, también si lleva opciones |
 | X-07 | Uno dentro de otro (tmux en tuios, tuios en tmux, zellij en tmux): se usa el de dentro. Con los de verdad |
 | X-08 | Con `shell = false`, `o`, `O` y `:multiplexer` funcionan; `,t` y `,T` se rechazan |
 | X-09 | `:multiplexer` elige tuios, zellij y tmux por ese orden según lo instalado, y `:multiplexer tmux` ese. Sin instalar, desconocido, ya dentro o con `--choose-file`, se explica y nada cambia |
@@ -1315,3 +1318,4 @@ Salvo donde se dice, las pruebas usan multiplexores y un nvim de mentira que apu
 | X-18 | A mano, con el Claude Code de verdad: con el recuadro abierto y quieto, la conversación sigue después de mudarse. Mientras Claude trabaja, no se muda y lo dice |
 | X-19 | El aviso por SSH sale una vez cuando se cumplen todas las condiciones, y no sale si falta cualquiera. No para la copia ni quita el foco |
 | X-20 | R-06 (arranque) no cambia dentro de un multiplexor: no se lanza ningún proceso hasta que hace falta |
+| X-21 | Con `nvim` en `config.toml`, el segundo `o` va al mismo, se llame como se llame el programa. Si no está instalado se usa el siguiente, al lado, con `F4` y al renombrar en bloque. Si está y termina con error, no se abre otro |

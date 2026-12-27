@@ -294,6 +294,30 @@ fn edits_at_the_side(one: &'static str) {
     );
 }
 
+/// As LunarVim: a script that becomes nvim.
+fn knows_a_launcher(one: &'static str) {
+    let mut real = Real::moved_after(one, &[], |home| {
+        let launcher = home.join("mi lanzador");
+        fs::write(&launcher, "#!/bin/sh\nexec nvim -u NONE \"$@\"\n").unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = format!(
+            "[behavior]\nconfine = \"{0}\"\nnvim = \"'{0}/mi lanzador' -n\"\neditor = \"false\"\n",
+            home.display()
+        );
+        fs::write(home.join("conf.toml"), config).unwrap();
+    });
+    real.s.keys("o");
+    real.s.wait_for("nvim", |_| real.socket().is_some());
+    real.s
+        .wait_for("the file", |_| real.nvim("expand('%:t')") == "primero");
+    std::thread::sleep(Duration::from_millis(500));
+    real.focus_ferruxe();
+    real.s.keys("jo");
+    real.s
+        .wait_for("the other", |_| real.nvim("expand('%:t')") == "segundo");
+    assert_eq!(real.nvim("bufnr('$')"), "2");
+}
+
 /// What a shell at the side is told to do gets done where ferruxe is.
 fn opens_shells(one: &'static str) {
     for (n, keys) in [",t", ",T"].into_iter().enumerate() {
@@ -542,6 +566,9 @@ real! {
     x02_tuios_keeps_the_names: keeps_the_names("tuios");
     x02_zellij_keeps_the_names: keeps_the_names("zellij");
     x02_tmux_keeps_the_names: keeps_the_names("tmux");
+    x21_tuios_knows_a_launcher: knows_a_launcher("tuios");
+    x21_zellij_knows_a_launcher: knows_a_launcher("zellij");
+    x21_tmux_knows_a_launcher: knows_a_launcher("tmux");
     x04_tuios_edits_at_the_side: edits_at_the_side("tuios");
     x04_zellij_edits_at_the_side: edits_at_the_side("zellij");
     x04_tmux_edits_at_the_side: edits_at_the_side("tmux");

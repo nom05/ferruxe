@@ -29,7 +29,9 @@ Hay uno por cada ferruxe: el siguiente `o` abre los ficheros en ese mismo nvim y
 él. Si lo cierras, se abre otro. Si está esperando una respuesta tuya, ferruxe te lo dice y
 no abre nada. Al salir de ferruxe sigue abierto, con tus cambios.
 
-Con cualquier otro editor, cada `o` abre un panel nuevo.
+Con LunarVim (`lvim`) pasa lo mismo, y con cualquier otro programa que lance Neovim si lo
+pones en la clave [`nvim`](configuration.md#el-editor). Con los demás editores, cada `o` abre
+un panel nuevo.
 
 ## Pasar a un multiplexor
 

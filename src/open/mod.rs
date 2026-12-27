@@ -1,5 +1,7 @@
 //! Which programs open or show a file. Reads the file: call it from a worker.
 
+pub mod editor;
+
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::io::Read;

@@ -15,6 +15,7 @@ use super::{Multiplexer, Program, Spot, focus, open};
 use crate::app::ending;
 use crate::claude::server;
 use crate::i18n::Text;
+use crate::open::editor::{Editor, exec, first_word};
 use crate::ops::explain;
 
 /// What a multiplexer says first when it fails, or how it ended.
@@ -150,38 +151,16 @@ pub fn forget(socket: &Path) {
     }
 }
 
-/// The program of an editor, without its options.
-fn first_word(editor: &OsStr) -> &OsStr {
-    let words = editor.as_bytes().split(u8::is_ascii_whitespace);
-    let first = words.into_iter().find(|word| !word.is_empty());
-    let word = first.unwrap_or_default();
-    let quoted = word.len() > 1 && word[0] == word[word.len() - 1] && b"'\"".contains(&word[0]);
-    OsStr::from_bytes(if quoted {
-        &word[1..word.len() - 1]
-    } else {
-        word
-    })
-}
-
-/// What a shell is told to become.
-fn exec(program: &OsStr) -> OsString {
-    let mut script = OsString::from("exec ");
-    script.push(program);
-    script.push(" \"$@\"");
-    script
-}
-
 /// Opens files with the editor. With a socket, in the nvim that listens there,
 /// that is opened if there is none.
 pub fn edit(
     one: Multiplexer,
     spot: Spot,
-    editor: &OsStr,
+    editor: &Editor,
     paths: Vec<PathBuf>,
     dir: &Path,
     socket: Option<&Path>,
 ) -> Result<(), Text> {
-    let word = first_word(editor);
     // It would cut those names.
     let cut = |path: &PathBuf| {
         path.as_os_str()
@@ -189,12 +168,10 @@ pub fn edit(
             .iter()
             .any(|b| b"\r\n".contains(b))
     };
-    let mut socket = socket.filter(|_| {
-        Path::new(word).file_name() == Some(OsStr::new("nvim")) && !paths.iter().any(cut)
-    });
+    let mut socket = socket.filter(|_| editor.is_nvim && !paths.iter().any(cut));
     if let Some(path) = socket {
         match knock(path) {
-            Ok(()) => return go_to(one, word, path, &paths),
+            Ok(()) => return go_to(one, &editor.order, path, &paths),
             Err(Errno::CONNREFUSED) => drop(fs::remove_file(path)),
             Err(Errno::NOENT) => {}
             Err(_) => socket = None,
@@ -211,8 +188,8 @@ pub fn edit(
     }
     args.extend(paths.into_iter().map(PathBuf::into_os_string));
     let program = Program {
-        name: title(word),
-        script: Some(exec(editor)),
+        name: title(first_word(&editor.order)),
+        script: Some(exec(&editor.order)),
         args,
     };
     launch(one, spot, &program, dir)?;
@@ -296,19 +273,6 @@ pub(crate) fn answer(mut command: Command) -> io::Result<Option<Output>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn x06_the_program_of_an_editor() {
-        for (editor, program) in [
-            ("nvim", "nvim"),
-            ("  /opt/x/nvim -u NONE", "/opt/x/nvim"),
-            ("'nvim' -p", "nvim"),
-            ("vim -c nvim", "vim"),
-            ("", ""),
-        ] {
-            assert_eq!(first_word(OsStr::new(editor)), program, "{editor}");
-        }
-    }
 
     #[test]
     fn x03_the_name_of_a_tab_is_only_a_name() {

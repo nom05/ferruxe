@@ -47,15 +47,33 @@ dotfiles = true
 | `archives` | `true` | Entrar en los archivos comprimidos como si fueran carpetas |
 | `undo_levels` | `100` | Cuántas operaciones se pueden deshacer |
 | `timeoutlen` | `500` | Milisegundos de espera si una orden puede seguir |
+| `nvim` | sin valor | Neovim, o un programa que lo lance. Si está instalado, va antes que `editor` |
 | `editor` | sin valor | El editor. Sin ella, `$VISUAL`, `$EDITOR` o `vi` |
 | `shell` | `false` | Si se pueden teclear [órdenes de shell](command-line.md#órdenes-de-shell) y abrir una |
 | `confine` | sin valor | La carpeta de la que [no se sale](#no-salir-de-una-carpeta) |
 
 ```toml
 [behavior]
-editor = "nvim"
+nvim = "lvim"
+editor = "vim"
 timeoutlen = 300
 ```
+
+### El editor
+
+Con el ejemplo de arriba se abre LunarVim donde esté instalado y Vim donde no: así vale el
+mismo fichero en todas tus máquinas. Lo que pongas en `nvim` debe acabar siendo Neovim y
+pasarle sus argumentos, porque [`o`](multiplexer.md#el-nvim-de-al-lado) reutiliza el que ya
+está abierto. Admite opciones:
+
+```toml
+[behavior]
+nvim = "env NVIM_APPNAME=otro nvim"
+```
+
+- `nvim` y `lvim` se reconocen también si vienen de `editor`, `$VISUAL` o `$EDITOR`.
+- Solo se pasa a `editor` si el programa no está instalado. Que termine con error no abre
+  otro. Con `env`, el programa que se busca es `env`.
 
 ### No salir de una carpeta
 

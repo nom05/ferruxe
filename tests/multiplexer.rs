@@ -604,7 +604,7 @@ fn x04_the_second_goes_to_the_same_nvim() {
         p.s.keys("2o");
         p.wait_calls(3 + focus.len());
         let other = p.home("d/a b");
-        let start = ["nvim", "--headless", "--server", &socket];
+        let start = ["nvim", "-u", "x", "--headless", "--server", &socket];
         assert_eq!(
             p.of("nvim"),
             [
@@ -626,6 +626,101 @@ fn x04_the_second_goes_to_the_same_nvim() {
                 .unwrap()
                 .contains(&"--listen".to_string())
         );
+    }
+}
+
+/// Its whole command talks to it: it may be `env X=y nvim`.
+#[test]
+fn x21_a_program_that_launches_nvim_is_nvim() {
+    let mine = "nvim = \"'@/bin/mi editor' -x\"\neditor = \"tuios\"\n";
+    for (config, script) in [
+        (mine, "exec '@/bin/mi editor' -x \"$@\""),
+        ("editor = \"lvim -y\"\n", "exec lvim -y \"$@\""),
+    ] {
+        let mut p = with_editor(TUIOS, config, "d", &[]);
+        for name in ["mi editor", "lvim"] {
+            let path = p.home("bin").join(name);
+            fs::write(&path, FAKE).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            p.guion(name, "case \"$*\" in *--remote-expr*) printf id-9 ;; esac");
+        }
+        p.s.keys("o");
+        p.wait_calls(1);
+        let _nvim = listens(&p);
+        let first = text(&program_of(&p.calls()[0]));
+        assert_eq!(
+            first[4],
+            script.replace("@/", &format!("{}/", p.s.home.display()))
+        );
+        assert_eq!(first[6], "--listen");
+        p.s.keys("o");
+        let calls = p.wait_calls(4);
+        let (name, option) = if config == mine {
+            ("mi editor", "-x")
+        } else {
+            ("lvim", "-y")
+        };
+        let socket = p.socket();
+        let start = [
+            name,
+            option,
+            "--headless",
+            "--server",
+            socket.to_str().unwrap(),
+        ];
+        assert_eq!(text(&calls[1])[..5], start);
+        assert_eq!(text(&calls[2])[..6], [&start[..], &["--remote"]].concat());
+        assert_eq!(text(&calls[3]), ["tuios", "focus-window", "id-9"]);
+    }
+}
+
+#[test]
+fn x21_what_is_not_installed_is_not_used() {
+    for missing in [
+        "no-existe -u x",
+        "'@/bin/no existe'",
+        "~/conf/config.toml",
+        "",
+        "'sin cerrar",
+    ] {
+        let config = format!("nvim = \"{missing}\"\n{OTHER}");
+        let mut p = with_editor(TUIOS, &config, "d", &[]);
+        for n in 1..=2 {
+            p.s.keys("o");
+            let calls = p.wait_calls(n);
+            let file = p.home("d/!primero");
+            assert_eq!(
+                edited(&p, &calls[n - 1]),
+                [b"-x", file.as_os_str().as_bytes()],
+                "{missing}"
+            );
+            p.calm();
+        }
+        // What the shell says of it does not reach the screen.
+        assert!(!p.s.output().contains("/bin/sh:"), "{missing}");
+    }
+}
+
+/// In the whole screen, and with the names of several.
+#[test]
+fn x21_the_same_everywhere() {
+    for (nvim, wanted) in [("no-existe", "otro"), ("primero -u x", "primero")] {
+        let config = format!("nvim = \"{nvim}\"\neditor = \"otro\"\n");
+        for keys in ["o", "\x1bOS", "Vjcw"] {
+            let mut p = Program::with(&["primero", "otro"], NOBODY, &config, &[], |dir| {
+                fs::write(dir.join("primero"), "").unwrap();
+                fs::write(dir.join("segundo"), "").unwrap();
+            });
+            // That it ends badly does not call another.
+            p.guion("primero", "exit 1");
+            p.guion("otro", "exit 1");
+            p.s.keys(keys);
+            p.wait_calls(1);
+            p.calm();
+            let calls = p.calls();
+            assert_eq!(calls.len(), 1, "{keys:?}");
+            assert_eq!(calls[0][0], wanted, "{keys:?}");
+        }
     }
 }
 

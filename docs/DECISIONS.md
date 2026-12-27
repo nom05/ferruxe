@@ -32,7 +32,8 @@
   `fe .` abre el directorio actual.
 - **Marcas:** las de la sesión tapan a las de la configuración. Al guardar se
   conservan las que haya guardado otra instancia con otras letras.
-- **`editor`** no tiene valor por defecto: se usa `$VISUAL`, `$EDITOR` o `vi`.
+- **`editor`** no tiene valor por defecto: se usa `$VISUAL`, `$EDITOR` o `vi`. Desde la fase
+  8c, antes va `nvim`.
 - **En la fase 1 todo fichero normal se abre con el editor**; las reglas llegan
   en la 3. Tuberías, sockets y dispositivos no se abren, porque bloquearían.
 - **Pegar texto** fuera de un campo de texto se ignora: si no, pegar «dd» sería
@@ -571,6 +572,18 @@ Comprobado con tuios 0.13.3, zellij 0.46.2, tmux 3.8a y nvim 0.13.0.
 - **Dentro de un comprimido**, `o` abre solo el fichero del cursor, como `<cr>`: la cuenta y
   las marcas no valen ahí.
 - **`O` abre un nvim sin `--listen`:** el de al lado es el de `o`.
+- **La clave `nvim`** va delante de `editor`, y se fía del usuario: lo que ponga ahí es Neovim
+  se llame como se llame. `lvim` se reconoce solo, porque es un script que acaba en
+  `exec nvim … "$@"`.
+- **Si está instalado lo dice `sh`** con `command -v`, porque solo él sabe qué palabra de la
+  orden es el programa (comillas, `~`, variables). Lo que solo tiene el shell no cuenta. Al
+  usar toda la pantalla, esa pregunta va en el mismo script que lanza el editor, y la interfaz
+  no espera.
+- **Un editor que termina con error no abre el siguiente:** `:cq` lo hace a propósito, y al
+  lado no se sabe cómo ha acabado.
+- **Al nvim de al lado se le habla con la orden entera**, con sus opciones, y no solo con su
+  primera palabra: si no, `env NVIM_APPNAME=x nvim` llamaría a `env`. Comprobado con `-p`,
+  `-R`, `-O`, `-c` y `+3`.
 - **Los `o` van de uno en uno.** Si el nvim de al lado está arrancando, el segundo espera a
   que escuche, 3 s como mucho. La interfaz no espera nunca.
 - **El socket de nvim**, sin `$XDG_RUNTIME_DIR`, va con el estado guardado. Si no cabe en los

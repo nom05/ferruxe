@@ -41,6 +41,7 @@ use crate::input::macros::Output;
 use crate::multiplexer::travel::{self, Claude, Outcome};
 use crate::multiplexer::{Around, Multiplexer, Spot, choose, is_fragile, side};
 use crate::open;
+use crate::open::editor::{Editors, exec};
 use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
 use crate::term::{self, Term};
@@ -1116,7 +1117,7 @@ impl App {
             }
             Effect::Page(path) => {
                 let pager = environment("PAGER").unwrap_or_else(|| "less".into());
-                self.with_file(&pager, &path);
+                self.with_files(exec(&pager), &[path]);
             }
             Effect::EditAll(paths) => self.edit_all(&paths),
             Effect::Run(run) => self.run_command(run),
@@ -1247,19 +1248,19 @@ impl App {
     }
 
     fn edit_all(&mut self, paths: &[PathBuf]) {
-        let editor = self.editor();
-        self.with_files(&editor, paths);
+        self.with_files(self.editors().script(), paths);
     }
 
-    fn editor(&self) -> OsString {
-        self.state
-            .config
-            .editor
-            .clone()
-            .map(OsString::from)
-            .or_else(|| environment("VISUAL"))
-            .or_else(|| environment("EDITOR"))
-            .unwrap_or_else(|| "vi".into())
+    fn editors(&self) -> Editors {
+        let config = &self.state.config;
+        let other = config.editor.clone().map(OsString::from);
+        Editors {
+            nvim: config.nvim.clone().map(OsString::from),
+            other: other
+                .or_else(|| environment("VISUAL"))
+                .or_else(|| environment("EDITOR"))
+                .unwrap_or_else(|| "vi".into()),
+        }
     }
 
     /// Writes the names to a file, waits for the editor and reads them back.
@@ -1279,9 +1280,7 @@ impl App {
                 );
             }
         };
-        let mut script = OsString::from("exec ");
-        script.push(self.editor());
-        script.push(" \"$@\"");
+        let script = self.editors().script();
         let mut command = Command::new("/bin/sh");
         command.arg("-c").arg(script).arg("ferruxe").arg(&file);
         let result = self.lend(|| command.status());
@@ -1318,14 +1317,7 @@ impl App {
     /// `program` may carry arguments, as `$EDITOR` does, so a shell splits
     /// it. The path travels apart and is never read by that shell; being
     /// absolute, it cannot pass for an option either.
-    fn with_file(&mut self, program: &OsString, path: &Path) {
-        self.with_files(program, &[path.to_path_buf()]);
-    }
-
-    fn with_files(&mut self, program: &OsString, paths: &[PathBuf]) {
-        let mut script = OsString::from("exec ");
-        script.push(program);
-        script.push(" \"$@\"");
+    fn with_files(&mut self, script: OsString, paths: &[PathBuf]) {
         let mut command = Command::new("/bin/sh");
         command.arg("-c").arg(script).arg("ferruxe").args(paths);
         if let Some(dir) = paths
@@ -1477,7 +1469,7 @@ impl App {
                 _ => {}
             };
         }
-        let editor = self.editor();
+        let editors = self.editors();
         let socket = self.nvim.clone();
         let around = self.around.clone();
         let asking = self.asking.clone();
@@ -1490,7 +1482,7 @@ impl App {
                 Effect::Terminal { dir, spot } => side::shell(one, spot, shell(), &dir),
                 Effect::Beside { paths, dir, spot } => {
                     let socket = socket.as_deref().filter(|_| spot == Spot::Beside);
-                    side::edit(one, spot, &editor, paths, &dir, socket)
+                    side::edit(one, spot, &editors.choose(), paths, &dir, socket)
                 }
                 _ => Ok(()),
             };
