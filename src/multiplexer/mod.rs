@@ -2,6 +2,8 @@
 //! the words that ask it for something. The panes are of the multiplexer, and
 //! so is moving among them: ferruxe only asks for new ones.
 
+pub mod side;
+
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;

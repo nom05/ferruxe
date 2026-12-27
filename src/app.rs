@@ -37,6 +37,7 @@ use crate::fs::{
 };
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
+use crate::multiplexer::{Around, side};
 use crate::open;
 use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
@@ -235,6 +236,9 @@ struct App {
     quit: Option<Quit>,
     /// Where copies of the files of archives and lists of names live.
     scratch: Scratch,
+    /// In which multiplexer this is, and who is asking it for something.
+    around: Arc<Around>,
+    asking: Arc<Mutex<()>>,
     /// The comparison wanted; an older one stops.
     comparison: Arc<AtomicU64>,
     started: Instant,
@@ -454,6 +458,8 @@ pub fn run(options: Options) -> Result<u8, Text> {
         .collect(),
         quit: None,
         scratch: Scratch::new(),
+        around: Arc::default(),
+        asking: Arc::default(),
         comparison: Arc::default(),
         started: Instant::now(),
         desk: Arc::new(Desk {
@@ -1039,12 +1045,11 @@ impl App {
                 });
             }
             Effect::Shell(dir) => {
-                let shell = environment("SHELL").unwrap_or_else(|| "/bin/sh".into());
-                let mut command = Command::new(shell);
+                let mut command = Command::new(shell());
                 command.current_dir(&dir).env("PWD", &dir);
                 self.foreground(command, false);
             }
-            Effect::Terminal(dir) => self.terminal(&dir),
+            Effect::Terminal { .. } => self.beside(effect),
             Effect::EditConfig => {
                 let path = self.config.paths.config.clone();
                 if let Err(e) = fs::create_dir_all(self.config.paths.config_dir()) {
@@ -1364,6 +1369,31 @@ impl App {
         }
     }
 
+    /// Opens something with the multiplexer or, if there is none, as always.
+    fn beside(&mut self, effect: Effect) {
+        if self.around.at_once() == Some(None) {
+            if let Effect::Terminal { dir, .. } = effect {
+                self.terminal(&dir);
+            }
+            return;
+        }
+        let around = self.around.clone();
+        let asking = self.asking.clone();
+        self.mailbox.spawn("beside", move |mailbox| {
+            let _turn = asking.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(one) = around.find() else {
+                return mailbox.send(Message::Again(Box::new(effect)));
+            };
+            let opened = match effect {
+                Effect::Terminal { dir, spot } => side::shell(one, spot, shell(), &dir),
+                _ => Ok(()),
+            };
+            if let Err(why) = opened {
+                mailbox.send(Message::Notice(Severity::Error, why));
+            }
+        });
+    }
+
     fn terminal(&mut self, dir: &Path) {
         let Some(terminal) = environment("TERMINAL") else {
             return self.notice(Severity::Warning, "app-set-terminal");
@@ -1392,6 +1422,10 @@ impl App {
             mailbox.send(Message::Notice(Severity::Error, text));
         });
     }
+}
+
+fn shell() -> OsString {
+    environment("SHELL").unwrap_or_else(|| "/bin/sh".into())
 }
 
 fn environment(name: &str) -> Option<OsString> {

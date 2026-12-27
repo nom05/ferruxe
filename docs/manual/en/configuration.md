@@ -84,7 +84,7 @@ value, ferruxe [does not start](troubleshooting.md#it-does-not-start-because-of-
 - **Trash:** `d`, `p` and `u` work even if it is outside. `:trash empty` only empties the
   ones inside.
 
-What other programs do is not limited: `:!`, `s`, `,t`, your commands, the opening and
+What other programs do is not limited: `:!`, `s`, `,t`, `,T`, your commands, the opening and
 preview rules, and the editor once it is open. Nor are the files of ferruxe itself, such
 as the configuration (`,c`), or the preview of a link, which only reads.
 

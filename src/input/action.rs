@@ -101,6 +101,7 @@ pub enum Command {
     YankDir,
     Shell,
     Terminal,
+    TerminalTab,
     SortMenu,
     OpenBackground,
     DirSize,

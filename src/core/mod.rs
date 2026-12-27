@@ -36,6 +36,7 @@ use crate::input::{
     Action, CharCommand, Command, Key, KeyCode, LineEdit, LineOutcome, MapMode, Motion, Operator,
     Outcome, Parser, Target, terminal,
 };
+use crate::multiplexer::Spot;
 use crate::open::Launch;
 use crate::ops::{Conflict, Event, JobView, Journal, Mode as Transfer};
 use crate::preview::{Preview, Request};
@@ -133,7 +134,11 @@ pub enum Effect {
     ReloadConfig,
     Page(PathBuf),
     Shell(PathBuf),
-    Terminal(PathBuf),
+    /// A shell at the side, or a terminal if ferruxe is in no multiplexer.
+    Terminal {
+        dir: PathBuf,
+        spot: Spot,
+    },
     EditConfig,
     Suspend,
     /// Give an operation to the queue.
@@ -210,6 +215,8 @@ pub enum Message {
     Users(Users),
     Config(Box<Loaded>),
     Notice(Severity, Text),
+    /// There was something to look at before this could be carried out.
+    Again(Box<Effect>),
     Job(Event),
     Claude(crate::claude::News),
     /// What a command with `%m` or `%u` printed.
@@ -1282,10 +1289,11 @@ impl State {
                 self.sync_to_cursor();
                 self.focus(1 - self.current_tab().active);
             }
-            Command::Shell | Command::Terminal if !self.may(Reach::Open) => {
+            Command::Shell | Command::Terminal | Command::TerminalTab if !self.may(Reach::Open) => {
                 self.warn("shell-off");
             }
-            Command::Shell | Command::Terminal if self.refuse_in_archive() => {}
+            Command::Shell | Command::Terminal | Command::TerminalTab
+                if self.refuse_in_archive() => {}
             Command::FuzzyFind if self.pane().is_archive() => {
                 self.warn("no-finder-in-archive");
             }
@@ -1297,9 +1305,13 @@ impl State {
                 let dir = self.pane().dir().to_path_buf();
                 self.effects.push(Effect::Shell(dir));
             }
-            Command::Terminal => {
+            Command::Terminal | Command::TerminalTab => {
                 let dir = self.pane().dir().to_path_buf();
-                self.effects.push(Effect::Terminal(dir));
+                let spot = match command {
+                    Command::Terminal => Spot::Beside,
+                    _ => Spot::Tab,
+                };
+                self.effects.push(Effect::Terminal { dir, spot });
             }
             Command::SortMenu => {
                 let sort = self.pane().sort;
@@ -1618,6 +1630,7 @@ impl State {
                 }
             }
             Message::Notice(severity, text) => self.notify(severity, &text),
+            Message::Again(effect) => self.effects.push(*effect),
             Message::Job(event) => self.job_event(event),
             Message::Claude(news) => self.claude_news(news),
         }
@@ -1978,7 +1991,7 @@ impl State {
         let shell = self.may(Reach::Open);
         let window = self.window.is_some();
         let offered = |c| match c {
-            Command::Shell | Command::Terminal => shell,
+            Command::Shell | Command::Terminal | Command::TerminalTab => shell,
             Command::WindowFocus | Command::WindowPlace => window,
             _ => true,
         };

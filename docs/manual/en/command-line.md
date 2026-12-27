@@ -99,7 +99,7 @@ They run in `/bin/sh`, so your aliases are not available.
 
 While they are off, what you type never reaches a shell as code: `:!` is refused,
 also from the history or after a binding that leaves the line open, and so are
-`s`, `:shell` and `,t`. What you wrote in the configuration still works (your
+`s`, `:shell`, `,t` and `,T`. What you wrote in the configuration still works (your
 commands, bindings with the whole command, and opening and preview rules), as do
 the editor, the pager and bulk renaming.
 

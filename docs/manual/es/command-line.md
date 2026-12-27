@@ -99,7 +99,7 @@ Se usa `/bin/sh`, así que tus alias no están disponibles.
 
 Sin activarlas, lo que tecleas nunca llega a un shell como código: se rechazan
 `:!`, también desde el historial o tras un atajo que deja la línea abierta, y
-`s`, `:shell` y `,t`. Siguen funcionando lo que dejaste escrito en la
+`s`, `:shell`, `,t` y `,T`. Siguen funcionando lo que dejaste escrito en la
 configuración (tus órdenes, los atajos con la orden completa y las reglas de
 apertura y de vista previa), el editor, el paginador y el renombrado en bloque.
 

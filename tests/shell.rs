@@ -12,6 +12,7 @@ use ferruxe::config::{self, Loaded};
 use ferruxe::core::{Effect, Message, Mode, Purpose, Run};
 use ferruxe::i18n::Lang;
 use ferruxe::input::Key;
+use ferruxe::multiplexer::Spot;
 use ferruxe::open::Launch;
 
 const ON: &str = "[behavior]\nshell = true\n";
@@ -67,7 +68,12 @@ fn assert_refused(h: &mut Harness, what: &str) {
     let asked: Vec<&Effect> = h
         .others
         .iter()
-        .filter(|e| matches!(e, Effect::Run(_) | Effect::Shell(_) | Effect::Terminal(_)))
+        .filter(|e| {
+            matches!(
+                e,
+                Effect::Run(_) | Effect::Shell(_) | Effect::Terminal { .. }
+            )
+        })
         .collect();
     assert!(asked.is_empty(), "{what}: {asked:?}");
     assert!(
@@ -128,7 +134,7 @@ fn s02_nothing_opens_a_shell_by_default() {
     let config = "[commands]\nabre = \":shell\"\n\
                   [keys.normal]\n\"X\" = \":shell\"\n\",x\" = \"s\"\n";
     let mut h = harness(config);
-    for keys in ["s", ",t", "X", ",x"] {
+    for keys in ["s", ",t", ",T", "X", ",x"] {
         h.keys(keys);
         assert_refused(&mut h, keys);
     }
@@ -169,7 +175,13 @@ fn s03_with_shell_true_everything_works_as_before() {
     h.keys("s");
     assert!(matches!(h.others.pop(), Some(Effect::Shell(_))));
     h.keys(",t");
-    assert!(matches!(h.others.pop(), Some(Effect::Terminal(_))));
+    let spot = |h: &mut Harness| match h.others.pop() {
+        Some(Effect::Terminal { spot, .. }) => spot,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(spot(&mut h), Spot::Beside);
+    h.keys(",T");
+    assert_eq!(spot(&mut h), Spot::Tab);
     typed(&mut h, "shell");
     assert!(matches!(h.others.pop(), Some(Effect::Shell(_))));
     // What is typed after an own command is code again.

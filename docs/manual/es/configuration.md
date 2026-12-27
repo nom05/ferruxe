@@ -84,7 +84,7 @@ ferruxe [no arranca](troubleshooting.md#no-arranca-por-confine).
 - **Papelera:** `d`, `p` y `u` funcionan aunque esté fuera. `:trash empty` solo vacía las
   que están dentro.
 
-No se limita lo que hacen otros programas: `:!`, `s`, `,t`, tus órdenes, las reglas de
+No se limita lo que hacen otros programas: `:!`, `s`, `,t`, `,T`, tus órdenes, las reglas de
 apertura y de vista previa, y el editor una vez abierto. Tampoco los ficheros propios de
 ferruxe, como la configuración (`,c`), ni la vista previa de un enlace, que solo lee.
 

@@ -133,7 +133,8 @@ With several files selected or marked, your editor opens. This is explained in
 | `<f7>` | Create a directory |
 | `<f8>` | Send to the trash |
 | `s` | Shell in this directory. Only with [`shell = true`](command-line.md#shell-commands) |
-| `,t` | New terminal. Uses the `$TERMINAL` variable. Only with [`shell = true`](command-line.md#shell-commands) |
+| `,t` | Shell at the side, in this directory. Outside a multiplexer, new terminal: uses the `$TERMINAL` variable. Only with [`shell = true`](command-line.md#shell-commands) |
+| `,T` | The same in a tab of the multiplexer |
 | `,c` | Edit the configuration |
 | `<c-z>` | Suspend |
 | `ZZ`, `ZQ` | Quit saving the session or without saving it |

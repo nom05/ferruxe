@@ -154,7 +154,7 @@ impl Reader<'_> {
             return;
         };
         let rhs = rhs.trim();
-        let opens = |c| matches!(c, Command::Shell | Command::Terminal);
+        let opens = |c| matches!(c, Command::Shell | Command::Terminal | Command::TerminalTab);
         let keys = parse_keys(rhs).ok();
         let by_keys = keys.and_then(|k| {
             let map = Keymap::factory_normal();

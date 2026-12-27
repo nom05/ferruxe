@@ -9,7 +9,7 @@ Un commit por paso, en el orden de la sección 17.
 
 0. [x] Especificación: sección 17 y punto 10 en `docs/SPEC.md`, y lo que contradecían.
 1. [x] En cuál se está, y las órdenes de cada uno. X-07, X-20.
-2. [ ] `,t` y `,T`. X-03, X-08.
+2. [x] `,t` y `,T`. X-03, X-08.
 3. [ ] `o` y `O`, y después el nvim de al lado. X-01, X-02, X-04, X-05, X-06.
 4. [ ] `--arrive` con el entorno, y separar la mudanza de `:claude`. X-10, X-11, X-12.
 5. [ ] `:multiplexer` en tmux, zellij y tuios, con sus avisos. X-09, X-13, X-14.

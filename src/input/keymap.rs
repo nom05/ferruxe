@@ -253,6 +253,7 @@ impl Keymap {
             ("yd", C::YankDir, "key-yank-dir"),
             ("s", C::Shell, "key-shell"),
             (",t", C::Terminal, "key-terminal"),
+            (",T", C::TerminalTab, "key-terminal-tab"),
             ("S", C::SortMenu, "key-sort-menu"),
             ("gb", C::OpenBackground, "key-background"),
             ("ga", C::DirSize, "key-dir-size"),
