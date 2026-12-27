@@ -86,8 +86,8 @@ const PLUGIN: [(&str, &str); 2] = [
         include_str!("../../claude/.claude-plugin/plugin.json"),
     ),
     (
-        "skills/cursillo/SKILL.md",
-        include_str!("../../claude/skills/cursillo/SKILL.md"),
+        "skills/course/SKILL.md",
+        include_str!("../../claude/skills/course/SKILL.md"),
     ),
 ];
 
@@ -190,7 +190,7 @@ pub fn command(
     );
     words.push(plugin.into());
     if wanted.start == Start::Course {
-        words.push("/ferruxe:cursillo".into());
+        words.push("/ferruxe:course".into());
     }
     Ok(words)
 }
@@ -255,6 +255,10 @@ fn ready(
         let path = plugin.join(name);
         write(&path, content.as_bytes(), 0o600).map_err(|e| at(&path, &e))?;
     }
+    // The course had another name, and there would be two.
+    let old = plugin.join("skills/cursillo");
+    let _ = fs::remove_file(old.join("SKILL.md"));
+    let _ = fs::remove_dir(old);
     // Never the one of the pane: it may have instructions of somebody else.
     let work = base.join("work");
     private(&work).map_err(|e| at(&work, &e))?;

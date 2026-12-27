@@ -17,7 +17,7 @@ You need Claude Code installed, with your account. ferruxe does not include it.
 | Command | What it does |
 | --- | --- |
 | `:claude` | Opens Claude Code in its window. If it is already open, it shows it |
-| `:claude course` | The same, and it gives you a short course on ferruxe. Also `:claude curso` |
+| `:claude course` | The same, and it gives you a short course on ferruxe. Also `:claude curso` and `:claude cours` |
 | `:claude on` | Only listens, to [connect another Claude Code](#connecting-a-claude-code-you-already-have) |
 | `:claude off` | Closes the window and Claude Code, and stops listening |
 
@@ -112,7 +112,7 @@ directory either.
 
 `:claude course` teaches you ferruxe in eight short lessons: Claude explains, you press the
 keys and it checks how it went. It asks what you already know and skips that. With Claude
-already open, write `/ferruxe:cursillo` to it: it reminds you when it starts.
+already open, write `/ferruxe:course` to it: it reminds you when it starts.
 
 You practise in a new directory, in `~/.local/state/ferruxe/claude/`, that ferruxe removes
 on exit. If you have saved something of yours in it, it stays and ferruxe tells you.

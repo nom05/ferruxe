@@ -1,5 +1,5 @@
 ---
-name: cursillo
+name: course
 description: Cursillo práctico de ferruxe, el gestor de ficheros que el usuario tiene abierto al lado. Úsala cuando pida aprenderlo, el curso, una lección o practicar. Sirve en cualquier idioma.
 ---
 
@@ -24,7 +24,8 @@ repite, da pistas o cambia de orden si hace falta.
 ## Al empezar
 
 1. Pide `state`, para saber el idioma y que ferruxe contesta. Si no contesta, explica
-   que hay que escribir `:claude curso` en ferruxe, y para.
+   que hay que escribir `:claude course` en ferruxe (`curso` y `cours` también valen), y
+   para.
 2. Pregunta qué maneja: nada parecido, Vim o vifm. Espera la respuesta.
    - **Nada:** todas las lecciones, desde la 1.
    - **Vim:** ya sabe contar, `V`, `.` y `u`. De la 1 y la 4, solo el ejercicio, sin

@@ -297,6 +297,10 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         // Being inside of one of these makes no difference.
         let env = [("ZELLIJ", "0"), ("TMUX", "x,1,0"), ("TERMINAL", "mio")];
         let mut p = Program::new(&["claude", "mio", "zellij", "tmux"], &env, config);
+        // Of when it had another name: there would be two.
+        let old = p.claude_dir().join("plugin/skills/cursillo");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("SKILL.md"), "").unwrap();
         p.says(":claude curso\r", "Anthropic");
         p.s.keys(keys);
         let words = p.words();
@@ -341,11 +345,12 @@ fn k17_claude_code_gets_its_options_wherever_it_opens() {
         assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
         let plugin = Path::new(after("--plugin-dir"));
         assert_eq!(plugin, base.join("plugin"));
-        for file in [".claude-plugin/plugin.json", "skills/cursillo/SKILL.md"] {
+        for file in [".claude-plugin/plugin.json", "skills/course/SKILL.md"] {
             let ours = fs::read(Path::new("claude").join(file)).unwrap();
             assert_eq!(fs::read(plugin.join(file)).unwrap(), ours);
         }
-        assert_eq!(words.last().unwrap(), "/ferruxe:cursillo");
+        assert!(!old.exists());
+        assert_eq!(words.last().unwrap(), "/ferruxe:course");
     }
 }
 

@@ -342,7 +342,7 @@ impl State {
                 .map(|k| k.id())
                 .collect(),
             "trash" => vec!["empty"],
-            "claude" => vec!["course", "curso", "off", "on"],
+            "claude" => vec!["cours", "course", "curso", "off", "on"],
             "focus" => vec!["other", "left", "right"],
             "multiplexer" => Multiplexer::ALL.map(Multiplexer::name).to_vec(),
             _ => Vec::new(),
@@ -1134,7 +1134,7 @@ impl State {
             "claude" => {
                 let start = match text.as_deref() {
                     None => Start::Open,
-                    Some("curso" | "course") => Start::Course,
+                    Some("curso" | "course" | "cours") => Start::Course,
                     Some("on") => Start::Listen,
                     Some("off") => {
                         self.stop_claude();

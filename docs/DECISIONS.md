@@ -541,6 +541,9 @@ Lo que la sección 15 de la especificación no dice.
   no se pisan, y gana lo último que se eligió. Se guarda también si se sale con `ZQ`.
 - **El saludo va en `companyAnnouncements`** y no en un *hook*, que saldría con «SessionStart
   says:» delante. No va en las líneas del logo, porque Claude Code no lo permite.
+- **El cursillo se llama `/ferruxe:course`** en todos los idiomas, porque las órdenes de Claude
+  Code están en inglés. Al abrir Claude se quita el de antes, `cursillo`, de la carpeta de
+  estado: si no, saldrían los dos.
 - **El saludo recuerda solo `Ctrl-o`**, y manda preguntar por las demás teclas: Claude las lee
   en el manual, y así están en un solo sitio. Salen de la documentación de Claude Code.
 - **La mudanza a un multiplexor** se quedó sin uso en esta fase y a propósito. La fase 8c la

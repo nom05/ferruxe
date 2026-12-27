@@ -1017,10 +1017,30 @@ fn k46_claude_code_says_what_it_is_there_for() {
         assert!(lines.iter().all(|l| l.chars().count() <= 72), "{welcome}");
         assert!(lines[0].contains("Claude Code") && lines[0].contains("ferruxe"));
         assert!(lines[1].contains("Ctrl-o"));
-        assert!(lines[2].contains("/ferruxe:cursillo") && lines[2].contains(":claude c"));
+        assert!(lines[2].contains("/ferruxe:course") && lines[2].contains(":claude c"));
         // Whoever has just asked for the course knows where it is.
         let course = h.state.wanted(Start::Course).welcome;
         assert_eq!(course.lines().collect::<Vec<_>>(), lines[..2]);
+        // The word of each language works in all of them.
+        let (_, word) = lines[2].split_once(":claude ").unwrap();
+        let word = word.split(' ').next().unwrap();
+        let own = match lang {
+            Lang::En => "course",
+            Lang::Fr => "cours",
+            _ => "curso",
+        };
+        assert_eq!(word, own);
+        for lang in Lang::ALL {
+            let mut h = files((80, 24), &format!("[ui]\nlanguage = \"{}\"\n", lang.code()));
+            let yes = match lang {
+                Lang::En => 'y',
+                Lang::Fr => 'o',
+                _ => 's',
+            };
+            h.keys(&format!(":claude {word}<cr>{yes}<cr>"));
+            let is_it = |e: &Effect| matches!(e, Effect::Claude(Order::Start(Start::Course)));
+            assert!(h.others.iter().any(is_it), "{word} {}", lang.code());
+        }
     }
 }
 
@@ -1049,7 +1069,7 @@ fn k17_opening_it_again_shows_it() {
     h.keys("<a-c>:claude<cr>");
     assert!(focused(&h) && visible(&h));
     h.keys("<c-w>h:claude curso<cr>");
-    assert!(focused(&h) && h.notice().contains("/ferruxe:cursillo"));
+    assert!(focused(&h) && h.notice().contains("/ferruxe:course"));
     assert_eq!(starts(&mut h), 0);
 }
 

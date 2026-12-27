@@ -1610,7 +1610,7 @@ mod any_call {
 mod course {
     use super::*;
 
-    const SKILL: &str = include_str!("../claude/skills/cursillo/SKILL.md");
+    const SKILL: &str = include_str!("../claude/skills/course/SKILL.md");
 
     /// The user and Claude in the middle of a lesson.
     struct Lesson {

@@ -17,7 +17,7 @@ Hace falta tener instalado Claude Code, con tu cuenta. ferruxe no lo incluye.
 | Orden | Qué hace |
 | --- | --- |
 | `:claude` | Abre Claude Code en su recuadro. Si ya está abierto, lo enseña |
-| `:claude curso` | Lo mismo, y te da un cursillo de ferruxe. También `:claude course` |
+| `:claude curso` | Lo mismo, y te da un cursillo de ferruxe. También `:claude course` y `:claude cours` |
 | `:claude on` | Solo escucha, para [conectar otro Claude Code](#conectar-un-claude-code-que-ya-tienes) |
 | `:claude off` | Cierra el recuadro y a Claude Code, y deja de escuchar |
 
@@ -112,7 +112,7 @@ carpeta.
 
 `:claude curso` te enseña ferruxe en ocho lecciones cortas: Claude explica, tú pulsas las
 teclas y él mira si ha salido bien. Pregunta qué manejas y se salta lo que ya sepas. Con
-Claude ya abierto, escríbele `/ferruxe:cursillo`: él mismo te lo recuerda al empezar.
+Claude ya abierto, escríbele `/ferruxe:course`: él mismo te lo recuerda al empezar.
 
 Se practica en una carpeta nueva, en `~/.local/state/ferruxe/claude/`, que ferruxe borra
 al salir. Si has guardado en ella algo tuyo, la deja y te lo dice.
