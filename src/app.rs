@@ -13,6 +13,7 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{self, Event, KeyEventKind};
@@ -37,7 +38,7 @@ use crate::fs::{
 };
 use crate::i18n::{Text, failure};
 use crate::input::macros::Output;
-use crate::multiplexer::{Around, side};
+use crate::multiplexer::{Around, Spot, side};
 use crate::open;
 use crate::ops::{Queue, Real, Trash, check_names, explain};
 use crate::preview;
@@ -84,17 +85,20 @@ impl Mailbox {
     }
 
     /// Says whether there is somebody to do it.
-    fn try_spawn(&self, name: &str, work: impl FnOnce(&Mailbox) + Send + 'static) -> bool {
+    fn try_spawn(
+        &self,
+        name: &str,
+        work: impl FnOnce(&Mailbox) + Send + 'static,
+    ) -> Option<JoinHandle<()>> {
         let mailbox = self.clone();
         let started = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || work(&mailbox));
-        if let Err(e) = started {
-            let text = Text::new("app-no-thread").with("why", explain(&e));
+        if let Err(e) = &started {
+            let text = Text::new("app-no-thread").with("why", explain(e));
             self.send(Message::Notice(Severity::Error, text));
-            return false;
         }
-        true
+        started.ok()
     }
 }
 
@@ -239,6 +243,8 @@ struct App {
     /// In which multiplexer this is, and who is asking it for something.
     around: Arc<Around>,
     asking: Arc<Mutex<()>>,
+    /// Where the nvim at the side listens, if there is a place for it.
+    nvim: Option<PathBuf>,
     /// The comparison wanted; an older one stops.
     comparison: Arc<AtomicU64>,
     started: Instant,
@@ -252,6 +258,8 @@ struct App {
     window: Option<(u64, Pty)>,
     /// How many there have been.
     windows: u64,
+    /// What is being written to the state, and must be before the end.
+    saving: Vec<JoinHandle<()>>,
     /// Those that are closing: ferruxe does not end before them.
     endings: Vec<Ending>,
 }
@@ -460,6 +468,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
         scratch: Scratch::new(),
         around: Arc::default(),
         asking: Arc::default(),
+        nvim: side::socket(&paths.state),
         comparison: Arc::default(),
         started: Instant::now(),
         desk: Arc::new(Desk {
@@ -470,6 +479,7 @@ pub fn run(options: Options) -> Result<u8, Text> {
         told: PathBuf::new(),
         window: None,
         windows: 0,
+        saving: Vec::new(),
         endings: Vec::new(),
     };
     app.mailbox.spawn("users", |mailbox| {
@@ -495,15 +505,22 @@ pub fn run(options: Options) -> Result<u8, Text> {
     app.endings.extend(begun);
     app.close_window();
     app.desk.close(turn);
+    if let Some(socket) = &app.nvim {
+        side::forget(socket);
+    }
     let App {
         state,
         term,
         queue,
         scratch,
+        saving,
         endings,
         ..
     } = app;
     drop(term);
+    for one in saving {
+        let _ = one.join();
+    }
     queue.stop(CLEAN_UP);
     for ending in endings {
         ending.wait();
@@ -761,7 +778,7 @@ impl App {
                     let news = catch_unwind(AssertUnwindSafe(|| errand.run()));
                     mailbox.send(news.map_or_else(|_| failed(), Message::Claude));
                 });
-                if !started {
+                if started.is_none() {
                     self.mailbox.send(failed());
                 }
             }
@@ -769,14 +786,15 @@ impl App {
     }
 
     /// Saves something that does not wait for the end of the session.
-    fn save_at_once(&self, save: impl FnOnce(&Path) -> io::Result<()> + Send + 'static) {
+    fn save_at_once(&mut self, save: impl FnOnce(&Path) -> io::Result<()> + Send + 'static) {
         let file = self.config.paths.state.clone();
-        self.mailbox.spawn("state", move |mailbox| {
+        let saving = self.mailbox.try_spawn("state", move |mailbox| {
             if let Err(e) = save(&file) {
                 let text = Text::new("app-state-unsaved").with("why", explain(&e));
                 mailbox.send(Message::Notice(Severity::Error, text));
             }
         });
+        self.saving.extend(saving);
     }
 
     /// Another ferruxe goes on with all this in a multiplexer, and this one
@@ -917,7 +935,7 @@ impl App {
                 say(failed(ending(status)));
             }
         });
-        if !started {
+        if started.is_none() {
             self.state.not_opening();
         }
     }
@@ -1049,7 +1067,7 @@ impl App {
                 command.current_dir(&dir).env("PWD", &dir);
                 self.foreground(command, false);
             }
-            Effect::Terminal { .. } => self.beside(effect),
+            Effect::Terminal { .. } | Effect::Beside { .. } => self.beside(effect),
             Effect::EditConfig => {
                 let path = self.config.paths.config.clone();
                 if let Err(e) = fs::create_dir_all(self.config.paths.config_dir()) {
@@ -1372,11 +1390,14 @@ impl App {
     /// Opens something with the multiplexer or, if there is none, as always.
     fn beside(&mut self, effect: Effect) {
         if self.around.at_once() == Some(None) {
-            if let Effect::Terminal { dir, .. } = effect {
-                self.terminal(&dir);
-            }
-            return;
+            return match effect {
+                Effect::Terminal { dir, .. } => self.terminal(&dir),
+                Effect::Beside { paths, .. } => self.edit_all(&paths),
+                _ => {}
+            };
         }
+        let editor = self.editor();
+        let socket = self.nvim.clone();
         let around = self.around.clone();
         let asking = self.asking.clone();
         self.mailbox.spawn("beside", move |mailbox| {
@@ -1386,6 +1407,10 @@ impl App {
             };
             let opened = match effect {
                 Effect::Terminal { dir, spot } => side::shell(one, spot, shell(), &dir),
+                Effect::Beside { paths, dir, spot } => {
+                    let socket = socket.as_deref().filter(|_| spot == Spot::Beside);
+                    side::edit(one, spot, &editor, paths, &dir, socket)
+                }
                 _ => Ok(()),
             };
             if let Err(why) = opened {

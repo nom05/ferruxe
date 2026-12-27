@@ -5,10 +5,12 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use super::{Bulk, Effect, Goal, Mode, Pending, State};
+use super::{Bulk, Effect, Goal, Mode, Pending, State, Then};
 use crate::claude::open::Start;
+use crate::fs::{Entry, Kind};
 use crate::i18n::Text;
 use crate::input::{Command, Key, KeyCode, LineEdit, LineOutcome, Operator, Target};
+use crate::multiplexer::Spot;
 use crate::ops::{
     Answer, Choice, Conflict, Event, Item, JobState, JobView, Journal, Mode as Transfer, Report,
     Request, Step, outermost, told_apart,
@@ -193,15 +195,27 @@ impl State {
     /// Files of a range, in the order of the list. Also puts the cursor on
     /// the first one, as Vim does.
     pub(super) fn take(&mut self, target: Target) -> Result<Vec<PathBuf>, Text> {
+        let taken = self.take_with_kinds(target)?;
+        Ok(taken.into_iter().map(|(path, _)| path).collect())
+    }
+
+    /// With what each one is or leads to, if it leads to something.
+    fn take_with_kinds(&mut self, target: Target) -> Result<Vec<(PathBuf, Option<Kind>)>, Text> {
         let pane = self.pane();
         let last = pane.len().saturating_sub(1);
+        let with_kind = |e: &Entry| {
+            (
+                pane.path_of(e),
+                e.link.as_ref().map_or(Some(e.kind), |l| l.kind),
+            )
+        };
         let (from, to) = match target {
             Target::Motion(motion, count) => {
                 let to = self.resolve(motion, count, false)?;
                 (pane.cursor.min(to), pane.cursor.max(to))
             }
             Target::Lines(_) if !pane.marked.is_empty() => {
-                let paths: Vec<_> = pane.marked_entries().map(|e| pane.path_of(e)).collect();
+                let paths: Vec<_> = pane.marked_entries().map(with_kind).collect();
                 if paths.len() < pane.marked.len() {
                     return Err("marked-hidden".into());
                 }
@@ -214,7 +228,8 @@ impl State {
             }
             Target::Selection => pane.selection().unwrap_or((pane.cursor, pane.cursor)),
         };
-        let paths: Vec<PathBuf> = (from..=to).filter_map(|i| pane.path(i)).collect();
+        let entries = (from..=to).filter_map(|i| pane.entry(i));
+        let paths: Vec<_> = entries.map(with_kind).collect();
         if matches!(self.mode, Mode::Visual) {
             self.leave_visual();
         }
@@ -233,6 +248,47 @@ impl State {
             Target::Lines(1)
         };
         self.take(target)
+    }
+
+    // --- The editor at the side ------------------------------------------
+
+    pub(super) fn edit_beside(&mut self, count: usize, spot: Spot) {
+        if self.choosing {
+            return self.open_current();
+        }
+        if self.pane().is_archive() {
+            let pane = self.pane();
+            let file = pane.current().filter(|e| e.kind == Kind::File);
+            return match file.map(|e| pane.path_of(e)) {
+                Some(path) => self.open(Effect::Extract {
+                    path,
+                    then: Then::Beside(spot),
+                }),
+                None => self.warn("not-regular"),
+            };
+        }
+        let target = if matches!(self.mode, Mode::Visual) {
+            Target::Selection
+        } else {
+            Target::Lines(count)
+        };
+        let taken = match self.take_with_kinds(target) {
+            Ok(taken) => taken,
+            Err(why) => return self.warn(why),
+        };
+        let only_dirs = taken.iter().all(|(_, kind)| *kind == Some(Kind::Dir));
+        let files = taken
+            .into_iter()
+            .filter(|(_, kind)| *kind == Some(Kind::File));
+        let paths: Vec<PathBuf> = files.map(|(path, _)| path).collect();
+        if !paths.is_empty() {
+            let dir = self.pane().dir().to_path_buf();
+            self.open(Effect::Beside { paths, dir, spot });
+        } else if only_dirs {
+            self.warn("beside-directories");
+        } else {
+            self.warn("not-regular");
+        }
     }
 
     // --- Operators -------------------------------------------------------

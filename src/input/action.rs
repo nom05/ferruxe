@@ -102,6 +102,8 @@ pub enum Command {
     Shell,
     Terminal,
     TerminalTab,
+    EditBeside,
+    EditTab,
     SortMenu,
     OpenBackground,
     DirSize,

@@ -150,7 +150,7 @@ impl State {
     /// lead to is inside. So must be their directory, where programs start.
     pub(super) fn open(&mut self, effect: Effect) {
         let files: Vec<&PathBuf> = match &effect {
-            Effect::EditAll(paths) => paths.iter().collect(),
+            Effect::EditAll(paths) | Effect::Beside { paths, .. } => paths.iter().collect(),
             Effect::Open(path)
             | Effect::Edit(path)
             | Effect::Page(path)

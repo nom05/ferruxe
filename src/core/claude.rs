@@ -478,7 +478,7 @@ impl State {
                 }
                 // An archive is not a directory to go back to.
                 let pane = self.pane();
-                let origin = pane.archive_dir().unwrap_or(pane.dir()).to_path_buf();
+                let origin = pane.outer_dir().to_path_buf();
                 let members = there.into_iter().map(|path| Member::new(path, None));
                 let (what, active) = (Text::raw(title.clone()), self.current_tab().active);
                 let members = members.collect();

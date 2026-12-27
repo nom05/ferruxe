@@ -129,6 +129,13 @@ pub enum Effect {
     },
     CancelCompare,
     EditAll(Vec<PathBuf>),
+    /// Open with the editor in a pane of the multiplexer, or here if ferruxe
+    /// is in none.
+    Beside {
+        paths: Vec<PathBuf>,
+        dir: PathBuf,
+        spot: Spot,
+    },
     /// A shell command of the command line.
     Run(Run),
     ReloadConfig,
@@ -236,6 +243,7 @@ pub enum Then {
     Open,
     View,
     Edit,
+    Beside(Spot),
 }
 
 /// Why the programs of a file were asked for.
@@ -1357,6 +1365,8 @@ impl State {
                     }
                 }
             }
+            Command::EditBeside => self.edit_beside(n, Spot::Beside),
+            Command::EditTab => self.edit_beside(n, Spot::Tab),
             Command::QuitSave => self.quit(true),
             Command::QuitDiscard => self.quit(false),
             Command::Suspend => self.effects.push(Effect::Suspend),
@@ -1530,6 +1540,11 @@ impl State {
                         Then::Open => Effect::Open(copy),
                         Then::View => Effect::Page(copy),
                         Then::Edit => Effect::Edit(copy),
+                        Then::Beside(spot) => Effect::Beside {
+                            paths: vec![copy],
+                            dir: self.pane().outer_dir().to_path_buf(),
+                            spot,
+                        },
                     });
                 }
                 Err(e) => self.error(e),
@@ -1882,7 +1897,7 @@ impl State {
                 watch.extend(dirs.map(Path::to_path_buf));
             } else {
                 // Inside an archive there is nothing to watch but its file.
-                watch.push(pane.archive_dir().unwrap_or(pane.dir()).to_path_buf());
+                watch.push(pane.outer_dir().to_path_buf());
             }
             // Watched before it is read, so that no change is missed.
             let coming = pane.pending.as_ref().map(|w| &w.source);

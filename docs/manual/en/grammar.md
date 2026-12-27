@@ -129,6 +129,7 @@ With several files selected or marked, your editor opens. This is explained in
 | Keys | Action |
 | --- | --- |
 | `<f3>`, `<f4>` | View and edit |
+| `o`, `O` | Edit at the side or in a tab of your multiplexer the same files that `yy` would copy. Outside a multiplexer, in the whole screen |
 | `<f5>`, `<f6>` | Copy or move to the other pane |
 | `<f7>` | Create a directory |
 | `<f8>` | Send to the trash |

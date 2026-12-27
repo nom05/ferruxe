@@ -318,6 +318,11 @@ impl Pane {
         }
     }
 
+    /// The one shown or, in an archive, the one that has it.
+    pub fn outer_dir(&self) -> &Path {
+        self.archive_dir().unwrap_or(self.dir())
+    }
+
     pub fn len(&self) -> usize {
         self.visible.len()
     }
