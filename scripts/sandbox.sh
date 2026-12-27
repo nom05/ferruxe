@@ -30,7 +30,7 @@ while true; do
     esac
     shift
 done
-cargo build --quiet --manifest-path "$root/Cargo.toml" --target-dir "$root/target" "${build[@]}"
+cargo build --manifest-path "$root/Cargo.toml" --target-dir "$root/target" "${build[@]}"
 
 box=$(mktemp -d /tmp/ferruxe-prueba.XXXXXX)
 mkdir -p "$box"/uno/{a,b,c/sub} "$box"/dos/a "$box"/.config/ferruxe

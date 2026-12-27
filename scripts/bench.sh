@@ -18,7 +18,7 @@ SIZE_GB=${SIZE_GB:-4}
 RUNS=${RUNS:-5}
 COLD=${COLD:-0}
 cd "$root"
-cargo build --release --quiet --example copy
+cargo build --release --example copy
 engine=$root/target/release/examples/copy
 base=$(mktemp -d "$root/target/bench-XXXXXX")
 trap 'rm -rf "$base"' EXIT
