@@ -1,7 +1,7 @@
 # Fase 8c: al lado y en un multiplexor
 
 Criterio de salida: pasan todas las X de la sección 17 y siguen pasando las demás pruebas,
-con `fmt`, `clippy` y `test` limpios. X-18 se hace a mano, con el Claude Code de verdad.
+con `fmt`, `clippy` y `test` limpios. X-18 se ha hecho a mano, con el Claude Code de verdad.
 
 ## Tareas
 
@@ -53,7 +53,7 @@ Un commit por paso, en el orden de la sección 17.
 | X-15 | `m`: `x15_…`; `real`: `x15_…_detaches`, `x15_…_outlives_the_connection`, `x15_…_comes_back` |
 | X-16 | `m`: `x16_…`; `real`: `x09_…` y el final de `x04_…` |
 | X-17 | `m`: `x12_…` y `x15_…`; `real`: `x09_…` |
-| X-18 | `c`: `x18_…`, con un Claude Code de mentira. **Falta a mano**, con el de verdad |
+| X-18 | `c`: `x18_…`, con un Claude Code de mentira. Con el de verdad lo ha probado el usuario el 2026-12-27 |
 | X-19 | `m`, `mod`: `x19_…`; y a mano, copiando 2 GB desde un disco de 10 MB/s |
 | X-20 | `m`: `x20_…`; R-06 medido: 4,7 ms, igual que la fase 8b en la misma máquina |
 | X-21 | `m`: `x21_…`; `src/open/editor.rs`: `x21_…`; `real`: `x21_…_knows_a_launcher` |

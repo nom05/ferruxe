@@ -2,7 +2,7 @@
 
 To paste at the top of the draft release, above the notes that GitHub generates.
 
-## Next version
+## 0.2.0
 
 **Claude inside ferruxe.** `:claude` opens Claude Code in a window of ferruxe, next to your
 files, and it sees your pane. Ask it for “the videos over 1 GB that I have not touched since

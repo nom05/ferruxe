@@ -394,7 +394,7 @@
 <text x="596.4" y="76.5" textLength="58.8" fill="#f2777a">version</text>
 <text x="663.6" y="76.5" textLength="8.4" fill="#d3d0c8">=</text>
 <text x="680.4" y="76.5" textLength="8.4" fill="#d3d0c8">"</text>
-<text x="688.8" y="76.5" textLength="42.0" fill="#99cc99">0.1.0</text>
+<text x="688.8" y="76.5" textLength="42.0" fill="#99cc99">0.2.0</text>
 <text x="730.8" y="76.5" textLength="8.4" fill="#d3d0c8">"</text>
 <text x="865.2" y="76.5" textLength="8.4" fill="#767676">│</text>
 <text x="0.0" y="92.5" textLength="8.4" fill="#767676">│</text>
@@ -421,7 +421,7 @@
 <text x="151.2" y="108.5" textLength="8.4" fill="#5fafd7">▌</text>
 <text x="176.4" y="108.5" textLength="8.4" fill="#ffffff">5</text>
 <text x="193.2" y="108.5" textLength="84.0" fill="#ffffff">Cargo.toml</text>
-<text x="378.0" y="108.5" textLength="25.2" fill="#ffffff">1.7</text>
+<text x="378.0" y="108.5" textLength="25.2" fill="#ffffff">1.8</text>
 <text x="411.6" y="108.5" textLength="8.4" fill="#ffffff">K</text>
 <text x="428.4" y="108.5" textLength="84.0" fill="#ffffff">2026/12/21</text>
 <text x="520.8" y="108.5" textLength="42.0" fill="#ffffff">10:00</text>
@@ -593,7 +593,7 @@
 <text x="75.6" y="364.5" textLength="84.0" fill="#d0d0d0">Cargo.toml</text>
 <text x="176.4" y="364.5" textLength="84.0" fill="#a8a8a8">-rw-r--r--</text>
 <text x="277.2" y="364.5" textLength="92.4" fill="#a8a8a8">nom05:nom05</text>
-<text x="386.4" y="364.5" textLength="25.2" fill="#a8a8a8">1.7</text>
+<text x="386.4" y="364.5" textLength="25.2" fill="#a8a8a8">1.8</text>
 <text x="420.0" y="364.5" textLength="8.4" fill="#a8a8a8">K</text>
 <text x="781.2" y="364.5" textLength="25.2" fill="#a8a8a8">5/9</text>
 <text x="823.2" y="364.5" textLength="25.2" fill="#a8a8a8">nom</text>
