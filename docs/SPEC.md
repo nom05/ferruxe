@@ -46,6 +46,7 @@ Un solo paquete con biblioteca y binario. Módulos:
 | `ui` | Dibuja el estado | No modifica el estado |
 | `config` | TOML, temas, importador de vifmrc | Los errores llevan fichero y línea |
 | `i18n` | Catálogos y elección de idioma (sección 12) | Puro: recibe el entorno, no lo lee |
+| `multiplexer` | En cuál se está, qué se le pide, el nvim de al lado y la mudanza (sección 17) | En hilos de trabajo, salvo la mudanza, que presta la terminal |
 | `claude` | Socket, `ferruxe mcp`, búsquedas y cursillo (sección 15), y el pseudoterminal del recuadro (sección 16) | En hilos de trabajo. `core` decide lo que cambia |
 
 El hilo principal repite: recibir evento (tecla, mensaje o reloj), actualizar `core`, lanzar efectos y dibujar solo si algo cambió. Los trabajadores se comunican por canales. Usa hilos normales, sin runtime asíncrono, salvo que justifiques lo contrario en `docs/DECISIONS.md`.
@@ -130,7 +131,9 @@ La lista incorpora los atajos personales del usuario. `[n]` indica que acepta co
 | `w` | Mostrar u ocultar la preview |
 | `Alt-i` `Alt-o` `,o` | Llevar este directorio al otro panel; llevar allí el que está bajo el cursor; esto último y saltar a él |
 | `yf` `yd` | Ruta del fichero o del directorio al portapapeles |
-| `s` `,t` | Shell en este directorio; terminal nueva |
+| `[n]o` `[n]O` | Abrir los ficheros en el editor, al lado o en una pestaña del multiplexor; fuera de uno, a pantalla completa (sección 17) |
+| `s` | Shell en este directorio |
+| `,t` `,T` | Shell en este directorio, al lado o en una pestaña del multiplexor; fuera de uno, terminal nueva (sección 17) |
 | `S` | Menú de orden |
 | `gb` | Abrir en segundo plano |
 | `ga` | Calcular el tamaño del directorio |
@@ -326,7 +329,7 @@ Se abre con `/`, sin depender de `fzf`. Recorre el árbol en segundo plano desde
 Edición con las teclas habituales de Vim, historial persistente y autocompletado con descripciones en una ventana.
 
 - **Rangos:** `:3,7d`, `:.,$y`, `:%`, `:'<,'>`.
-- **Órdenes:** `cd` `pwd` `mkdir` (con `-p`) `touch` `copy` `move` `delete` `rename` `chmod` `sort` `filter` `search` `select` `unselect` `sync` `mark` `marks` `registers` `tabnew` `tabclose` `view` `shell` `edit` `file` `trash` `jobs` `undolist` `messages` `back` `forward` `set` `help` `reload` `claude` (sección 15) `q` `qa` `wq`.
+- **Órdenes:** `cd` `pwd` `mkdir` (con `-p`) `touch` `copy` `move` `delete` `rename` `chmod` `sort` `filter` `search` `select` `unselect` `sync` `mark` `marks` `registers` `tabnew` `tabclose` `view` `shell` `edit` `file` `trash` `jobs` `undolist` `messages` `back` `forward` `set` `help` `reload` `claude` (sección 15) `multiplexer` (sección 17) `q` `qa` `wq`.
 - **Shell:** `:!orden`, `:!!orden` (espera una tecla al acabar) y `:!orden &` (segundo plano). Solo con `shell = true` (ver abajo).
 - **Macros:** `%c` fichero bajo el cursor, `%C` el del otro panel, `%f` selección, `%F` la del otro panel, `%d` directorio, `%D` el del otro panel, `%a` argumentos, `%m` salida en un menú, `%u` salida como lista operable (sección 14), `%i` ignorar la salida, `%%` un `%`. Admite los modificadores `:p :h :t :r :e`.
 - **Seguridad:** toda macro se expande entrecomillada para el shell. Un fichero llamado `; rm -rf ~` es solo un nombre. Pruébalo, también con nombres que empiezan por `-`.
@@ -340,12 +343,12 @@ La regla: con `[behavior] shell = false`, que es el valor de fábrica, **lo que 
 | --- | --- |
 | `:!orden`, `:!!orden`, `:!orden &`, también con `%m`, `%u` o tras `\|` | Se rechaza |
 | Lo mismo recuperado del historial, o terminado de teclear tras un atajo que deja la línea abierta | Se rechaza |
-| `s`, `:shell`, `,t` (`:terminal` si llega a existir) | Se rechaza |
+| `s`, `:shell`, `,t`, `,T` (`:terminal` si llega a existir) | Se rechaza |
 | `[commands]` y atajos de `[keys.*]` con una orden de shell completa | Funciona |
 | Reglas `[[open]]` y `[[preview]]`, `:file`, `gb`, `xdg-open` | Funciona |
-| Editor, paginador, `:edit`, `,c` y el renombrado en bloque | Funciona |
+| Editor, paginador, `:edit`, `,c`, `o`, `O`, `:multiplexer` y el renombrado en bloque | Funciona |
 
-- **Al rechazar** no se ejecuta nada, tampoco el resto de la línea, y el aviso dice qué hacer: «Las órdenes de shell están desactivadas. Para usarlas, pon `shell = true` en `[behavior]` (`,c` abre la configuración)». El autocompletado no ofrece `:shell`. La ayuda de teclas no anuncia `s` ni `,t`.
+- **Al rechazar** no se ejecuta nada, tampoco el resto de la línea, y el aviso dice qué hacer: «Las órdenes de shell están desactivadas. Para usarlas, pon `shell = true` en `[behavior]` (`,c` abre la configuración)». El autocompletado no ofrece `:shell`. La ayuda de teclas no anuncia `s`, `,t` ni `,T`.
 - **Argumentos.** Lo que se escribe tras una orden propia sustituye a `%a` como código: con `paquete = "tar -caf %a %f"`, teclear `:paquete x.tar y; otra-orden` ejecutaría también `otra-orden`. Con `shell = false`, `%a` pasa a ser datos: se separa en palabras y cada una se entrecomilla con las mismas garantías que `%f`, incluidos los rechazos de esta sección cuando la macro acabaría siendo un programa.
 - Lo mismo en las órdenes propias hechas de órdenes de ferruxe: con `ir = ":cd %a"`, `:ir x|!orden` no puede añadir una orden de shell. Se decide por la definición, antes de sustituir lo tecleado.
 - **Solo se activa en el fichero.** No hay `:set shell`. Se aplica al guardar, como el resto. Si el valor no es `true` o `false`, se avisa y queda en `false`.
@@ -358,7 +361,7 @@ Los textos nuevos van en los cuatro catálogos y el manual en los dos idiomas (L
 | Id | Criterio |
 | --- | --- |
 | S-01 | Sin fichero de configuración, `:!touch x`, `:!!touch x`, `:!touch x &`, `:!ls %u` y `cd /tmp \| !touch x` no ejecutan nada y el aviso nombra `shell = true` |
-| S-02 | Sin fichero de configuración, `s`, `,t` y `:shell` no abren nada y avisan igual |
+| S-02 | Sin fichero de configuración, `s`, `,t`, `,T` y `:shell` no abren nada y avisan igual |
 | S-03 | Con `shell = true`, todo lo anterior funciona como antes. Se aplica al guardar el fichero, sin reiniciar, en los dos sentidos |
 | S-04 | Con `shell = false` funcionan una orden de `[commands]`, un atajo completo con `:!`, una regla `[[open]]`, una `[[preview]]`, el editor y el renombrado en bloque |
 | S-05 | Con `shell = false`, `;`, `&&`, `$( )`, comillas invertidas, `\|`, `>` y un salto de línea escritos como argumentos de una orden propia llegan como texto, y no se crea ningún fichero |
@@ -480,7 +483,7 @@ Con `confine`, nada de lo que hace ferruxe por su cuenta sale de esa carpeta, qu
 
 **Lo que no se limita**
 
-- Lo que hacen otros programas: `:!`, `s`, `,t`, las órdenes de `[commands]` que usan el shell, las reglas de apertura y de vista previa, y el editor una vez abierto. Arrancan en una carpeta de dentro.
+- Lo que hacen otros programas: `:!`, `s`, `,t`, `,T`, un multiplexor (sección 17), las órdenes de `[commands]` que usan el shell, las reglas de apertura y de vista previa, y el editor una vez abierto. Arrancan en una carpeta de dentro.
 - Los ficheros propios de ferruxe: configuración, temas, estado, temporales y los de `--cwd-file` y `--choose-file`.
 - La vista previa de un enlace que lleva fuera: solo lee.
 
@@ -538,6 +541,7 @@ Cada fase deja algo que se puede usar. No adelantes trabajo de una fase posterio
 7. **Listas operables.** Los resultados del buscador, de `%u` y de `:compare` se abren en un panel donde funciona la gramática completa (sección 14). *Hecha cuando* pasan todas las V, siguen pasando las demás pruebas (salvo las que describen la ventana antigua de `Ctrl-q`, `%u` y `:compare`, que se reescriben) y `docs/BENCH.md` tiene V-24.
 8. **Claude al lado.** `:claude` abre Claude Code junto a ferruxe. Claude ve los paneles, lleva el cursor, marca ficheros, enseña listas y da un cursillo, pero no puede cambiar ningún fichero (sección 15). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-20.
 9. **Claude dentro de ferruxe.** `:claude` abre Claude Code en un recuadro propio, fijo o flotante, sin multiplexor (sección 16). *Hecha cuando* pasan todas las K, siguen pasando las demás pruebas y `docs/BENCH.md` tiene K-41.
+10. **Al lado y en un multiplexor.** `o` y `,t` abren al lado, `O` y `,T` en una pestaña, y `:multiplexer` mete ferruxe en uno (sección 17). *Hecha cuando* pasan todas las X y siguen pasando las demás pruebas.
 
 Las fases 1 a 8b están terminadas. Al empezar una, lee la referencia, escribe su `docs/plan/fase-N.md`, enséñame el plan en pocas líneas y ponte con él sin esperar respuesta.
 
@@ -584,7 +588,7 @@ El usuario revisa el galego, y el francés un amigo suyo. Hasta entonces, el REA
 
 ### Manual
 
-En `docs/manual/es/` y `docs/manual/en/`, en Markdown que se lea bien en GitHub, sin generador. Cubre instalación, primeros pasos, gramática, paneles y vistas, operaciones, papelera y deshacer, conflictos, línea de órdenes y macros, buscador, archivos comprimidos, comparación, configuración completa, temas, Claude al lado, venir de vifm y solución de problemas. Dice también lo que ferruxe no hace.
+En `docs/manual/es/` y `docs/manual/en/`, en Markdown que se lea bien en GitHub, sin generador. Cubre instalación, primeros pasos, gramática, paneles y vistas, operaciones, papelera y deshacer, conflictos, línea de órdenes y macros, buscador, archivos comprimidos, comparación, configuración completa, temas, Claude al lado, abrir al lado y en un multiplexor, venir de vifm y solución de problemas. Dice también lo que ferruxe no hace.
 
 ### README y licencia
 
@@ -775,18 +779,18 @@ Las otras claves de `[claude]` son `model`, `effort` (justo debajo), `window` y 
 
 **El saludo.** Debajo de su cabecera, Claude Code muestra «Claude Code te ayudará con el uso de ferruxe» y cómo empezar el cursillo, desde él y desde ferruxe, en el idioma de ferruxe. Con `:claude curso` sale solo la primera línea. Va en `companyAnnouncements`; si Claude Code tiene avisos propios que dar, puede dejarlo fuera esa vez.
 
-**La mudanza.** Hoy no la pide nadie: es para `:multiplexer`, de una fase posterior. ferruxe cierra su ventana, abre zellij o tmux y sigue dentro. El ferruxe nuevo sigue donde estaba el otro: pestañas, cursores, historial, registros, listas, filtros, marcados y lo que se puede deshacer. Lo recibe en un fichero temporal, `$XDG_STATE_HOME/ferruxe/claude/moving-<pid>.json`, que solo puede leer el usuario y que se borra al leerlo; a Claude no le llega. Con operaciones en marcha no se muda, y lo dice. Si el multiplexor falla, el ferruxe de antes sigue como estaba y avisa. Al salir de ferruxe se cierra también el multiplexor, y al cerrar la ventana no queda nada escondido. Con `--choose-file` no se muda.
-
 ### Con qué se lanza Claude Code
 
 ```
-claude --tools Skill --allowedTools 'mcp__ferruxe__*'
+claude --session-id <uuid> | --resume <uuid>
+       --tools Skill --allowedTools 'mcp__ferruxe__*'
        --settings '{"enableArtifact":false,"companyAnnouncements":["<saludo>"]}'
        --no-chrome [--model <modelo>] [--effort <esfuerzo>]
        --strict-mcp-config --mcp-config '<ferruxe mcp --socket RUTA>'
        --plugin-dir <directorio del cursillo>
 ```
 
+- `--session-id` da a la conversación un número que ferruxe conoce, para reanudarla con `--resume` después de mudarse (sección 17).
 - `--tools Skill` le quita las herramientas de ejecutar órdenes y de leer o editar ficheros. `--strict-mcp-config` deja fuera los demás servidores MCP del usuario. `--allowedTools` evita que pregunte por cada consulta, que es inofensiva.
 - `--settings` apaga las páginas de Claude (*artifacts*), que son un servidor de fábrica y se saltan `--strict-mcp-config`; `--no-chrome`, el control del navegador.
 - Comprobado con Claude Code 2.1.358 y un servidor de mentira: con esas opciones solo quedan `Skill` y las herramientas de ferruxe.
@@ -910,10 +914,9 @@ Las pruebas automáticas usan un cliente propio, sin red ni cuenta de Claude. Lo
 | K-20 | Medido: `state` contesta en menos de 20 ms con 10 000 entradas y 200 marcados. R-04, R-05 y R-06 siguen dentro de su meta con un cliente conectado que pregunta cada 100 ms |
 | K-21 | A mano, con el Claude Code de verdad: solo tiene `Skill` y las herramientas de ferruxe, el ejemplo de la sección 15 funciona y las lecciones 1 y 3 se completan, con el recuadro fijo y flotante. También dentro de tmux |
 | K-22 | Con `confine`, `go`, `find` y `practice` hacia fuera dan un error y no cambian nada, y `show_list` abre solo lo de dentro y dice cuántas ha descartado |
-| K-23 | La mudanza conserva el sitio, las listas, los filtros, los marcados y `u`. Con operaciones en marcha no se muda |
 | K-24 | `show_list` y `mark` contestan con las teclas que sirven para lo que acaban de enseñar, tal como las tiene ese usuario y según tenga papelera o no. `[claude] model` llega a Claude Code tal cual |
 
-K-25 a K-44 están en la sección 16.
+K-25 a K-46 están en la sección 16. K-23 era de la mudanza: la sustituyen los criterios de la sección 17.
 
 ## 16. El recuadro de Claude
 
@@ -1081,19 +1084,7 @@ La `skill` del cursillo se cambia en «Al empezar»: el punto 4 usa esas teclas 
 - `[claude] multiplexer`. Quien la tenga escrita recibe un aviso que dice que ya no hace falta, y lo demás de su configuración vale.
 - Los textos de lo borrado en los cuatro catálogos, y en el manual las partes de multiplexores de `claude.md`, `configuration.md` y `troubleshooting.md`. Se queda lo que sirva a quien use ferruxe dentro de zellij o tmux.
 - `scripts/sandbox.sh --claude` deja de pedir un multiplexor.
-- Busca lo que quede: `git grep -niE 'multiplexer|zellij|tmux|\bSTY\b'`. Lo de las imágenes y lo del apartado siguiente no se toca.
-
-### Lo que se queda aunque nadie lo use
-
-Una fase posterior añadirá la orden `:multiplexer`, que mete ferruxe en zellij o tmux para poder dejar la sesión y volver. Usará la mudanza de la fase 8. Hasta entonces nadie la llama, y es a propósito: **no la borres por estar sin uso**.
-
-- `src/claude/wrap.rs` y `src/core/luggage.rs`, con `FERRUXE_MOVED_FROM`.
-- `Order::Move`, `Opened::Outside`, `Quit::Moved`, `Term::hand_over`, `App::move_into`, `State::pack`, `State::moved` y `needs_to_move`.
-- `Multiplexer`, con zellij y tmux, y su detección (`around`).
-- Los textos `multiplexer-failed` y `claude-move-busy`.
-- Las pruebas K-23 de `tests/claude.rs` y de `wrap.rs`.
-
-Apúntalo en `DECISIONS.md`. Si clippy se queja de alguna, pon `#[expect(dead_code, reason = "...")]` solo en ella.
+- Lo que muda ferruxe a un multiplexor no se borra: lo usa `:multiplexer` (sección 17).
 
 ### Orden de trabajo
 
@@ -1106,7 +1097,7 @@ Primero se añade y al final se borra: así cada commit funciona.
 5. `:claude` abre el recuadro. Empezar, acabar y `:claude off`.
 6. Esconder, los avisos, `window` y `toggle`.
 7. Portapapeles, imágenes, `claude_window` y la `skill`.
-8. Borrar lo de «Lo que se borra» y comprobar que sigue lo de «Lo que se queda aunque nadie lo use».
+8. Borrar lo de «Lo que se borra» y comprobar que sigue la mudanza, que usa la sección 17.
 9. Los catálogos, el manual, `DECISIONS.md` y las notas de la versión. Medir K-41.
 10. El selector de modelo y esfuerzo y el saludo (sección 15).
 
@@ -1146,3 +1137,181 @@ Las pruebas usan un programa de mentira que escribe secuencias conocidas y apunt
 | K-44 | Desde 40×10 celdas, con el foco en Claude se lee en el marco cómo salir, también con un aviso en la última línea. Escondido, se lee arriba cómo enseñarlo, también con muchas pestañas. Con `toggle` cambiada sale la nueva, en los cuatro idiomas |
 | K-45 | Cada vez que se abre Claude Code se pregunta el modelo y el esfuerzo, y llegan como `--model` y `--effort`; con «el que ya uses», ninguno de los dos. Lo elegido se propone la próxima vez, también en otra sesión. Con `[claude] model` no se pregunta, y con `effort` no se pregunta el esfuerzo. Salir de la ventana no abre nada. Se lee desde 40×10 en los cuatro idiomas |
 | K-46 | Claude Code recibe el saludo en el idioma de ferruxe, con las dos formas de empezar el cursillo, y sin ellas si se ha abierto con `:claude curso` |
+
+## 17. Al lado y en un multiplexor
+
+Ejemplo: en una máquina remota escribes `:multiplexer`. ferruxe sigue igual, ahora dentro de tuios. Pulsas `o` sobre `notas.md` y se abre en nvim a la derecha. Vuelves a ferruxe, pulsas `o` sobre otro fichero y va a ese mismo nvim. Lanzas una copia larga y cierras el portátil. Al día siguiente entras, escribes la orden que ferruxe te dijo y todo sigue ahí.
+
+ferruxe no gestiona paneles: pide al multiplexor que abra uno. Moverse entre ellos, cambiarles el tamaño y cerrarlos es cosa del multiplexor y de sus teclas.
+
+### Teclas
+
+| Tecla | Dentro de un multiplexor | Fuera |
+| --- | --- | --- |
+| `[n]o` | Los ficheros, en el nvim de al lado | En el editor, a pantalla completa |
+| `[n]O` | Los ficheros, en un editor nuevo en una pestaña | Igual que `o` |
+| `,t` | Un shell al lado, en este directorio | `$TERMINAL`, como hasta ahora |
+| `,T` | Un shell en una pestaña, en este directorio | Igual que `,t` |
+
+- **Qué ficheros:** los mismos que `yy`. Con contador, n desde el cursor; con ficheros marcados, los marcados; en Visual, la selección, y se sale de Visual. Un movimiento que se pasa del final se queda en el último.
+- **Directorios:** se saltan. Si no hay más que directorios, se avisa y no se abre nada.
+- **Siempre el editor,** como `F4`, sin mirar las reglas `[[open]]`. Dentro de un archivo comprimido abren una copia del fichero del cursor, también como `F4`, sin mirar el contador.
+- El foco pasa a lo que se abre. Lo nuevo va a la derecha y ocupa la mitad.
+- «Pestaña» es la del multiplexor: una ventana en tmux y un espacio de trabajo en tuios. No tiene que ver con las pestañas de ferruxe.
+- `,t` y `,T` necesitan `shell = true`, como hasta ahora.
+- Con `--choose-file`, `o` y `O` hacen lo que `Enter`.
+- `.` no los repite: no cambian ningún fichero.
+
+### El nvim de al lado
+
+- Hay uno por cada ferruxe. Se arranca con `--listen` (delante de las rutas y de un `--`) en `$XDG_RUNTIME_DIR/ferruxe/nvim-<pid>.sock`, en el directorio `0700` que ya usa el socket de Claude.
+- **El siguiente `o`** le manda los ficheros con `nvim --headless --server <socket> --remote <rutas>` y le pasa el foco. `--headless` hace falta: sin él, dentro de tuios la respuesta llega mezclada con secuencias de terminal.
+- **Dónde está,** se le pregunta a él: `--remote-expr` con `$TUIOS_PANE_ID`, `$ZELLIJ_PANE_ID` o `$TMUX_PANE`. ferruxe no guarda nada.
+- **Si nadie escucha** en el socket, se borra y se abre otro nvim.
+- **Si no contesta en 2 s,** suele ser que espera una respuesta del usuario. No se abre otro ni se borra el socket: se avisa.
+- **Otro editor:** si el editor configurado no es `nvim`, cada `o` abre un panel nuevo con él. Se mira el nombre del programa, sin su ruta ni sus opciones.
+- Las rutas van completas. Se hace en un hilo de trabajo: la interfaz no espera.
+- Al salir de ferruxe, ese nvim sigue abierto: puede tener cambios sin guardar. El socket se borra solo si nadie escucha.
+
+### En cuál se está
+
+Puede haber uno dentro de otro, y las variables del de fuera se heredan. El de dentro es el que tiene la terminal de ferruxe, así que se compara con `ttyname`:
+
+1. **tuios,** si `$TUIOS_PANE_TTY` es la terminal de ferruxe.
+2. **tmux,** si lo es `#{pane_tty}` de `$TMUX_PANE`.
+3. **zellij,** si está `$ZELLIJ`.
+4. Si no, fuera de todos.
+
+Se mira la primera vez que hace falta y se recuerda. No cuesta nada al arrancar.
+
+### Qué se le pide a cada uno
+
+| | tuios | zellij | tmux |
+| --- | --- | --- | --- |
+| Al lado | `tuios split-window right --cwd DIR -- …` | `zellij run --direction right --close-on-exit --cwd DIR -- …` | `tmux split-window -h -t $TMUX_PANE -c DIR …` |
+| En pestaña | `tuios new-window NOMBRE --workspace new --cwd DIR -- …` | `zellij action new-tab --name NOMBRE --close-on-exit --cwd DIR -- …` | `tmux new-window -n NOMBRE -c DIR …` |
+| Dar el foco | `tuios focus-window ID` | `zellij action focus-pane-id ID` | `tmux select-window -t ID` y `tmux select-pane -t ID` |
+
+- Los argumentos van separados. En tmux, un `;` al final de una palabra se escapa, como ya hace `wrap.rs`, y nunca se le da una sola palabra, porque la lee con un shell.
+- **El editor** se lanza como en `App::with_files`: `/bin/sh -c 'exec EDITOR "$@"' ferruxe rutas…`, con todo eso como palabras separadas. Así valen sus opciones, y las rutas no las lee ningún shell. Delante va `/usr/bin/env PATH=…` con el `PATH` de ferruxe, porque el del multiplexor puede ser otro.
+- Si la orden falla, se avisa con lo primero que diga el multiplexor, saneado.
+- **GNU screen no se admite.** Dentro de él, todo va como fuera.
+
+### `:multiplexer`
+
+- `:multiplexer` busca, por este orden, **tuios, zellij y tmux**, y usa el primero instalado. `:multiplexer tmux` usa ese. El autocompletado ofrece los tres.
+- Si el pedido no está instalado, o no hay ninguno, se dice y no se hace nada. Si falla al abrirse, se dice por qué y no se prueba otro.
+- Si ya se está dentro de uno, se dice en cuál, y no se mete uno en otro.
+- Con `--choose-file` no se muda, y lo dice.
+- No hay opciones de configuración nuevas.
+
+**Lo que viaja.** Pestañas, cursores, historial, registros, listas, filtros, marcados y lo que se puede deshacer, como en la mudanza de la fase 8. No viajan los avisos anteriores ni lo que repite `.`.
+
+**Con trabajo en marcha no se muda.** Vale para las operaciones activas, en pausa, en cola o a la espera de una respuesta. El aviso es un error visible y no se va solo; sustituye a `claude-move-busy`:
+
+> No puedo pasar a tuios con operaciones en marcha: se cortarían. Espera a que acaben o cancélalas (`Ctrl-w j` y `dd`), y repite `:multiplexer`.
+
+La operación sigue como estaba.
+
+**Con el recuadro de Claude abierto** (sección 16):
+
+- Si Claude está trabajando, no se muda y se dice, igual que con una operación.
+- Si no, se cierra y se abre en el ferruxe nuevo con la misma conversación. Para eso, `:claude` pasa a lanzar Claude Code con `--session-id <uuid>`, y el nuevo lo hace con `--resume <uuid>`. Un texto a medio escribir se pierde.
+- Si Claude Code no puede reanudarla, el recuadro enseña su error, como ya hace al terminar mal.
+- Sin recuadro, mudarse no abre Claude. Hoy `State::moved` y `App::move_into` lo abren siempre: hay que separarlo. Lo mismo si se escuchaba con `:claude on`: se sigue escuchando.
+
+### Cómo se muda
+
+1. ferruxe escribe el equipaje y **todo su entorno** en un fichero `0600`, en `$XDG_RUNTIME_DIR/ferruxe/`. Si falta esa variable, en `$XDG_STATE_HOME/ferruxe/`.
+2. Presta la terminal y abre el multiplexor, que arranca `ferruxe --arrive <fichero>` con las opciones de siempre.
+3. El nuevo lee el fichero, lo borra y se ejecuta otra vez a sí mismo con ese entorno. Las variables del multiplexor y de la terminal son las del panel nuevo: `TUIOS*`, `TMUX*`, `ZELLIJ*`, `STY`, `TERM`, `TERM_PROGRAM*`, `COLORTERM` y las de imágenes que usa la sección 6.
+4. El de antes espera debajo. Si el fichero sigue ahí cuando vuelve, es que nadie llegó: lo borra y sigue como estaba, con el error.
+
+El entorno viaja porque tuios y tmux dan a sus paneles el del momento en que arrancó su servidor, que puede ser de otro día. No se pasa en la línea de órdenes, porque la ve cualquier usuario de la máquina. `--arrive` sustituye a `FERRUXE_MOVED_FROM`, y no sale en `--help`.
+
+| | Cómo se abre | Cómo se vuelve |
+| --- | --- | --- |
+| tuios | `tuios new N --detach`; `tuios new-window ferruxe -s N -- …`; se cierra la ventana con la que nace; `tuios attach N --terminal-mode` | `tuios attach N --terminal-mode` |
+| zellij | Como en `wrap.rs`, con `--session-name N --attach-to-session false --on-force-close detach` | `zellij attach N` |
+| tmux | `tmux new-session -s N -n ferruxe …`, en el servidor de siempre y sin `destroy-unattached` | `tmux attach -t N` |
+
+- **`N`** es `ferruxe-<pid>`.
+- En tuios, la ventana con la que nace la sesión se cierra solo cuando la de ferruxe ya existe.
+- Con zellij se conserva lo demás de `wrap.rs`: empieza bloqueado, sin bienvenida y sin las opciones que esa versión no conozca.
+
+### Soltarse, volver y salir
+
+- **Soltarse** es la tecla del multiplexor, o perder la conexión. ferruxe sigue vivo. El de antes termina con código 0 y deja escrito en la terminal:
+
+  > ferruxe sigue abierto en tuios. Para volver: `tuios attach ferruxe-4242 --terminal-mode`
+
+- **Al llegar** al multiplexor, la barra de estado dice una vez cómo volver, por si la conexión se corta y nadie puede leer lo anterior: «En tuios. Si se corta: `tuios attach ferruxe-4242 --terminal-mode`».
+- **Al salir de ferruxe** se cierra su panel. Si no quedaba ningún otro, se cierra la sesión y la terminal vuelve al shell. Si queda un nvim o un shell, la sesión sigue.
+- **En tuios** una sesión sin ventanas no se cierra sola. Si la suya es la única, ferruxe la cierra al salir: primero `tuios detach-client -s N` y después `tuios kill-session N`. Al revés, tuios dice que la sesión se ha matado y parece un error. Solo lo hace en una sesión que abrió `:multiplexer`.
+- **`--cwd-file`:** el nuevo escribe el directorio al salir, como siempre, pero solo si el fichero todavía existe. Después de soltarse, `fe` ya lo ha borrado.
+
+### Aviso en una copia por SSH
+
+Si `$SSH_CONNECTION` está puesta, ferruxe no está en un multiplexor y una operación lleva 5 s y calcula que le queda más de un minuto, avisa una vez por operación, sin pararla ni preguntar:
+
+> Si se corta la conexión, esta copia se interrumpe. Para evitarlo, cancélala, escribe `:multiplexer` y repítela.
+
+- Vale para copiar y para mover entre discos. En mover, dice «este traslado».
+- Usa el tiempo que ya calcula el panel de operaciones.
+- Si no hay ningún multiplexor instalado, no sale.
+
+### Manual
+
+Una página nueva, `multiplexer.md`, en los dos idiomas, con las teclas, `:multiplexer`, cómo volver y esto:
+
+- **tuios y tmux se quedan con `Ctrl-b`:** para subir una página se pulsa dos veces. tuios se queda además con `Ctrl-p`.
+- **zellij** empieza bloqueado; `Ctrl-g` lo desbloquea.
+- Algunos sistemas cierran todos los programas del usuario al terminar su última sesión (`KillUserProcesses` de systemd). Ahí se cierra también el multiplexor, y lo resuelve `loginctl enable-linger`.
+- Con `confine`, un multiplexor deja abrir un shell en cualquier carpeta: igual que `:!`, queda fuera de lo que ferruxe puede limitar.
+
+### Orden de trabajo
+
+1. En cuál se está, y las órdenes de cada uno. Con programas de mentira.
+2. `,t` y `,T`.
+3. `o` y `O`, y después el nvim de al lado.
+4. `--arrive` con el entorno, y separar la mudanza de `:claude`.
+5. `:multiplexer` en tmux, en zellij y en tuios, con sus avisos.
+6. Soltarse y salir.
+7. El recuadro de Claude: `--session-id` y `--resume`.
+8. El aviso por SSH.
+9. Los catálogos, el manual, `DECISIONS.md` y las notas de la versión.
+
+### Fuera de esta fase
+
+- Saltar con `Ctrl-w` de ferruxe a los paneles del multiplexor.
+- Escribir en otros paneles.
+- Elegir lado o tamaño, y paneles flotantes.
+- Mudarse con una copia en marcha.
+- Recordar las sesiones abiertas o elegir entre ellas: lo hacen `tuios ls`, `zellij ls` y `tmux ls`.
+
+### Criterios de aceptación
+
+Salvo donde se dice, las pruebas usan multiplexores y un nvim de mentira que apuntan lo que reciben.
+
+| Id | Criterio |
+| --- | --- |
+| X-01 | `o`, `3o`, `Vjo` y `o` con marcados dan al editor los mismos ficheros que tomaría `yy`, en ese orden. Los directorios se saltan; si no hay más, se avisa |
+| X-02 | Un nombre con espacios, comillas, `$`, `%`, guion inicial, `;` final o bytes que no son UTF-8 llega entero al editor en los tres |
+| X-03 | Cada tecla de la tabla da la orden de su multiplexor, con el directorio del panel. Fuera de todos, y dentro de screen, lo de la columna «Fuera» |
+| X-04 | El segundo `o` no abre otro nvim: le manda los ficheros y le da el foco. Si se cerró, se abre otro |
+| X-05 | Un nvim que no contesta no congela la interfaz ni pierde su socket. A los 2 s se avisa y no se abre otro |
+| X-06 | Con un editor que no es nvim, cada `o` abre un panel con él, también si lleva opciones |
+| X-07 | Uno dentro de otro (tmux en tuios, tuios en tmux, zellij en tmux): se usa el de dentro. Con los de verdad |
+| X-08 | Con `shell = false`, `o`, `O` y `:multiplexer` funcionan; `,t` y `,T` se rechazan |
+| X-09 | `:multiplexer` elige tuios, zellij y tmux por ese orden según lo instalado, y `:multiplexer tmux` ese. Sin instalar, desconocido, ya dentro o con `--choose-file`, se explica y nada cambia |
+| X-10 | Después de mudarse siguen el sitio, las listas, los filtros, los marcados y `u`. No se abre Claude si no estaba |
+| X-11 | El ferruxe nuevo tiene el entorno del de antes aunque el servidor del multiplexor lleve otro, y las variables de terminal del panel nuevo. Con tmux y tuios de verdad |
+| X-12 | El fichero de la mudanza es `0600`, desaparece al leerlo y no queda si el multiplexor falla. Ninguna variable del entorno sale en la línea de órdenes |
+| X-13 | Con una operación activa, en pausa, en cola o con una pregunta pendiente, `:multiplexer` no se muda, enseña el aviso entero y la operación acaba bien |
+| X-14 | Si el multiplexor falla al abrirse, ferruxe sigue como estaba y dice por qué |
+| X-15 | Al soltarse, y al cerrar la terminal de golpe, ferruxe sigue vivo, y la orden que dio lleva a él. Con los tres de verdad |
+| X-16 | Al salir de ferruxe sin más paneles no queda sesión en ninguno de los tres, y en tuios no aparece ningún error. Con un nvim abierto, la sesión sigue |
+| X-17 | `fe` lleva al último directorio al salir de ferruxe mudado, y no deja ningún fichero si antes hubo que soltarse |
+| X-18 | A mano, con el Claude Code de verdad: con el recuadro abierto y quieto, la conversación sigue después de mudarse. Mientras Claude trabaja, no se muda y lo dice |
+| X-19 | El aviso por SSH sale una vez cuando se cumplen todas las condiciones, y no sale si falta cualquiera. No para la copia ni quita el foco |
+| X-20 | R-06 (arranque) no cambia dentro de un multiplexor: no se lanza ningún proceso hasta que hace falta |
